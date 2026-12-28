@@ -2,7 +2,7 @@ import IbudoCore
 import IbudoServices
 
 extension ForwardedWorkspaceGraph {
-  /// Keeps `ownerLastPaneExit` current while the graph lives. Servers that do not announce the
+  /// Keeps `ownerLastPaneExit` and `ownerPrograms` current while the graph lives. Servers that do not announce the
   /// `terminalPolicy` change domain keep the handshake value.
   func observeOwnerTerminalPolicy() {
     guard terminalPolicyObservation == nil,
@@ -18,6 +18,7 @@ extension ForwardedWorkspaceGraph {
           try Task.checkCancellation()
           backoff.reset()
           self?.ownerLastPaneExit = current.info.whenLastPaneExits ?? .default
+          self?.ownerPrograms = current.info.programs ?? []
           let cursor = current.cursor
           while !Task.isCancelled {
             let next = try await client.waitForChanges(after: cursor, domains: [.terminalPolicy])

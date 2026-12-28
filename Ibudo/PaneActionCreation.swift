@@ -8,8 +8,9 @@ import IbudoServices
 /// their own stream.
 struct PaneCreation {
   typealias Sender =
-    @MainActor (WorkspaceTabID, PaneContentID, PaneCreatePlacement, _ cwd: String?) async throws
-    -> PaneContentID
+    @MainActor (
+      WorkspaceTabID, PaneContentID, PaneCreatePlacement, _ cwd: String?, _ program: String?
+    ) async throws -> PaneContentID
 
   /// Nil when the session stream is not available.
   let sender: @MainActor () -> Sender?
@@ -22,10 +23,11 @@ struct PaneCreation {
   /// The sender of a stream's command channel.
   static func sender(for commands: ServerSessionCommands?) -> Sender? {
     guard let commands else { return nil }
-    return { tabID, source, placement, cwd in
+    return { tabID, source, placement, cwd, program in
       PaneContentID(
         try await commands.createPane(
-          tabID: tabID.rawValue, sourcePaneID: source.rawValue, placement: placement, cwd: cwd))
+          tabID: tabID.rawValue, sourcePaneID: source.rawValue, placement: placement, cwd: cwd,
+          program: program))
     }
   }
 }
@@ -41,6 +43,7 @@ extension PaneActionHandlers {
     let actionID: ActionID
     let placement: PaneCreatePlacement
     let cwd: String?
+    let program: String?
     let tabID: WorkspaceTabID
     let source: PaneContentID
     let context: ActionContextSnapshot
@@ -51,13 +54,13 @@ extension PaneActionHandlers {
 
   /// Returns once the pane is in the store. A refusal comes back as the action's `unavailable`.
   static func createPane(
-    actionID: ActionID, placement: PaneCreatePlacement, cwd: String?, target: PaneActionTarget,
-    context: ActionContextSnapshot, store: WorkspaceTabStore, creation: PaneCreation?,
-    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
+    actionID: ActionID, placement: PaneCreatePlacement, cwd: String?, program: String?,
+    target: PaneActionTarget, context: ActionContextSnapshot, store: WorkspaceTabStore,
+    creation: PaneCreation?, claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
   ) async -> ActionDispatchResult {
     do {
       return await run(
-        try prepare(actionID, placement, cwd, target, context, creation), store: store,
+        try prepare(actionID, placement, cwd, program, target, context, creation), store: store,
         claimPaneKeyboardFocus: claimPaneKeyboardFocus)
     } catch {
       return (error as? Refused)?.result ?? .unavailable(unavailable(TerminalLinkOpener.reason(error)))
@@ -73,7 +76,7 @@ extension PaneActionHandlers {
   ) -> ActionDispatchResult {
     let request: CreationRequest
     do {
-      request = try prepare(actionID, placement, cwd, target, context, creation)
+      request = try prepare(actionID, placement, cwd, nil, target, context, creation)
     } catch {
       return (error as? Refused)?.result ?? .unavailable(unavailable(TerminalLinkOpener.reason(error)))
     }
@@ -89,15 +92,16 @@ extension PaneActionHandlers {
   }
 
   private static func prepare(
-    _ actionID: ActionID, _ placement: PaneCreatePlacement, _ cwd: String?,
+    _ actionID: ActionID, _ placement: PaneCreatePlacement, _ cwd: String?, _ program: String?,
     _ target: PaneActionTarget, _ context: ActionContextSnapshot, _ creation: PaneCreation?
   ) throws -> CreationRequest {
     guard let tabID = target.tabID else { throw refused("missing_workspace_tab") }
     guard let source = target.paneID else { throw refused("missing_focused_pane") }
     guard let creation, let send = creation.sender() else { throw refused("session_unavailable") }
     return CreationRequest(
-      actionID: actionID, placement: placement, cwd: cwd, tabID: tabID, source: source,
-      context: context, send: send, mayFocus: creation.focusGuard(tabID), creation: creation)
+      actionID: actionID, placement: placement, cwd: cwd, program: program, tabID: tabID,
+      source: source, context: context, send: send, mayFocus: creation.focusGuard(tabID),
+      creation: creation)
   }
 
   private static func run(
@@ -107,7 +111,7 @@ extension PaneActionHandlers {
     let created: PaneContentID
     do {
       created = try await request.send(
-        request.tabID, request.source, request.placement, request.cwd)
+        request.tabID, request.source, request.placement, request.cwd, request.program)
     } catch {
       return .unavailable(unavailable(TerminalLinkOpener.reason(error)))
     }
@@ -132,9 +136,7 @@ extension PaneActionHandlers {
 
   private static func unavailable(_ code: String) -> ActionUnavailable {
     ActionUnavailable(
-      reason: code == "folder_missing"
-        ? GestureFailurePresenter.folderMissing
-        : GestureFailurePresenter.unconfirmed(code) ?? "The pane could not be created.",
+      reason: GestureFailurePresenter.creationReason(code) ?? "The pane could not be created.",
       diagnosticCode: code)
   }
 }

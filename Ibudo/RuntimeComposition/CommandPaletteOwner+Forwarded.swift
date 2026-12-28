@@ -57,6 +57,15 @@ struct ForwardedPaletteOwner: CommandPaletteOwner {
     ).rows(context: context)
   }
 
+  func programRows(context: RootSearchContext) -> [RootSearchRow] {
+    ProgramRootSearchSource(
+      programs: graph.ownerPrograms,
+      editRefusal: ActionUnavailable(
+        reason: "Programs are edited on that Mac.", diagnosticCode: "remote_workspace_unsupported"),
+      availability: availability
+    ).rows(context: context)
+  }
+
   func profileRows(context: RootSearchContext) -> [RootSearchRow] {
     let panels = graph.panels
     guard panels.supports(ForwardedWorkspacePanels.profileListMethods),

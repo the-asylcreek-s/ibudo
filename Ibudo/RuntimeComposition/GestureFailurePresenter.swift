@@ -41,7 +41,7 @@ final class GestureFailurePresenter {
     "pane.reorder_in_slot", "pane.move_to_slot", "pane.split_with_pane", "pane.rename",
     "pane.clear_title", "file_preview.open",
     "file_preview.open_remote_sibling", "browser.open_url", "git.open_diff_pane", "git.open_commit_diff", "git.open_stash_diff",
-    "ssh.connect_profile",
+    "ssh.connect_profile", "program.open",
   ]
 
   /// Buttons whose refusal changes nothing on screen, so the reason itself is shown.
@@ -164,6 +164,15 @@ final class GestureFailurePresenter {
     }
   }
 
+  /// What a refused new pane or tab says when its code has more to tell than "it could not be
+  /// created".
+  static func creationReason(_ code: String) -> String? {
+    switch code {
+    case "folder_missing", "program_not_found", "program_folder_missing": sentence(for: code)
+    default: unconfirmed(code)
+    }
+  }
+
   private func show(_ message: String, title: String) {
     let instant = now()
     if let previous = shown[message], instant - previous < .seconds(3) { return }
@@ -192,6 +201,10 @@ final class GestureFailurePresenter {
       "The folder or file location is unavailable."
     case "folder_missing":
       folderMissing
+    case "program_not_found":
+      "That program isn't set up here."
+    case "program_folder_missing":
+      "The program's folder no longer exists."
     case "link_not_a_file", "link_not_found", "link_is_directory", "link_not_regular",
       "link_loop", "link_unresolvable", "link_unresolved", "link_timeout":
       "The link could not be opened as a file."

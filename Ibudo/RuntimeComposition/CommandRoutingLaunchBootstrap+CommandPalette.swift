@@ -49,6 +49,8 @@ extension CommandRoutingLaunchBootstrap {
         snippetsProvider: {
           runtimeReference.runtime?.snippets ?? dependencies.foundation.initialSnippets
         },
+        programsProvider: programs(
+          of: runtimeReference, launch: dependencies.inputs.core.configuration),
         sshProfilesProvider: dependencies.inputs.ssh.profileSnapshot,
         fileSearchRuntimeStore: dependencies.filesRuntime.searchStore,
         fileSearchIndexer: dependencies.inputs.files.services.index,
@@ -261,6 +263,7 @@ extension CommandRoutingLaunchBootstrap {
     let controllerReference: CommandPaletteControllerReference
     let runtimeReference: RuntimeReference
     let snippetsProvider: @MainActor () -> [Snippet]
+    let programsProvider: @MainActor () -> [TerminalProgram]
     let sshProfilesProvider: @MainActor () -> [SSHProfile]
     let fileSearchRuntimeStore: FileSearchRuntimeStore
     let fileSearchIndexer: FileSearchRuntimeIndexer

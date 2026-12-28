@@ -2,6 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
@@ -63,6 +64,38 @@ final class SessionCreateWiringTests: XCTestCase {
     let index = try XCTUnwrap(
       palette.flatRows.firstIndex { $0.primaryAction.actionID == actionID }, "\(actionID) not found")
     palette.moveSelection(index - palette.selectedIndex)
+  }
+
+  func testOwnerPaletteProgramRowAsksForATabRunningIt() async throws {
+    var config = IbudoConfig.defaults
+    config.terminal.programs = [
+      TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit", openIn: .tab)
+    ]
+    let harness = try await StreamHarness(
+      configuration: ConfigurationBootstrapResult(
+        config: config, keymap: .defaults,
+        paths: ConfigurationPaths(
+          configURL: URL(fileURLWithPath: "/dev/null"),
+          keymapURL: URL(fileURLWithPath: "/dev/null")),
+        createdFiles: [], configState: .loaded, keymapState: .defaulted, diagnostics: []))
+    try await harness.start()
+    let channel = RecordingCommandChannel.attach(to: try XCTUnwrap(harness.writer.sessionCommands))
+    let peer = try harness.peerStore()
+    let base = try harness.rows(of: peer)
+    let created = try peerTab(peer, channel)
+    let palette = harness.viewer.commandPaletteController
+    palette.open(context: harness.viewer.currentActionContext(focusedWindowID: nil))
+    try await choose("program.open", "lazygit", in: palette)
+
+    palette.runSelected()
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(channel.sent.map(\.operation), ["tab.create"])
+    XCTAssertEqual(channel.sent.first?.arguments["program"], "lazygit")
+
+    harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
+    await palette.waitForPendingDispatchForTesting()
+    XCTAssertEqual(harness.store.selectedTabStore.selectedTabID, created.tab)
+    try await harness.stop()
   }
 
   func testOwnerPaletteNewTabWaitsForTheRowThenSelectsItWithTheKeyboard() async throws {
