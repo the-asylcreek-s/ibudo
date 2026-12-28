@@ -93,11 +93,12 @@ final class GitBranchInputHostedAppTests: XCTestCase {
 
   func testCheckoutFailureRetainsInputAndReenablesControlsBeforeCancel() async throws {
     let context = ActionContextSnapshot(focusedWindowID: "window-2")
+    let message = "Branch name already exists.\n" + (1...8).map { "file\($0).md\n" }.joined()
     let coordinator = GitBranchInputModalCoordinator(
       dispatch: { request, _ in
         .failed(
           ActionDispatchFailure(
-            message: "Branch name already exists.",
+            message: message,
             diagnostic: ActionDispatchDiagnostic(
               actionID: request.id,
               domain: .system,
@@ -129,10 +130,17 @@ final class GitBranchInputHostedAppTests: XCTestCase {
     XCTAssertTrue(
       coordinator.detailForTesting?.stringValue.contains("refs/remotes/origin/topic") == true)
     coordinator.inputForTesting?.stringValue = "kept-name"
+    let panel = try XCTUnwrap(coordinator.windowForTesting)
+    let input = try XCTUnwrap(coordinator.inputForTesting)
+    let height = panel.frame.height
     await performOnNextMainRunLoop {
       coordinator.submitForTesting()
     }
     try await waitUntil { coordinator.feedbackForTesting?.isHidden == false }
+    let feedback = try XCTUnwrap(coordinator.feedbackForTesting)
+    XCTAssertGreaterThan(panel.frame.height, height)
+    XCTAssertGreaterThanOrEqual(feedback.frame.height, feedback.intrinsicContentSize.height)
+    XCTAssertLessThanOrEqual(feedback.frame.maxY, input.frame.minY)
     XCTAssertEqual(coordinator.inputForTesting?.stringValue, "kept-name")
     XCTAssertTrue(coordinator.submitButtonForTesting?.isEnabled == true)
     XCTAssertTrue(coordinator.feedbackForTesting?.stringValue.contains("already exists") == true)

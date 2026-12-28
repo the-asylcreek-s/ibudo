@@ -61,7 +61,9 @@ extension WorkspaceActionHandlers {
       previousAvailability: adjacentAvailability(runtime, offset: -1),
       previous: adjacentHandler(runtime, offset: -1, actionID: "workspace.previous"),
       openRenameModalAvailability: openRenameModalAvailability(runtime),
-      openRenameModal: openRenameModalHandler(runtime)
+      openRenameModal: openRenameModalHandler(runtime),
+      revealPaneAvailability: runtimeAvailability(runtime),
+      revealPane: revealPaneHandler(runtime)
     )
   }
 
@@ -381,6 +383,31 @@ extension WorkspaceActionHandlers {
             ServerResourceReference(serverID: serverID, resourceID: workspace.id.rawValue))
           return succeeded("workspace.open_rename_modal")
         }
+      }
+    }
+  }
+
+  private static func revealPaneHandler(_ runtime: WorkspaceActionRuntimeContext) -> ActionHandler {
+    { request, _, _ in
+      guard Thread.isMainThread else {
+        return failure(
+          actionID: "pane.reveal",
+          message: "Workspace actions must run on the main thread.",
+          diagnosticCode: "workspace_runtime_off_main_thread"
+        )
+      }
+
+      return MainActor.assumeIsolated {
+        guard let runtime = runtime.runtime() else { return missingRuntime(request) }
+        guard let paneID = payloadString("pane_id", in: request) else {
+          return failure(
+            actionID: "pane.reveal", message: "Missing pane ID.",
+            diagnosticCode: "missing_pane_id")
+        }
+        let result = runtime.revealPane(
+          PaneContentID(rawValue: paneID), server: payloadString("server", in: request))
+        guard case .succeeded = result else { return result }
+        return succeeded("pane.reveal")
       }
     }
   }

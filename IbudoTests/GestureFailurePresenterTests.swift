@@ -7,11 +7,10 @@ import XCTest
 
 @MainActor
 final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
-  func testGestureFailureUsesSafeCopyAndCoalescesRepeats() {
-    var instant = ContinuousClock.now
+  func testGestureFailureUsesSafeCopyAndReportsEveryAttempt() {
     var titles: [String] = []
     var messages: [String] = []
-    let presenter = GestureFailurePresenter(now: { instant }) { title, message in
+    let presenter = GestureFailurePresenter { title, message in
       titles.append(title)
       messages.append(message)
     }
@@ -22,21 +21,47 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
       GestureFailurePresenter.report("session_unavailable")
       GestureFailurePresenter.report("disconnected")
       GestureFailurePresenter.report("unknown https://example.invalid/private")
-      instant += .seconds(3)
       GestureFailurePresenter.report("timeout")
     }
     XCTAssertEqual(
       titles,
       [
-        "Action not confirmed", "Action failed", "Action not confirmed", "Action failed",
-        "Action not confirmed",
+        "Action not confirmed", "Action not confirmed", "Action failed", "Action not confirmed",
+        "Action failed", "Action not confirmed",
       ])
     XCTAssertEqual(messages, [
+      "The server did not confirm the action in time. It may still finish.",
       "The server did not confirm the action in time. It may still finish.",
       "The workspace connection is unavailable.",
       "The connection dropped before the server confirmed the action. Check before you repeat it.",
       "The action could not be completed.",
       "The server did not confirm the action in time. It may still finish.",
+    ])
+  }
+
+  func testAFailedOpenNamesWhatWasClicked() {
+    var messages: [String] = []
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
+    GestureFailurePresenter.$override.withValue(presenter) {
+      GestureFailurePresenter.report("link_not_found", link: "src/main.go")
+      GestureFailurePresenter.report("link_is_directory", link: "src/main.go")
+      GestureFailurePresenter.report("link_folder_outside_root", link: "/repo/docs/")
+      GestureFailurePresenter.report("timeout", link: "main.go")
+      GestureFailurePresenter.report("invalid_location", opening: "/repo/main.go")
+      GestureFailurePresenter.report("source_pane_not_found", opening: "/repo/main.go")
+      GestureFailurePresenter.report("command_failed", opening: "/repo/main.go")
+      GestureFailurePresenter.report("timeout", opening: "/repo/main.go")
+    }
+    let unconfirmed = "The server did not confirm the action in time. It may still finish."
+    XCTAssertEqual(messages, [
+      "“main.go” was not found.",
+      "“main.go” could not be opened as a file.",
+      "“docs” is outside this pane's folder.",
+      unconfirmed,
+      "“main.go” could not be opened: its location is unavailable.",
+      "“main.go” could not be opened: the pane or tab it came from was closed.",
+      "“main.go” could not be opened.",
+      unconfirmed,
     ])
   }
 
@@ -48,7 +73,8 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
       GestureFailurePresenter.reportPaletteRefusal("Check the branch.", "github_checkout_cancelled")
       GestureFailurePresenter.reportPaletteRefusal("Still open?", "close_not_applied")
     }
-    XCTAssertEqual(reports, ["Action failed: Check the branch.", "Action not confirmed: Still open?"])
+    XCTAssertEqual(
+      reports, ["Action not confirmed: Check the branch.", "Action not confirmed: Still open?"])
   }
 
   func testUnwaitedWorkSaysWhatFailedUnlessOnlyTheReplyWasLost() async {
@@ -167,16 +193,31 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
       messages, ["The workspace connection is unavailable.", "The action could not be completed."])
   }
 
-  func testARefusedCommitShowsItsReason() {
+  func testARefusedCommitOrPushShowsItsReason() {
     var messages: [String] = []
     let presenter = GestureFailurePresenter { _, message in messages.append(message) }
     GestureFailurePresenter.$override.withValue(presenter) {
-      GestureFailurePresenter.reportDispatch(
-        .unavailable(ActionUnavailable(
-          reason: "A Git file operation is pending.", diagnosticCode: "git_file_operation_pending")),
-        action: "git.commit", source: "git_panel", reportsRemoteRefusal: false)
+      for action: ActionID in ["git.commit", "git.push"] {
+        GestureFailurePresenter.reportDispatch(
+          .unavailable(ActionUnavailable(
+            reason: "A Git file operation is pending.", diagnosticCode: "git_file_operation_pending")),
+          action: action, source: "git_panel", reportsRemoteRefusal: false)
+      }
     }
-    XCTAssertEqual(messages, ["A Git file operation is pending."])
+    XCTAssertEqual(
+      messages, ["A Git file operation is pending.", "A Git file operation is pending."])
+  }
+
+  func testAnUnconfirmedPullRequestResultIsNotCalledAFailure() {
+    var titles: [String] = []
+    let presenter = GestureFailurePresenter { title, _ in titles.append(title) }
+    GestureFailurePresenter.$override.withValue(presenter) {
+      for code in ["github_merge_unresolved", "github_checkout_uncertain", "github_merge_not_applied"] {
+        GestureFailurePresenter.reportAfterReturn(
+          .unavailable(ActionUnavailable(reason: "Reason.", diagnosticCode: code)))
+      }
+    }
+    XCTAssertEqual(titles, ["Action not confirmed", "Action not confirmed", "Action failed"])
   }
 
   func testGestureCompletionReportsOnceOnOwnerAndViewer() async throws {
@@ -189,12 +230,7 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
     let channel = RecordingCommandChannel.attach(to: commands)
 
     var messages: [String] = []
-    var instant = ContinuousClock.now
-    let presenter = GestureFailurePresenter(now: {
-      // Count every delivery attempt, including repeats a production presenter would coalesce.
-      instant += .seconds(3)
-      return instant
-    }) { _, message in messages.append(message) }
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
     try await GestureFailurePresenter.$override.withValue(presenter) {
       harness.writer.sessionCommands = nil
       let unsent = RuntimeLaunchBootstrap.dispatchWithTrace(

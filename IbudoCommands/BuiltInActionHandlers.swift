@@ -19,6 +19,8 @@ public struct WorkspaceActionHandlers: Sendable {
   public let previous: ActionHandler
   public let openRenameModalAvailability: ActionAvailabilityEvaluator
   public let openRenameModal: ActionHandler
+  public let revealPaneAvailability: ActionAvailabilityEvaluator
+  public let revealPane: ActionHandler
 
   public init(
     createAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
@@ -37,8 +39,12 @@ public struct WorkspaceActionHandlers: Sendable {
     previousAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     previous: @escaping ActionHandler,
     openRenameModalAvailability: ActionAvailabilityEvaluator? = nil,
-    openRenameModal: ActionHandler? = nil
+    openRenameModal: ActionHandler? = nil,
+    revealPaneAvailability: ActionAvailabilityEvaluator? = nil,
+    revealPane: ActionHandler? = nil
   ) {
+    self.revealPaneAvailability = revealPaneAvailability ?? Self.unavailableAvailability
+    self.revealPane = revealPane ?? Self.unavailableHandler
     self.openRenameModalAvailability = openRenameModalAvailability ?? Self.unavailableAvailability
     self.openRenameModal = openRenameModal ?? Self.unavailableHandler
     self.createAvailability = createAvailability

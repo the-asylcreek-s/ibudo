@@ -5,6 +5,8 @@ import IbudoDiagnostics
 import IbudoServices
 import XCTest
 
+@testable import IbudoAppShell
+
 @MainActor
 extension FileSearchRuntimeTests {
   func testPublishedRecordsReachTheMirrorAndMainActorStateKeepsOnlyCountAndRevision() async throws {
@@ -242,6 +244,71 @@ extension FileSearchRuntimeTests {
 
     XCTAssertEqual(refreshResult, .succeeded)
     XCTAssertEqual(previewResult, .succeeded)
+  }
+
+  func testFailedUserRebuildLeavesARow() async throws {
+    let harness = FileSearchRuntimeHarness()
+    harness.rebuildStatus = .failed(.unreadable, nil)
+    let bell = BellStore()
+    let store = try await storeWithBell(harness, bell)
+
+    requestRebuild(store)
+    await harness.settle(store, until: { bell.items.first?.level != .working })
+
+    XCTAssertEqual(bell.items.map(\.app), ["Could not rebuild the search index for workspace"])
+    XCTAssertEqual(bell.items.first?.message, "Check that the folder still exists and can be read.")
+    XCTAssertEqual(bell.items.first?.paneID, "pane-1")
+  }
+
+  func testRebuildCanceledByANewerOneKeepsTheNewerRing() async throws {
+    // Only cancellation ends a scan here, so the newer rebuild is still running at the end.
+    let harness = FileSearchRuntimeHarness(scanDelayNanoseconds: 30_000_000_000)
+    let bell = BellStore()
+    let store = try await storeWithBell(harness, bell)
+
+    requestRebuild(store)
+    await harness.waitForScanStartCount(1)
+    requestRebuild(store)
+    await harness.waitForScanStartCount(2)
+    await harness.waitForTraceName("file.search.result_stale_discarded")
+
+    XCTAssertEqual(bell.items.map(\.app), ["Rebuilding the search index for workspace…"])
+    store.stop()
+  }
+
+  private func storeWithBell(
+    _ harness: FileSearchRuntimeHarness, _ bell: BellStore
+  ) async throws -> FileSearchRuntimeStore {
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [searchRecord(rootPath: "/workspace", path: "/workspace/current.swift")]
+    )
+    let store = harness.store()
+    let notices = ImagePasteNotificationService(
+      client: .init(
+        authorization: { .denied }, requestAuthorization: { false }, add: { _ in }),
+      bell: bell)
+    notices.isInFront = { true }
+    store.notices = notices
+    await store.reconcileAndRequestIndex(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+    return store
+  }
+
+  private func requestRebuild(_ store: FileSearchRuntimeStore) {
+    _ = store.rebuildCurrentRoot(
+      actionID: "diagnostics.rebuild_indexes",
+      target: FileSearchDiagnosticActionTarget(
+        actionID: "diagnostics.rebuild_indexes",
+        rootPath: "/workspace"
+      ),
+      context: actionContext()
+    )
   }
 
   func testUserRebuildRecordsActivityButWatcherRebuildDoesNot() async throws {

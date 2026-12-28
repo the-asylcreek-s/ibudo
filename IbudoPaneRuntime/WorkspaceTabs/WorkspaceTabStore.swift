@@ -419,7 +419,9 @@ public final class WorkspaceTabStore {
       return .unavailableSinglePane
     }
 
-    if tabs[tabIndex].maximizedPaneContentID == paneID {
+    if let maximizedPaneID = tabs[tabIndex].maximizedPaneContentID,
+      tabs[tabIndex].layoutState.sharesSlot(maximizedPaneID, paneID)
+    {
       tabs[tabIndex].maximizedPaneContentID = nil
       tabs[tabIndex].updatedAt = now
       return .restored

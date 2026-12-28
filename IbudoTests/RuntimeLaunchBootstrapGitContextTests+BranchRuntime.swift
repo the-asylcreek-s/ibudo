@@ -875,7 +875,7 @@ final class RuntimeLaunchBootstrapGitBranchRuntimeTests: RuntimeLaunchBootstrapG
   }
 }
 
-private func branchSnapshot(
+func branchSnapshot(
   repoRoot: String,
   branches: [GitBranchEntry]? = nil,
   detached: Bool = false,
@@ -947,7 +947,7 @@ private func unavailableDiagnosticCode(_ result: ActionDispatchResult) -> String
   return unavailable.diagnosticCode
 }
 
-private func prepareCommittedTopicBranch(in repository: URL) throws {
+func prepareCommittedTopicBranch(in repository: URL) throws {
   try runBranchTestGit(
     [
       "-c", "user.name=Ibudo Tests",

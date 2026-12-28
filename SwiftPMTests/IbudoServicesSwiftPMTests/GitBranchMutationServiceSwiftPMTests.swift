@@ -794,6 +794,30 @@ struct GitBranchMutationServiceSwiftPMTests {
   }
 
   @Test
+  func aFailedSwitchCarriesGitsRedactedReason() async {
+    let stderr = "error: the hook refused the switch: token=hunter2\n"
+    let service = GitRepositoryMutationService(
+      commandRunner: BranchMutationFailureRunner(
+        mutationResult: GitCommandResult(
+          stdout: Data(), stderr: Data(stderr.utf8), exitCode: 1,
+          commandSummary: "git switch repo=repo", stderrPreview: stderr)),
+      operationQueue: GitOperationQueue())
+
+    let result = await service.switchBranch(
+      repoRoot: "/repo",
+      target: GitLocalBranchTarget(
+        repositoryID: GitRepositoryID(root: "/repo"), fullRefName: "refs/heads/feature"),
+      operationID: GitOperationID("refused-by-hook"))
+
+    guard case .commandStarted(.failed(let error), _) = result else {
+      Issue.record("Expected a failed command, got \(result)")
+      return
+    }
+    #expect(error.message.hasPrefix("error: the hook refused the switch: token="))
+    #expect(!error.message.contains("hunter2"))
+  }
+
+  @Test
   func classifiesStartedLockTimeoutAndCancellationWithoutRetry() async {
     let failures = [
       (

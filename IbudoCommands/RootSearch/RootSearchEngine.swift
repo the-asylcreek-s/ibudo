@@ -3,6 +3,9 @@ import IbudoCore
 
 public struct RootSearchEngine: Sendable {
   private static let recentSectionLimit = 5
+  /// Just below the matcher's weakest command score (500), so in plain ⌘K panes follow every
+  /// matching command.
+  private static let rootPaneScoreLimit = 499
 
   public init() {}
 
@@ -23,9 +26,12 @@ public struct RootSearchEngine: Sendable {
     // A palette scope ranks only its own rows, so other rows cannot crowd out the limit.
     // Indexed files live in the Files scope; mixed into the root list they outrank commands on any
     // name match. Open nvim buffers stay, they are not index results.
+    // Open panes would crowd the empty list, so only a query reaches them.
     let rows = Self.mergingDuplicateBuffers(
       scope.map { scope in rows.filter(scope.accepts) }
-        ?? rows.filter { !Self.isIndexedFileRow($0) },
+        ?? rows.filter {
+          !Self.isIndexedFileRow($0) && ($0.kind != .pane || !normalizedQuery.isEmpty)
+        },
       matching: normalizedQuery, separatelyRankedFiles: scope == nil ? [] : separatelyRankedFiles)
     let activeSurfaceContexts = currentSurfaceContexts(from: context)
     guard !normalizedQuery.isEmpty else {
@@ -44,8 +50,11 @@ public struct RootSearchEngine: Sendable {
       }
       let boostedScore =
         match.score + contextBoost(row: row, activeSurfaceContexts: activeSurfaceContexts)
+      let score =
+        scope == nil && row.kind == .pane
+        ? min(match.score, Self.rootPaneScoreLimit) : match.score
       return RankedMatch(
-        row: row, score: match.score, usage: usage[row.usageID] ?? 0, rowScore: boostedScore,
+        row: row, score: score, usage: usage[row.usageID] ?? 0, rowScore: boostedScore,
         ranges: match.ranges)
     }.map { row in
       row.scored(

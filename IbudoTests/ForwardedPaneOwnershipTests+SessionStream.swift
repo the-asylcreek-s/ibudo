@@ -260,6 +260,42 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(stream.adapter.focusedPaneContentIDs.last, "pane-b")
   }
 
+  func testPeerClosingTheFocusedPaneUnderAnOpenPaletteLeavesItTheKeyboard() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    let surface = try XCTUnwrap(stream.graph.selectedSurface())
+    let focusEvents = stream.adapter.focusedPaneContentIDs.count
+    AppShellRouteContextProvider.isCommandPaletteOpen = { true }
+    defer { AppShellRouteContextProvider.isCommandPaletteOpen = { false } }
+
+    _ = stream.peer.selectedTabStore.closePaneContent("pane-a", in: "tab-a")
+    try await stream.sendPeerChange()
+
+    XCTAssertEqual(stream.adapter.focusedPaneContentIDs.count, focusEvents)
+    XCTAssertFalse(surface.isKeyboardFocusedPaneContentID("pane-b"))
+
+    AppShellRouteContextProvider.isCommandPaletteOpen = { false }
+    stream.graph.focusSelectedPane()
+    XCTAssertEqual(stream.adapter.focusedPaneContentIDs.last, "pane-b")
+    XCTAssertTrue(surface.isKeyboardFocusedPaneContentID("pane-b"))
+  }
+
+  func testATabFirstShownUnderAnOpenPaletteLeavesItTheKeyboard() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    AppShellRouteContextProvider.isCommandPaletteOpen = { true }
+    defer { AppShellRouteContextProvider.isCommandPaletteOpen = { false } }
+
+    _ = stream.peer.selectedTabStore.closeTab("tab-a")
+    try await stream.sendPeerChange()
+    let tab = try XCTUnwrap(stream.graph.workspaceStore.selectedTabStore.selectedTab)
+    let pane = try XCTUnwrap(tab.focusState.selectedPaneContentID)
+    let surface = try XCTUnwrap(stream.graph.selectedSurface())
+
+    XCTAssertTrue(stream.holdsFocus(pane, in: tab.id))
+    XCTAssertFalse(surface.isKeyboardFocusedPaneContentID(pane))
+  }
+
   func testPeerClosingTheFocusedPaneOnAnUndisplayedGraphDoesNotRealizeFocus() async throws {
     let stream = try await startViewerStream()
     defer { stream.graph.retire() }

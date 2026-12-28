@@ -14,7 +14,7 @@ extension IbudoKeymap {
         ("o", "palette.scope.remotes"),
         ("n", "palette.scope.snippets"), ("h", "palette.scope.ssh"),
         ("t", "palette.scope.tmux"), ("w", "palette.scope.workspaces"),
-        ("m", "palette.scope.comments"),
+        ("p", "palette.scope.panes"), ("m", "palette.scope.comments"),
       ].map { key, action in
         .leader(
           LeaderKeymapBinding(

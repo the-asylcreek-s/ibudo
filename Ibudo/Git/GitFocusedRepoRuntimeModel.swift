@@ -43,6 +43,7 @@ final class GitFocusedRepoRuntimeModel {
   var repositoryCandidates: [GitRepositoryID] = []
   var discoveryContext: GitRepositoryDiscoveryContext?
   @ObservationIgnored var executionRuntime: GitRepositoryExecutionRuntime?
+  @ObservationIgnored var isPanelInFront: @MainActor () -> Bool = { false }
   var remoteSyncProjection: GitPanelRemoteSyncProjection?
 
   @ObservationIgnored private let resolver: GitFocusedRepoRuntimeResolver

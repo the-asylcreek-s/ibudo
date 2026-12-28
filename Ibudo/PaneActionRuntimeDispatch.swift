@@ -238,7 +238,10 @@ extension PaneActionHandlers {
 
   static func dispatchToggleMaximize(
     target: PaneActionTarget,
+    context: ActionContextSnapshot,
     store: WorkspaceTabStore,
+    arrangement: PaneArrangement?,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -254,10 +257,21 @@ extension PaneActionHandlers {
         reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
     }
 
+    let wasSelected =
+      store.tabs.first { $0.id == tabID }?.focusState.selectedPaneContentID == paneID
     switch surface.performToggleMaximize(paneContentID: paneID) {
     case .succeeded:
       switch store.toggleMaximizedPane(paneID, in: tabID) {
-      case .maximized, .restored:
+      case .maximized:
+        if !wasSelected {
+          _ = surface.performFocus(paneContentID: paneID)
+          // A tab that is not on screen must not take the keyboard from the one that is.
+          if arrangement?.focusGuard(tabID)() == true {
+            _ = claimPaneKeyboardFocus?(tabID, paneID, context, .paneFocusAction)
+          }
+        }
+        return succeeded("pane.toggle_maximize")
+      case .restored:
         return succeeded("pane.toggle_maximize")
       case .unavailableSinglePane:
         _ = surface.performToggleMaximize(paneContentID: paneID)

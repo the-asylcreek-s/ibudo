@@ -266,7 +266,7 @@ final class TerminalRuntimeFocusAttachmentTests: XCTestCase {
 }
 
 @MainActor
-private final class AttachmentFocusTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+final class AttachmentFocusTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalFocusRealizingAdapter
 {
   private var hosts: [PaneContentID: NSView] = [:]

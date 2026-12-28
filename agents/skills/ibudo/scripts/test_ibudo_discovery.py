@@ -1,8 +1,10 @@
 import argparse
 import importlib.util
+import io
 import json
 import os
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import MagicMock, mock_open, patch
 
@@ -240,6 +242,81 @@ class ScrollbackTextTest(unittest.TestCase):
     def test_tail_drops_trailing_blank_rows_and_padding(self):
         self.assertEqual(ibudo.scrollback_tail("a\nb  \nc\n\n  \n", 2), ["b", "c"])
         self.assertEqual(ibudo.scrollback_tail("a\nb", 10), ["a", "b"])
+
+
+class SendExitCodeTest(unittest.TestCase):
+    def test_last_exit_code(self):
+        start, bare = b"\x1b]133;C\x07", b"\x1b]133;D\x07"
+        done = lambda code: b"\x1b]133;D;%d\x07" % code
+        for name, raw, expected in [
+            ("no marks", b"output", None),
+            ("success", start + done(0), 0),
+            ("failure", start + b"out" + done(7), 7),
+            ("ST terminator", start + b"\x1b]133;D;9\x1b\\", 9),
+            ("extra parameters", start + b"\x1b]133;D;5;aid=1\x07", 5),
+            ("only the start is marked", start + b"out", None),
+            ("nothing ran", bare, None),
+            ("bash repeats the last code when nothing ran", done(1), None),
+            ("bash repeats the code after an empty line", start + done(1) + done(1), 1),
+            ("trailing empty line keeps the code", start + done(1) + bare, 1),
+            ("last command wins", start + done(1) + start + done(0), 0),
+            ("later command still running", start + done(0) + start, None),
+            ("mark printed by the program", start + done(42) + done(1), 1),
+            ("malformed code", start + b"\x1b]133;D;1x\x07", None),
+            ("unfinished sequence", start + b"\x1b]133;D;1", None),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(ibudo.last_exit_code(raw), expected)
+
+    def send(self, *flags, text="cmd", at_prompt=True, captured=b"", timed_out=False):
+        """Run cmd_send against a fake terminal; return (process exit code, JSON, stderr)."""
+        event = {"busy": not at_prompt, "context": {"atPrompt": at_prompt, "text": "screen"}}
+        args = ibudo.build_parser().parse_args(["send", "t1", text, "--enter", "--json", *flags])
+        out, err, code = io.StringIO(), io.StringIO(), 0
+        with (
+            patch.object(ibudo, "DaemonConn"),
+            patch.object(ibudo, "resolve_daemon_socket", return_value="/fixture"),
+            patch.object(ibudo, "ts_attach_existing", return_value=("t1", {}, {"cols": 80, "rows": 24})),
+            patch.object(ibudo, "ts_request_context", return_value=event),
+            patch.object(ibudo, "_drain_output_until", return_value=(bytearray(captured), event, timed_out)),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            try:
+                ibudo.cmd_send(args)
+            except SystemExit as exc:
+                code = exc.code
+        return code, json.loads(out.getvalue()), err.getvalue()
+
+    def test_send_exits_with_the_command_code(self):
+        code, data, _ = self.send("--wait-prompt", captured=b"\x1b]133;C\x07\x1b]133;D;7\x07")
+        self.assertEqual((code, data["exitCode"]), (7, 7))
+        code, data, _ = self.send("--wait-prompt", captured=b"\x1b]133;C\x07\x1b]133;D;0\x07")
+        self.assertEqual((code, data["exitCode"]), (0, 0))
+
+    def test_unreported_code_is_null(self):
+        code, data, _ = self.send("--wait-prompt", captured=b"\x1b]133;C\x07out")
+        self.assertEqual((code, data["exitCode"]), (0, None))
+
+    def test_several_lines_report_failure_but_never_success(self):
+        for text, status, expected in [("a\nb", 0, None), ("a\nb", 4, 4), ("a\n", 0, 0)]:
+            with self.subTest(text=text, status=status):
+                code, data, _ = self.send("--wait-prompt", text=text, captured=b"\x1b]133;C\x07\x1b]133;D;%d\x07" % status)
+                self.assertEqual((code, data["exitCode"]), (expected or 0, expected))
+
+    def test_code_is_not_claimed_when_typed_over_a_running_command(self):
+        code, data, _ = self.send("--wait-prompt", at_prompt=False, captured=b"\x1b]133;C\x07\x1b]133;D;1\x07")
+        self.assertEqual((code, data["exitCode"]), (0, None))
+
+    def test_timeout_exits_124_without_a_code(self):
+        code, data, _ = self.send("--wait-prompt", captured=b"\x1b]133;C\x07\x1b]133;D;0\x07", timed_out=True)
+        self.assertEqual((code, data["exitCode"], data["timedOut"]), (124, None, True))
+
+    def test_no_code_without_wait_prompt(self):
+        for flags in ([], ["--wait", "1"]):
+            code, data, _ = self.send(*flags, captured=b"\x1b]133;D;1\x07")
+            self.assertEqual(code, 0)
+            self.assertNotIn("exitCode", data)
 
 
 if __name__ == "__main__":

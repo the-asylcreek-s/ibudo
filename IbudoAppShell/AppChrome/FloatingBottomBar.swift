@@ -52,8 +52,7 @@ struct FloatingBottomBar: View {
           .modifier(ProximityFade())
         }
         Spacer(minLength: 0)
-        FloatingActionCluster(content: content)
-          .modifier(ProximityFade())
+        FloatingActionCluster(content: content, barWidth: proxy.size.width)
       }
       .padding(FloatingMetrics.inset)
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
@@ -75,9 +74,15 @@ private struct ProximityFade: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .opacity(isNear ? 1 : BottomBarPreferences.shared.fadedOpacity)
-      .chromeAnimation(.easeInOut(duration: 0.25), value: isNear)
-      .background(PointerProximityProbe(reach: IbudoTheme.scaled(56)) { isNear = $0 })
+      .faded(!isNear)
+      .background(PointerProximityProbe { isNear = $0 })
+  }
+}
+
+extension View {
+  fileprivate func faded(_ isFaded: Bool) -> some View {
+    opacity(isFaded ? BottomBarPreferences.shared.fadedOpacity : 1)
+      .chromeAnimation(.easeInOut(duration: 0.25), value: isFaded)
   }
 }
 
@@ -111,13 +116,12 @@ private final class PointerProximityMonitor {
 /// Reports whether the pointer is within `reach` of this view's frame, without taking clicks.
 /// Moves over other windows (popovers opened from the bar) keep the last answer.
 private struct PointerProximityProbe: NSViewRepresentable {
-  let reach: CGFloat
   let onChange: (Bool) -> Void
 
   func makeNSView(context: Context) -> ProbeView { ProbeView() }
 
   func updateNSView(_ view: ProbeView, context: Context) {
-    view.reach = reach
+    view.reach = IbudoTheme.scaled(56)
     view.onChange = onChange
   }
 
@@ -329,16 +333,18 @@ enum FloatingActionItem: Hashable {
   case bell
 
   /// Top to bottom; the last item sits next to the button. Collapsed, at most three break out:
-  /// the bell while panes need attention, the composer while comments wait and it is closed, and
-  /// the open sidebar (or the pinned one when none is open). Expanded, every control shows and the
-  /// collapsed ones keep their order, with the other sidebars opening between them and the button.
+  /// the bell while panes need attention or it has words to show, the composer while comments wait
+  /// and it is closed, and the open sidebar (or the pinned one when none is open). Expanded, every
+  /// control shows and the collapsed ones keep their order, with the other sidebars opening between
+  /// them and the button.
   static func items(
     isExpanded: Bool, sidebars: [PanelModeID], pinnedSidebar: PanelModeID?,
-    attentionCount: Int?, hasComposer: Bool, commentCount: Int, isComposerVisible: Bool
+    attentionCount: Int?, hasBellWords: Bool = false, hasComposer: Bool, commentCount: Int,
+    isComposerVisible: Bool
   ) -> [FloatingActionItem] {
     let pinned = pinnedSidebar.flatMap { sidebars.contains($0) ? $0 : nil }
     var items: [FloatingActionItem] = []
-    if let attentionCount, isExpanded || attentionCount > 0 { items.append(.bell) }
+    if let attentionCount, isExpanded || attentionCount > 0 || hasBellWords { items.append(.bell) }
     if hasComposer, isExpanded || (commentCount > 0 && !isComposerVisible) {
       items.append(.composer)
     }
@@ -358,21 +364,28 @@ enum FloatingActionItem: Hashable {
 
 private struct FloatingActionCluster: View {
   let content: BottomBarContent
+  let barWidth: CGFloat
 
   @Namespace private var glass
   @State private var isPinned = false
   @State private var isHovered = false
   @State private var hoverExit: Task<Void, Never>?
+  @State private var isNear = true
 
   private var isExpanded: Bool { isPinned || isHovered }
 
   var body: some View {
     let inbox = content.paneAttention?.inbox()
+    let words = inbox == nil ? nil : BellStore.shared.words
     let shown = FloatingActionItem.items(
       isExpanded: isExpanded, sidebars: content.modes.map(\.id),
       pinnedSidebar: content.activeMode?.id ?? BottomBarPreferences.shared.pinnedSidebar,
-      attentionCount: inbox?.count, hasComposer: content.toggleComposer != nil,
+      attentionCount: inbox?.count, hasBellWords: words != nil,
+      hasComposer: content.toggleComposer != nil,
       commentCount: content.sourceCommentCount, isComposerVisible: content.isComposerVisible)
+    let isFaded = !isNear && words == nil
+    // A failure or a question keeps the bell bright until it has been seen.
+    let keepsBellBright = inbox?.keepsBellBright == true
     GlassEffectContainer(spacing: IbudoTheme.scaled(10)) {
       VStack(spacing: IbudoTheme.scaled(8)) {
         ForEach(shown, id: \.self) { item in
@@ -405,6 +418,7 @@ private struct FloatingActionCluster: View {
         }
       }
     }
+    .mask { FloatingFadeMask(isFaded: isFaded, keepsBellBright: keepsBellBright) }
     // Badges draw above the whole container: inside a button's glass they are clipped while it
     // animates, and beside it the container's glass covers them.
     .overlayPreferenceValue(FloatingBadgeAnchors.self) { anchors in
@@ -416,16 +430,23 @@ private struct FloatingActionCluster: View {
               .frame(width: rect.width, height: rect.height)
               .overlay(alignment: .topTrailing) {
                 FloatingBadge(count: anchor.badge.count, color: anchor.badge.color)
+                  .faded(isFaded && !(key == FloatingActionItem.bell.glassID && keepsBellBright))
               }
               .position(x: rect.midX, y: rect.midY)
               // Leaves with its button; a fade here would outlive the glass morph.
               .transition(.identity)
           }
         }
+        if let words, let bell = anchors[FloatingActionItem.bell.glassID] {
+          FloatingBellWords(words: words, bell: proxy[bell.bounds], barWidth: barWidth)
+            .transition(ChromeMotion.fade)
+        }
       }
+      .chromeAnimation(value: words)
     }
     .onHover(perform: clusterHover)
     .chromeAnimation(FloatingMetrics.spring, value: shown)
+    .background(PointerProximityProbe { isNear = $0 })
   }
 
   private func badge(for item: FloatingActionItem, inbox: PaneAttentionInbox?) -> FloatingBadgeValue
@@ -474,6 +495,60 @@ private struct FloatingActionCluster: View {
     let action = content.isComposerVisible ? "Hide composer" : "Show composer"
     let count = content.sourceCommentCount
     return count == 0 ? action : "\(action) · \(count) comments"
+  }
+}
+
+/// Fades the action buttons, except the bell when it has a failure or a question to show. A mask,
+/// because glass in a container ignores the opacity of a single button. The bell is always the top
+/// one.
+private struct FloatingFadeMask: View {
+  let isFaded: Bool
+  let keepsBellBright: Bool
+  /// Room for shadows and for glass on its way in or out.
+  private static let bleed: CGFloat = 40
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Color.black
+        .faded(isFaded && !keepsBellBright)
+        .frame(height: FloatingMetrics.item + IbudoTheme.scaled(4) + Self.bleed)
+      Color.black.faded(isFaded)
+    }
+    .padding(-Self.bleed)
+  }
+}
+
+/// The ring around the bell and the words to its left. It sits above the glass like the badges, and
+/// takes no space, so the buttons never move for it.
+private struct FloatingBellWords: View {
+  let words: BellStore.Words
+  let bell: CGRect
+  let barWidth: CGFloat
+  @State private var hasBellArrived = false
+
+  var body: some View {
+    Color.clear
+      .frame(width: bell.width, height: bell.height)
+      .overlay {
+        if words.level == .working {
+          BellRing().padding(-2).opacity(hasBellArrived ? 1 : 0)
+        }
+      }
+      .overlay(alignment: .trailing) {
+        // A set width: the overlay would otherwise offer the words only the bell's.
+        BellWordsBubble(words: words)
+          .frame(
+            width: min(BellWordsView.maxWidth, barWidth - IbudoTheme.scaled(72)),
+            alignment: .trailing
+          )
+          .offset(x: -(bell.width + IbudoTheme.scaled(9)))
+      }
+      .position(x: bell.midX, y: bell.midY)
+      .allowsHitTesting(false)
+      .onAppear {
+        // Like the badge, the ring waits for the bell's glass to arrive.
+        ChromeMotion.animate(ChromeMotion.quick.delay(0.25)) { hasBellArrived = true }
+      }
   }
 }
 

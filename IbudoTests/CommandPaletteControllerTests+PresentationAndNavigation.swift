@@ -193,6 +193,52 @@ extension CommandPaletteControllerTests {
     XCTAssertEqual(refusals.last, "Delete failed.")
   }
 
+  func testAFailureTheUserWasAlreadyToldIsNotRepeated() async {
+    guard case .failed(var failure) = Self.deleteFailure else { return XCTFail("Not a failure") }
+    failure.isAlreadyTold = true
+    let told = ActionDispatchResult.failed(failure)
+    let controller = CommandPaletteController(
+      searchRows: { _ in
+        [RootSearchSection(title: "Branches", rows: [Self.row(actionID: "git.delete_branch")])]
+      },
+      dispatchWithConfirmation: { _, _, _ in told },
+      needsDispatchContextPreflight: { _, _ in true },
+      dispatchAfterPreflightWithConfirmation: { _, _, _ in told },
+      confirmAction: { _, _, _ in true },
+      recordUsage: { _ in }
+    )
+
+    let refusals = PaletteRefusals(controller)
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.runSelected()
+    await controller.waitForPendingDispatchForTesting()
+
+    XCTAssertTrue(controller.isOpen)
+    XCTAssertEqual(refusals.messages, [])
+  }
+
+  func testAnActionThatFailsAfterLeavingTheWorkspaceIsReportedWithoutReopening() {
+    var workspace = "first"
+    let controller = CommandPaletteController(
+      searchRows: { _ in
+        [RootSearchSection(title: "Branches", rows: [Self.row(actionID: "git.delete_branch")])]
+      },
+      dispatchWithConfirmation: { _, _, _ in
+        workspace = "second"
+        return Self.deleteFailure
+      },
+      recordUsage: { _ in XCTFail("A failed action must not count as used") }
+    )
+    controller.trackWorkspaceIdentity { workspace }
+
+    let refusals = PaletteRefusals(controller)
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.runSelected()
+
+    XCTAssertFalse(controller.isOpen)
+    XCTAssertEqual(refusals.messages, ["Old delete failed."])
+  }
+
   func testSuspendedAsyncConfirmationCannotMutateNewPaletteSession() async {
     let suspendedConfirmation = SuspendedPaletteConfirmation()
     let controller = CommandPaletteController(
@@ -228,7 +274,7 @@ extension CommandPaletteControllerTests {
     XCTAssertTrue(controller.isOpen)
     XCTAssertEqual(controller.openedContext?.focusedWindowID, "window-2")
     XCTAssertEqual(controller.query, "new")
-    XCTAssertNil(refusals.last)
+    XCTAssertEqual(refusals.messages, ["Old delete failed."])
   }
 
   func testSuspendedAsyncConfirmationCannotOverwriteLaterDispatch() async {
@@ -272,7 +318,7 @@ extension CommandPaletteControllerTests {
 
     XCTAssertFalse(controller.isOpen)
     XCTAssertEqual(recordedActionIDs, ["git.delete_branch"])
-    XCTAssertNil(refusals.last)
+    XCTAssertEqual(refusals.messages, ["Old delete failed."])
   }
 
   func testOpenCapturesContextAndResetsQuery() {
