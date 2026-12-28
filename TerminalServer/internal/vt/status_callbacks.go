@@ -20,6 +20,12 @@ const (
 	StatusClear
 	// StatusPromptStart is the shell starting a prompt.
 	StatusPromptStart
+	// StatusInputStart is the prompt drawn and ready for a command.
+	StatusInputStart
+	// StatusOutputStart is a command starting to run.
+	StatusOutputStart
+	// StatusCommandEnd is a command finishing.
+	StatusCommandEnd
 )
 
 // StatusEvent is one program-status event, in arrival order.
@@ -33,6 +39,8 @@ type StatusEvent struct {
 	Progress int
 	// ID is the record the event is about; empty is the root. For StatusReport and StatusClear.
 	ID, App, Title, Message string
+	// ExitCode is a StatusCommandEnd's, nil when the shell sent none.
+	ExitCode *int
 }
 
 // TakeStatusEvents returns the events Write produced since the last call. The caller holds the
@@ -80,8 +88,25 @@ func goProgramStatus(handle C.uintptr_t, report *C.GhosttyTerminalProgramStatus)
 	})
 }
 
-//export goPromptStart
-func goPromptStart(handle C.uintptr_t) {
+//export goSemanticPrompt
+func goSemanticPrompt(handle C.uintptr_t, mark *C.GhosttyTerminalSemanticPrompt) {
+	var event StatusEvent
+	switch mark.kind {
+	case C.GHOSTTY_SEMANTIC_PROMPT_PROMPT_START:
+		event.Type = StatusPromptStart
+	case C.GHOSTTY_SEMANTIC_PROMPT_INPUT_START:
+		event.Type = StatusInputStart
+	case C.GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START:
+		event.Type = StatusOutputStart
+	case C.GHOSTTY_SEMANTIC_PROMPT_COMMAND_END:
+		event.Type = StatusCommandEnd
+		if mark.has_exit_code {
+			code := int(mark.exit_code)
+			event.ExitCode = &code
+		}
+	default:
+		return
+	}
 	e := cgo.Handle(handle).Value().(*Emulator)
-	e.events = append(e.events, StatusEvent{Type: StatusPromptStart})
+	e.events = append(e.events, event)
 }

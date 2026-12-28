@@ -22,6 +22,7 @@ final class RecordingCommandChannel: ServerSessionConnection, Sendable {
   private let routes = ServiceRoutes()
   private let state = OSAllocatedUnfairLock(
     initialState: (sent: [Sent](), refusal: String?.none, created: [String: String]?.none, arguments: [Data]()))
+  private let held = OSAllocatedUnfairLock(initialState: [(id: String, reply: Data)]?.none)
 
   var sent: [Sent] { state.withLock { $0.sent } }
   /// The code every later command is refused with.
@@ -42,6 +43,17 @@ final class RecordingCommandChannel: ServerSessionConnection, Sendable {
   }
   /// Each command's `arguments` object as it went over the wire.
   var sentArguments: [Data] { state.withLock { $0.arguments } }
+
+  /// Keeps every later answer back until `releaseReplies()`, as a slow server.
+  func holdReplies() { held.withLock { $0 = [] } }
+
+  func releaseReplies() {
+    let replies = held.withLock { held in
+      defer { held = nil }
+      return held ?? []
+    }
+    for (id, reply) in replies { _ = routes.deliver(id, reply) }
+  }
 
   static func attach(to commands: ServerSessionCommands) -> RecordingCommandChannel {
     let channel = RecordingCommandChannel()
@@ -90,7 +102,11 @@ final class RecordingCommandChannel: ServerSessionConnection, Sendable {
     let reply =
       #"{"type":"service","service":{"version":1,"id":"\#(id)","#
       + #""identity":{"serverID":"owner","epoch":"e1"},"revision":7,\#(outcome)}}"#
-    _ = routes.deliver(id, Data(reply.utf8))
+    let isHeld = held.withLock { held in
+      held?.append((id, Data(reply.utf8)))
+      return held != nil
+    }
+    if !isHeld { _ = routes.deliver(id, Data(reply.utf8)) }
   }
 
   func close() {}

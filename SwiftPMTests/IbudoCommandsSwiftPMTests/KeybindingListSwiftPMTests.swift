@@ -13,7 +13,7 @@ struct KeybindingListSwiftPMTests {
     let rows = try rows([])
 
     let simple = registry.allDescriptors().filter(ShortcutKeymapEligibility.runsWithoutDetails)
-    #expect(simple.count == 115)
+    #expect(simple.count == 117)
     #expect(
       rows.map(\.actionID.rawValue).sorted()
         == (simple.map(\.id.rawValue)
@@ -42,6 +42,15 @@ struct KeybindingListSwiftPMTests {
     #expect(
       try rows([]).filter { $0.actionID == "pane.focus_in_slot" }.first?.title
         == "Go to Pane 1 in Current Slot")
+  }
+
+  @Test
+  func eachProgramIsNamed() throws {
+    let programs = try bound([
+      regular("cmd-l", "program.open", ["program": .string("lazygit")]),
+      regular("cmd-k", "program.open", ["program": .string("codex")]),
+    ])
+    #expect(programs.map(\.title) == ["Open Program lazygit", "Open Program codex"])
   }
 
   @Test

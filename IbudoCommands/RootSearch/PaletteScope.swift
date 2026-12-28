@@ -12,6 +12,7 @@ public struct PaletteScopeFacts: Equatable, Sendable {
   /// Why a scope's load did not produce data; shown instead of "Loading…".
   public var failedScopeReasons: [String: String] = [:]
   public var hasSnippets = false
+  public var hasPrograms = false
   public var hasSSHProfiles = false
   public var hasTmux = false
   public var hasComments = false
@@ -134,6 +135,11 @@ public enum PaletteScopes {
       actionID: "palette.scope.snippets", kinds: [.snippet],
       placeholder: "Search snippets…", emptyText: "No matching snippets",
       unavailableReason: { $0.hasSnippets ? nil : "No snippets yet" }),
+    PaletteScope(
+      id: "programs", title: "Programs", symbol: "play.rectangle",
+      actionID: "palette.scope.programs", kinds: [.program],
+      placeholder: "Search programs…", emptyText: "No matching programs",
+      unavailableReason: { $0.hasPrograms ? nil : "No programs yet" }),
     PaletteScope(
       id: "ssh", title: "SSH", symbol: "network", actionID: "palette.scope.ssh", kinds: [.ssh],
       placeholder: "Search SSH profiles…", emptyText: "No matching SSH profiles",

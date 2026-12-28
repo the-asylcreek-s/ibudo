@@ -3,11 +3,12 @@ import IbudoAppShell
 import IbudoStorage
 
 extension IbudoRuntime {
-  /// Applies keymap, leader, palette hint and noise name settings after each config reload. Chains
-  /// the owner's existing `didReload` hooks; never replaces them.
+  /// Applies keymap, leader, palette hint, noise name and program settings after each config
+  /// reload. Chains the owner's existing `didReload` hooks; never replaces them.
   func installLiveSettingsHook(on owner: AppConfigurationOwner) {
     var appliedHintDelay = owner.current.config.keymap.paletteNumberHintDelayMilliseconds
     var appliedNoise = owner.current.config.files.noise
+    var appliedPrograms = owner.current.config.terminal.programs
     let previous = owner.didReload
     owner.didReload = { [weak self] configuration in
       previous?(configuration)
@@ -23,6 +24,11 @@ extension IbudoRuntime {
       if noise != appliedNoise {
         appliedNoise = noise
         applyNoiseNames()
+      }
+      let programs = configuration.config.terminal.programs
+      if programs != appliedPrograms {
+        appliedPrograms = programs
+        commandPaletteController.refreshResultsIfOpen(whenShowing: [.program])
       }
     }
   }

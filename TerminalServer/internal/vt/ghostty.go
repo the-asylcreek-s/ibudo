@@ -17,7 +17,7 @@ typedef struct {
     bool command_running; bool shell_titles;
 } terminal_ctx;
 extern void goProgramStatus(uintptr_t handle, GhosttyTerminalProgramStatus *report);
-extern void goPromptStart(uintptr_t handle);
+extern void goSemanticPrompt(uintptr_t handle, GhosttyTerminalSemanticPrompt *event);
 extern void goReply(uintptr_t handle, uint8_t *data, size_t len);
 static void reply(GhosttyTerminal t, void *ctx, const uint8_t *data, size_t len) {
     terminal_ctx *c = (terminal_ctx *)ctx;
@@ -96,11 +96,11 @@ static void semantic_prompt(GhosttyTerminal t, void *ctx, const GhosttyTerminalS
         break;
     case GHOSTTY_SEMANTIC_PROMPT_PROMPT_START:
         c->command_running = false; // A shell that the command started has no D mark yet.
-        goPromptStart(c->handle);
         break;
     default:
         break;
     }
+    goSemanticPrompt(c->handle, (GhosttyTerminalSemanticPrompt *)event);
 }
 static GhosttyTerminal new_terminal(int cols, int rows, terminal_ctx *ctx, size_t max_scrollback, size_t max_scrollback_lines) {
     GhosttyTerminal t = NULL;

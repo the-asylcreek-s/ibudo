@@ -122,7 +122,9 @@ extension ForwardedWorkspaceGraph {
         diagnosticCode: "remote_workspace_update_required")
     }
     let methods = CommandRoutingLaunchBootstrap.forwardedPaneMethods(for: id)
-    guard methods.isSubset(of: handshake.info.methods) else {
+    // A server without programs sends no list, and refuses a command that names one.
+    let lacksPrograms = id == "program.open" && handshake.info.programs == nil
+    guard methods.isSubset(of: handshake.info.methods), !lacksPrograms else {
       return ActionUnavailable(
         reason: "Update ibùdó on the remote server.",
         diagnosticCode: "remote_workspace_update_required")

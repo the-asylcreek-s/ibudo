@@ -160,6 +160,8 @@ public struct IbudoConfig: Equatable, Sendable {
     /// Find unconfigured tmux from a pane's foreground job. Off also hides nvim running inside
     /// tmux, which Ibudo reaches through tmux.
     public var tmuxDiscovery = true
+    /// Sorted by name.
+    public var programs: [TerminalProgram] = []
 
     public struct Global: Equatable, Sendable {
       public var shellIntegration: Bool

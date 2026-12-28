@@ -4,6 +4,7 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
 
 @MainActor
 private struct RuntimeLaunchRegistryDependencies {
@@ -53,6 +54,17 @@ extension CommandRoutingLaunchBootstrap {
       earlyHandlers: earlyHandlers,
       fileActions: fileActions
     )
+  }
+
+  /// This Mac's programs, read at each use so a reloaded `config.toml` applies to the next one.
+  static func programs(
+    of runtimeReference: RuntimeReference, launch: ConfigurationBootstrapResult?
+  ) -> @MainActor @Sendable () -> [TerminalProgram] {
+    let launchPrograms = launch?.config.terminal.programs ?? []
+    return {
+      runtimeReference.runtime?.settingsConfiguration?.current.config.terminal.programs
+        ?? launchPrograms
+    }
   }
 
   private static func makeRegistry(
@@ -106,7 +118,9 @@ extension CommandRoutingLaunchBootstrap {
         gitHubActions: makeGitHubActions(),
         diffPaneActions: makeDiffPaneActions(),
         sessionRestoreDiagnosticActions: makeSessionRestoreDiagnosticActions(),
-        snippetActions: dependencies.earlyHandlers.snippetActions
+        snippetActions: dependencies.earlyHandlers.snippetActions,
+        programs: CommandRoutingLaunchBootstrap.programs(
+          of: foundation.runtimeReference, launch: dependencies.inputs.core.configuration)
       )
       return RuntimeLaunchRegistryAssembly(
         registry: registry,
@@ -767,7 +781,8 @@ extension CommandRoutingLaunchBootstrap {
           graph?.git?.diff.dispatchDiffPaneAction(action, for: paneID)
             ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
         }),
-      snippetActions: graph.panels.snippetActions())
+      snippetActions: graph.panels.snippetActions(),
+      programs: { [weak graph] in graph?.ownerPrograms ?? [] })
     let supported = descriptors.filter {
       switch $0.category {
       case .workspace: $0.id.rawValue.hasPrefix("workspace.")
@@ -776,7 +791,7 @@ extension CommandRoutingLaunchBootstrap {
           || ForwardedWorkspacePanels.sidebarMethods[$0.id] != nil
           || $0.id == ForwardedFilesRuntime.sidebarAction
       case .pane: $0.id.rawValue.hasPrefix("pane.")
-      case .terminal: $0.id == "terminal.new_pane"
+      case .terminal: $0.id == "terminal.new_pane" || $0.id == "program.open"
       case .filePreview: ForwardedFilesRuntime.previewActionIDs.contains($0.id)
       case .fileTree: ForwardedFilesRuntime.treeActionIDs.contains($0.id)
       case .git:

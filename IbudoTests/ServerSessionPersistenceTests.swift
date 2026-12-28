@@ -756,7 +756,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       exchange.state = "completed"
       exchange.revision = revision
     case "session.exchange.page", "snippets.exchange.page", "ssh.exchange.page":
-      if operation == "session.exchange.page", exchange.method == nextPausedPageMethod {
+      if exchange.method == nextPausedPageMethod {
         nextPausedPageMethod = nil
         pausedPageMethod = exchange.method
         await withCheckedContinuation { pausedPage = $0 }

@@ -30,7 +30,7 @@ extension RemoteServersRuntime {
   nonisolated static let appWideActionIDs: Set<ActionID> = Set<ActionID>([
     "command_palette.open", "settings.open", "settings.get", "settings.set", "settings.reset",
     "servers.add", "servers.turn_on", "servers.turn_off", "usage.show_report",
-    "terminal.reload_config", "workspace.open_rename_modal",
+    "terminal.reload_config", "workspace.open_rename_modal", "program.edit",
   ]).union(PaletteScopes.all.map(\.actionID))
 
   /// With a `server` payload these run on this app and reach that machine themselves.
