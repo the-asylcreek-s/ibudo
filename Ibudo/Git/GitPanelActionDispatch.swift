@@ -64,6 +64,12 @@ func dispatchGitPanelActionIfAsync(
   }
 
   let isCurrent = runtime.workspaceGitPresentationIsCurrent
+  let isStillShown = runtime.stillShowsServer
+  let report: @MainActor (ActionDispatchResult?) -> Void = { result in
+    guard let result, isStillShown() else { return }
+    GestureFailurePresenter.reportDispatch(
+      result, action: request.id, source: "git_panel", reportsRemoteRefusal: false)
+  }
   let target = RemoteServersRuntime.actionTarget ?? runtime.commandRoutingRuntime.captureWorkspaceActionTarget()
   let store = runtime.workspaceGitStore
   Task { @MainActor in
@@ -76,7 +82,7 @@ func dispatchGitPanelActionIfAsync(
         source: "git_panel",
         tracing: tracing
       )
-      guard isCurrent() else { return }
+      guard isCurrent() else { return report(initialResult) }
       let result: ActionDispatchResult?
       if isGitAction, case .requiresConfirmation(let prompt) = initialResult {
         if confirmAction(prompt) {
@@ -97,13 +103,10 @@ func dispatchGitPanelActionIfAsync(
       } else {
         result = initialResult
       }
+      report(result)
       guard isCurrent() else { return }
-      if let result {
-        GestureFailurePresenter.reportDispatch(
-          result, action: request.id, source: "git_panel", reportsRemoteRefusal: false)
-        if runtime.workspaceServices.isLocal {
-          runtime.postDispatchObserver?(request, result)
-        }
+      if let result, runtime.workspaceServices.isLocal {
+        runtime.postDispatchObserver?(request, result)
       }
       refresh()
       completion(result)

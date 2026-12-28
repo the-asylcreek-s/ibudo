@@ -48,6 +48,15 @@ type Response struct {
 	Error    *Error          `json:"error,omitempty"`
 }
 
+type Program struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Command     string `json:"command"`
+	Folder      string `json:"folder,omitempty"`
+	OpenIn      string `json:"openIn"`
+	CloseOnQuit bool   `json:"closeOnQuit"`
+}
+
 type Info struct {
 	DeviceKind         string   `json:"deviceKind,omitempty"`
 	Hostname           string   `json:"hostname"`
@@ -63,7 +72,8 @@ type Info struct {
 	SessionCleanup    bool     `json:"sessionLayoutCleanup,omitempty"`
 	WhenLastPaneExits string   `json:"whenLastPaneExits"`
 
-	InputAcknowledgements bool `json:"inputAcknowledgements"`
+	InputAcknowledgements bool      `json:"inputAcknowledgements"`
+	Programs              []Program `json:"programs"`
 }
 
 const EnvelopeLimit = 2*1024*1024 + 4096

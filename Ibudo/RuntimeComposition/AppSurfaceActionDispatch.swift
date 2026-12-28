@@ -41,8 +41,7 @@ func dispatchCloseActionIfAsync(
     runtime.actionDispatcher.requiresAsyncDispatch(request)
   else { return nil }
   let target = runtime.remoteServers.routedActionTarget
-  let workspaceIdentity = runtime.workspaceServicesIdentity
-  let isStillShown: @MainActor () -> Bool = { runtime.workspaceServicesIdentity == workspaceIdentity }
+  let isStillShown = runtime.stillShowsServer
   let showFailure = showFailure ?? { message in
     await ImagePasteNotificationService.shared.notifyCloseFailure(
       message: message, isStillShown: isStillShown)

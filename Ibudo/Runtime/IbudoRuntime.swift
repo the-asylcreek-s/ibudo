@@ -118,6 +118,15 @@ final class IbudoRuntime {
     }
   }
 
+  /// Whether the window still shows the same Mac as now. A dropped link does not count as leaving it.
+  var stillShowsServer: @MainActor @Sendable () -> Bool {
+    let serverID = remoteServers.activeServerID
+    return { @MainActor [weak self] in
+      guard let self else { return false }
+      return remoteServers.activeServerID == serverID
+    }
+  }
+
   var workspaceServicesIdentity: AnyHashable {
     switch workspaceServices {
     case .local: AnyHashable(localGraphID)

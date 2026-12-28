@@ -11,17 +11,15 @@ enum ConfigurationSourceMutation {
   }
 
   static func replace(settingKey: String, replacement: String?, source: String) throws -> String {
-    // The loader ignores unknown values. Refuse multiline constructs whose contents
-    // could otherwise look like a known assignment to this line-oriented editor.
-    guard !source.contains("\"\"\""), !source.contains("'''"),
-      !source.replacingOccurrences(of: "\r\n", with: "").contains("\r")
-    else { throw ConfigurationSourceEditError.ambiguousAssignment }
+    try requireLineEditable(source)
     var lines = source.components(separatedBy: "\n")
     var section = ""
     var matches: [Match] = []
     var arrayEnd = -1
     let parent = settingKey.split(separator: ".").dropLast().joined(separator: ".")
     var insertionSection: (name: String, end: Int)?
+    // Below the section's last assignment, so a new key never lands under the next one's comment.
+    var sectionEnd = 0
     var rootSibling = false
     let parser = SimpleTomlParser()
     for (index, raw) in lines.enumerated() where index > arrayEnd {
@@ -30,11 +28,11 @@ enum ConfigurationSourceMutation {
       if trimmed.hasPrefix("[") {
         if !section.isEmpty, parent == section || parent.hasPrefix(section + ".") {
           if insertionSection == nil || section.count >= insertionSection!.name.count {
-            insertionSection = (section, index)
+            insertionSection = (section, sectionEnd)
           }
         }
-        section = String(trimmed.dropFirst().dropLast())
-          .trimmingCharacters(in: .whitespaces).split(separator: ".").joined(separator: ".")
+        section = sectionName(trimmed)
+        sectionEnd = index + 1
         continue
       }
       guard let equals = content.firstIndex(of: "=") else { continue }
@@ -48,6 +46,7 @@ enum ConfigurationSourceMutation {
         guard let array else { throw ConfigurationSourceEditError.ambiguousAssignment }
         arrayEnd = array.lastLine
       }
+      sectionEnd = (array?.lastLine ?? index) + 1
       if section.isEmpty, key.hasPrefix(parent + ".") { rootSibling = true }
       // Inline tables and scalar ancestors cannot be extended by a later assignment.
       guard !settingKey.hasPrefix(fullKey + ".") else {
@@ -68,7 +67,7 @@ enum ConfigurationSourceMutation {
     }
     if !section.isEmpty, parent == section || parent.hasPrefix(section + ".") {
       if insertionSection == nil || section.count >= insertionSection!.name.count {
-        insertionSection = (section, lines.count)
+        insertionSection = (section, sectionEnd)
       }
     }
     guard matches.count <= 1 else { throw ConfigurationSourceEditError.ambiguousAssignment }
@@ -93,6 +92,85 @@ enum ConfigurationSourceMutation {
     let key = settingKey.split(separator: ".").last!
     let prefix = source.isEmpty || source.hasSuffix("\n") ? "" : ending
     return source + prefix + "[\(parent)]\(ending)\(key) = \(replacement)\(ending)"
+  }
+
+  static func append(
+    section: String, assignments: [(key: String, value: String)], source: String
+  ) throws -> String {
+    try requireLineEditable(source)
+    let ending = source.contains("\r\n") ? "\r\n" : "\n"
+    var result = source
+    if !source.isEmpty {
+      var lines = source.components(separatedBy: "\n")
+      if lines.last == "" { lines.removeLast() } else { result += ending }
+      if lines.last.map(isBlank) == false { result += ending }
+    }
+    let block = ["[\(section)]"] + assignments.map { "\($0.key) = \($0.value)" }
+    return result + block.map { $0 + ending }.joined()
+  }
+
+  /// Deletes `[section]` through its last assignment, and dotted `section.` assignments elsewhere.
+  static func remove(section name: String, source: String) throws -> String {
+    try requireLineEditable(source)
+    let lines = source.components(separatedBy: "\n")
+    let parser = SimpleTomlParser()
+    var section = ""
+    var blockEnd: Int?
+    var removed = IndexSet()
+    var arrayEnd = -1
+    for (index, raw) in lines.enumerated() where index > arrayEnd {
+      let content = parser.stripComment(from: raw)
+      let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+      if trimmed.hasPrefix("[") {
+        section = sectionName(trimmed)
+        blockEnd = section == name ? index : nil
+        if section == name { removed.insert(index) }
+        continue
+      }
+      guard let equals = content.firstIndex(of: "=") else { continue }
+      let key = content[..<equals].trimmingCharacters(in: .whitespaces)
+      var last = index
+      if content[content.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+        .hasPrefix("[")
+      {
+        guard let array = SimpleTomlArray(lines: lines, assignedOn: index) else {
+          throw ConfigurationSourceEditError.ambiguousAssignment
+        }
+        arrayEnd = array.lastLine
+        last = array.lastLine
+      }
+      if let end = blockEnd {
+        removed.insert(integersIn: end...last)
+        blockEnd = last
+      } else if (section.isEmpty ? key : section + "." + key).hasPrefix(name + ".") {
+        removed.insert(integersIn: index...last)
+      }
+    }
+    // A block that had a blank line on both sides leaves only one behind.
+    for range in removed.rangeView.reversed()
+    where range.lowerBound > 0 && isBlank(lines[range.lowerBound - 1])
+      && (range.upperBound == lines.count || isBlank(lines[range.upperBound]))
+    {
+      removed.insert(range.lowerBound - 1)
+    }
+    return lines.indices.filter { !removed.contains($0) }.map { lines[$0] }.joined(separator: "\n")
+  }
+
+  /// The loader ignores unknown values. Refuse multiline constructs whose contents could otherwise
+  /// look like a known assignment to this line-oriented editor.
+  private static func requireLineEditable(_ source: String) throws {
+    guard !source.contains("\"\"\""), !source.contains("'''"),
+      !source.replacingOccurrences(of: "\r\n", with: "").contains("\r")
+    else { throw ConfigurationSourceEditError.ambiguousAssignment }
+  }
+
+  private static func sectionName(_ header: String) -> String {
+    String(header.dropFirst().dropLast())
+      .trimmingCharacters(in: .whitespaces).split(separator: ".").joined(separator: ".")
+  }
+
+  private static func isBlank(_ line: String) -> Bool {
+    line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private static func write(_ replacement: String?, over match: Match, in lines: inout [String]) {

@@ -159,7 +159,8 @@ final class StreamHarness {
     mode: Mode = .owner, sshService: ServerSSHService? = nil, pinsOwner: Bool = false,
     resumes: Bool = false, heldRevision: String? = nil,
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
-    portScanner: (any LocalPortScanning)? = nil
+    portScanner: (any LocalPortScanning)? = nil,
+    configuration: ConfigurationBootstrapResult? = nil
   ) async throws {
     let rows = try liveLayoutRows()
     self.rows = rows
@@ -189,7 +190,7 @@ final class StreamHarness {
     weak var liveProjection: WorkspaceTabActionContextProjection?
     let viewer = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/nonexistent/ibudo-stream.sock"),
-      filesServices: .localFixture, configuration: nil,
+      filesServices: .localFixture, configuration: configuration,
       database: try StorageTestFixture.migratedDatabase(), sshService: sshService,
       restorePlan: plan, serverSessionPersistence: writer,
       windowMetadataProvider: {

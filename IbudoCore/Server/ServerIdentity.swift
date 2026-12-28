@@ -46,6 +46,8 @@ public struct ServerInfo: Decodable, Sendable {
   public let sessionLayoutCleanup: Bool?
   /// Domains `changes.wait` accepts beyond the original set. Absent on older servers.
   public let changeDomains: [String]?
+  /// The owner's programs, in its order. Absent on older servers.
+  public let programs: [TerminalProgram]?
 }
 
 public struct ServerHandshake: Sendable {

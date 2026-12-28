@@ -43,7 +43,8 @@ public enum BuiltInActions {
     gitHubActions: GitHubActionHandlers = .unavailable,
     diffPaneActions: DiffPaneActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
-    snippetActions: SnippetActionHandlers = .unavailable
+    snippetActions: SnippetActionHandlers = .unavailable,
+    programs: @escaping @MainActor @Sendable () -> [TerminalProgram] = { [] }
   ) -> [ActionDescriptor] {
     var descriptors = defaultDescriptors(
       shellActions: shellActions,
@@ -67,6 +68,8 @@ public enum BuiltInActions {
       sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
       snippetActions: snippetActions
     )
+    descriptors += programDescriptors(
+      programs: programs, paneActions: paneActions, tabActions: workspaceTabActions)
     descriptors.append(
       descriptor(
         id: "diagnostics.copy_action_context",
@@ -129,6 +132,7 @@ public enum BuiltInActions {
       scopeHandler: shellActions.openPaletteScope,
       settingsHandler: shellActions.openSettings,
       addServerHandler: shellActions.addServer,
+      editProgramsHandler: shellActions.editPrograms,
       setServerEnabledAvailability: shellActions.setServerEnabledAvailability,
       setServerEnabledHandler: shellActions.setServerEnabled
     )

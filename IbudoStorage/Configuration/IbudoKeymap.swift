@@ -12,7 +12,8 @@ extension IbudoKeymap {
         ("b", "palette.scope.branches"), ("r", "palette.scope.pull_requests"),
         ("s", "palette.scope.stash"), ("l", "palette.scope.history"),
         ("o", "palette.scope.remotes"),
-        ("n", "palette.scope.snippets"), ("h", "palette.scope.ssh"),
+        ("n", "palette.scope.snippets"), ("x", "palette.scope.programs"),
+        ("h", "palette.scope.ssh"),
         ("t", "palette.scope.tmux"), ("w", "palette.scope.workspaces"),
         ("p", "palette.scope.panes"), ("m", "palette.scope.comments"),
       ].map { key, action in

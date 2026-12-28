@@ -301,6 +301,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		info.ChangeDomains = append(info.ChangeDomains, string(hostapi.DomainTerminalPolicy))
 		policy, _ := loadTerminalPolicy(h.terminalPolicyPath)
 		info.WhenLastPaneExits = policy.lastPaneExit()
+		info.Programs = append([]hostapi.Program{}, policy.Programs...)
 		result = info
 	case "terminal.policy.set":
 		if !directOwnerGUI(ctx) {

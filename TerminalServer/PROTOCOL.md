@@ -531,6 +531,13 @@ renaming it into place. Only `version: 1` is required.
 `after_current`; any other value makes the policy invalid. They decide where
 `pane.create` with `sameSlot`, `diff.open` and `tab.create` put the new item.
 
+`programs` is an array of
+`{id,name,command,folder?,openIn,closeOnQuit}`; absent means none. `openIn` is
+`pane`, `split_right`, `split_down` or `tab`. A blank `id` or `command`, a control
+character in a string or another `openIn` makes the policy invalid.
+`server.info.programs` repeats the array in the same order, empty when there are
+none. See "Programs".
+
 ```json
 {
   "version": 1,
@@ -803,7 +810,7 @@ the client can resend once before the original deadline, using the same
 | `session.bootstrap` | `{}` | Creates the first session when all session row tables are empty. |
 | `pane.rename` | `{paneID,title}` | Sets the pane's `titleOverride` to the trimmed title. |
 | `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
-| `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?,browser?,cwd?}` | Adds a `terminal`, `filePreview` or `browser` pane next to the source pane. See below. |
+| `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?,browser?,cwd?,program?}` | Adds a `terminal`, `filePreview` or `browser` pane next to the source pane. See below. |
 | `browser.set_url` | `{paneID,url}` | Sets the browser pane's shared `currentURL`. See below. |
 | `browser.unbind_ssh` | `{paneID}` | Removes a browser pane's `sshPaneID` and page once that pane is gone. See below. |
 | `link.open` | `{workspaceTabID,sourcePaneID,text}` | Opens a clicked path as a file preview in the source pane's slot, or names a clicked folder. See below. |
@@ -820,7 +827,7 @@ the client can resend once before the original deadline, using the same
 | `pane.reorder_in_slot` | `{paneID,targetIndex}` | Moves the pane within its slot. See "Layout commands". |
 | `pane.split_with_pane` | `{paneID,targetSlotID,edge}` | Moves the pane into a new slot on one edge of a slot. See "Layout commands". |
 | `layout.set_ratio` | `{workspaceTabID,branchID,ratio}` | Sets a divider's ratio. See "Layout commands". |
-| `tab.create` | `{sourcePaneID}` | Adds a tab with one terminal at the end of the source pane's workspace, or after the source tab per the terminal policy. See below. |
+| `tab.create` | `{sourcePaneID,program?}` | Adds a tab with one terminal at the end of the source pane's workspace, or after the source tab per the terminal policy. See below. |
 | `workspace.create` | `{name?}` | Adds a workspace with one tab and one terminal. See below. |
 | `workspace.delete` | `{workspaceID,acknowledged?}` | Deletes the workspace with its tabs and panes. See below. |
 | `file_preview.set_metadata` | `{paneID,metadata}` | Sets the preview metadata. |
@@ -1241,6 +1248,40 @@ directory) and `invalid_layout` for `tab.create`; `window_not_found` (no
 workspace rows) and `cwd_unavailable` for `workspace.create`;
 `workspace_not_found`, `protected_default_workspace` and `requires_confirmation`
 for `workspace.delete`. Each refusal writes nothing.
+
+##### Programs
+
+`program` in `pane.create` (`kind:"terminal"` without `cwd`, else
+`invalid_request`) and `tab.create` names a program in the server's own terminal
+policy; a client never sends a command line. The terminal starts in the program's
+`folder`, where `~` is the server user's home, else where it would without a
+program. `openIn` is for clients: the server places the pane as the command says.
+A program without a `folder` whose `sourcePaneID` is an `sshTerminal` pane gets an
+`sshTerminal` pane on that host instead, started as `ssh.connect_profile` starts
+one: the pane's profile as saved now, in the folder its session last reported.
+It can also refuse with `ssh_unavailable`, `profile_not_found` or
+`invalid_profile`.
+Codes: `program_not_found`, and `program_folder_missing` when the folder is not
+there. The folder is checked as `cwd` is: `cwd_unavailable` when its disk does not
+answer in 10 s, and the reply may arrive after those of later commands.
+
+The server remembers the program in memory until the pane's terminal first
+starts, so a restarted server or a restored pane gives an ordinary shell. It
+types `command` and Return at the shell's first OSC 133 `B` mark, 200 ms after
+the last `A` mark without one, or after 10 s without either (1 s with shell
+integration off). Client `input` before the command starts (`C`) drops the
+program; a focus report alone does not. When that command ends (`D`) with exit
+code 0 while the pane's shell is in the foreground and `closeOnQuit` is true,
+the server hangs up the shell and treats it as an exit with code 0 (see
+"Terminal exit policy"). Otherwise the shell stays. A prompt mark (`A` or `B`)
+with the pane's shell in the foreground after `C` also ends the run, and the
+shell stays: the `D` before it was missed.
+
+In a managed SSH terminal only a mark types the command (`B`, or 200 ms after
+`A`), never a timeout, and `input` sent before the connection is `connected` (it
+answers sign-in questions) keeps the program. The server cannot see the host's
+foreground, so any prompt mark after `C` ends the run. A host shell without marks
+gets no command.
 
 #### Terminal exit policy
 

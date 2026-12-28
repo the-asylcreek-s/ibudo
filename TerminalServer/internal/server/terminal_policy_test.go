@@ -118,6 +118,57 @@ func TestTerminalPolicySetWakesPolicyWaiters(t *testing.T) {
 	}
 }
 
+func TestTerminalPolicyPrograms(t *testing.T) {
+	t.Parallel()
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
+	set := func(policy string) *hostapi.Error {
+		return h.execute(owner, hostapi.Request{Version: 1, ID: "publish", Identity: &h.identity, Method: "terminal.policy.set",
+			Payload: json.RawMessage(policy)}).Error
+	}
+	advertised := func() string {
+		info := h.execute(context.Background(), hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
+		var fields struct {
+			Programs json.RawMessage `json:"programs"`
+		}
+		if err := json.Unmarshal(info.Result, &fields); err != nil {
+			t.Fatal(err)
+		}
+		return string(fields.Programs)
+	}
+	const programs = `[{"id":"z","name":"Zed","command":"zed .","folder":"~/site","openIn":"split_down","closeOnQuit":true},` +
+		`{"id":"a","name":"Agent","command":"codex","openIn":"tab","closeOnQuit":false}]`
+
+	if got := advertised(); got != "[]" {
+		t.Fatalf("programs before a publication: %s", got)
+	}
+	if failure := set(`{"version":1,"programs":` + programs + `}`); failure != nil {
+		t.Fatal(failure)
+	}
+	if got := advertised(); got != programs {
+		t.Fatalf("programs = %s", got)
+	}
+	for name, program := range map[string]string{
+		"blank id":           `{"id":" ","command":"x","openIn":"pane"}`,
+		"blank command":      `{"id":"x","command":"  ","openIn":"pane"}`,
+		"two lines":          `{"id":"x","command":"a\nb","openIn":"pane"}`,
+		"unknown open place": `{"id":"x","command":"x","openIn":"window"}`,
+	} {
+		if failure := set(`{"version":1,"programs":[` + program + `]}`); failure == nil || failure.Code != "invalid_request" {
+			t.Errorf("%s: %+v", name, failure)
+		}
+	}
+	if failure := set(`{"version":1}`); failure != nil {
+		t.Fatal(failure)
+	}
+	if got := advertised(); got != "[]" {
+		t.Fatalf("programs after they were removed: %s", got)
+	}
+}
+
 func TestTerminalPolicyNewPositions(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

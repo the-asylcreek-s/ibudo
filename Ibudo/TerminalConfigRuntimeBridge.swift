@@ -34,6 +34,7 @@ struct TerminalConfigRuntimeBridge {
         newTabPosition: configuration?.config.terminal.newTabPosition ?? .default,
         nvimDiscovery: configuration?.config.terminal.nvimDiscovery ?? true,
         tmuxDiscovery: configuration?.config.terminal.tmuxDiscovery ?? true,
+        programs: configuration?.config.terminal.programs ?? [],
         controlSocketPath: controlSocketPath)
     else { throw ServerServiceError.invalidResponse }
     return policy
