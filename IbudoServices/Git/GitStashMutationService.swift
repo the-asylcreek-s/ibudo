@@ -654,9 +654,12 @@ public final class GitStashMutationService: @unchecked Sendable {
     case .gitUnavailable:
       message = "Local Git executable is unavailable."
     default:
+      let reason = result.stderrPreview.trimmingCharacters(in: .whitespacesAndNewlines)
       message =
         diagnosticCode == "git_stash_conflicts"
-        ? "Applied with conflicts. The stash was kept." : "Git stash mutation failed."
+        ? "Applied with conflicts. The stash was kept."
+        : reason.isEmpty
+          ? "Git stash mutation failed." : GitDiagnosticText.domainMessage(reason)
     }
     return GitContractError(
       code: code,

@@ -446,10 +446,55 @@ final class RuntimeLaunchBootstrapGitStaleResultsTests: RuntimeLaunchBootstrapGi
     XCTAssertTrue(gitActivity.isEmpty)
   }
 
-  func testCommitFailureStartedFromThePaletteIsAnnounced() async throws {
-    let notifier = RecordingGitNotifier()
-    GitRuntimeComposition.remoteSyncNotifier = notifier
-    defer { GitRuntimeComposition.remoteSyncNotifier = nil }
+  func testAFailedSwitchIsToldOnceInTheBell() async throws {
+    let (notices, bell) = recordingGitNotices()
+    GitRuntimeComposition.notices = notices
+    defer { GitRuntimeComposition.notices = nil }
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    try prepareCommittedTopicBranch(in: repo)
+    let repoRoot = canonicalPath(repo)
+    let branches = try ["main", "topic"].map { name in
+      GitBranchEntry(
+        fullRefName: "refs/heads/\(name)", displayName: name, kind: .local,
+        objectID: try GitObjectID(String(repeating: "1", count: 40)), isCurrent: name == "main")
+    }
+    let snapshot = branchSnapshot(repoRoot: repoRoot, branches: branches)
+    let refresher = RecordingGitRefreshService(snapshots: [snapshot, snapshot])
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitRepositoryRefresh: { request in await refresher.refresh(request) }
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    try Data().write(to: repo.appendingPathComponent(".git/index.lock"))
+
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(
+        id: "git.switch_branch",
+        payload: [
+          "repository_id": .string(repoRoot),
+          "full_ref_name": .string("refs/heads/topic"),
+        ]
+      ),
+      context: runtime.currentActionContext()
+    )
+
+    guard case .failed(let failure) = result else {
+      return XCTFail("Expected command-started branch failure, got \(result)")
+    }
+    XCTAssertTrue(failure.isAlreadyTold)
+    let announced = await waitUntilGitContext {
+      bell.items.first?.app == "Couldn't switch to topic"
+    }
+    XCTAssertTrue(announced, "\(bell.items)")
+    XCTAssertEqual(bell.items.count, 1)
+  }
+
+  func testAFailedCommitReachesTheBellOnlyWhenTheGitPanelIsNotShowingIt() async throws {
+    let (notices, bell) = recordingGitNotices()
+    notices.isInFront = { true }
+    GitRuntimeComposition.notices = notices
+    defer { GitRuntimeComposition.notices = nil }
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
     let staged = snapshot(
@@ -460,27 +505,33 @@ final class RuntimeLaunchBootstrapGitStaleResultsTests: RuntimeLaunchBootstrapGi
       defaultTerminalCWD: repo.path,
       gitRepositoryRefresh: { await refresher.refresh($0) },
       gitCommit: { _ in throw GitFailureOperation.commit.error(for: repo.path) })
+    let toggleGitPanel = ActionRequest(id: "workspace_tab.toggle_git_sidebar")
+    _ = runtime.actionDispatcher.dispatch(toggleGitPanel, context: runtime.currentActionContext())
     await runtime.reconcileGitFocusedRepoRuntime()
+    XCTAssertEqual(runtime.currentActionContext().activePanelMode, .git)
     let model = try focusedGitModel(in: runtime)
 
-    // The Git panel draws this one next to its button.
     XCTAssertEqual(model.commitFromUserAction(message: "ship it"), .succeeded)
     let shownInPanel = await waitUntilGitContext { model.lastInlineFailure != nil }
     XCTAssertTrue(shownInPanel)
-    XCTAssertTrue(notifier.notices.isEmpty)
+    XCTAssertEqual(bell.items.map(\.app), [])
 
-    GestureFailurePresenter.$silence.withValue(.untilReturn) {
-      XCTAssertEqual(model.commitFromUserAction(message: "ship it"), .succeeded)
-    }
-    let announced = await waitUntilGitContext { !notifier.notices.isEmpty }
-    XCTAssertTrue(announced)
-    XCTAssertEqual(
-      notifier.notices,
-      [
-        GitRemoteSyncNotice(
-          title: "Commit failed", subtitle: "", body: "Commit failed.", isFailure: true)
-      ])
+    _ = runtime.actionDispatcher.dispatch(toggleGitPanel, context: runtime.currentActionContext())
+    await runtime.reconcileGitFocusedRepoRuntime()
+    XCTAssertEqual(model.commitFromUserAction(message: "ship it"), .succeeded)
+    let announced = await waitUntilGitContext { bell.items.first?.app == "Couldn't commit" }
+    XCTAssertTrue(announced, "\(bell.items)")
+    XCTAssertEqual(bell.items.map(\.message), ["Commit failed."])
   }
+}
+
+/// Git notices as the app posts them, with nothing sent to macOS.
+@MainActor
+func recordingGitNotices() -> (service: ImagePasteNotificationService, bell: BellStore) {
+  let bell = BellStore()
+  let client = ImagePasteNotificationClient(
+    authorization: { .denied }, requestAuthorization: { false }, add: { _ in })
+  return (ImagePasteNotificationService(client: client, bell: bell), bell)
 }
 
 private enum GitFailureOperation: CaseIterable {
@@ -615,22 +666,5 @@ private actor QueueingGitRefreshService {
 
   func requests() -> [GitRefreshRequest] {
     recordedRequests
-  }
-}
-
-@MainActor
-private final class RecordingGitNotifier: GitRemoteSyncNotifying {
-  private(set) var notices: [GitRemoteSyncNotice] = []
-
-  func began(
-    _ title: String, repositoryID: GitRepositoryID, operationID: GitOperationID,
-    paneID: PaneContentID
-  ) {}
-  func dropped(operationID: GitOperationID) {}
-
-  func notify(
-    _ notice: GitRemoteSyncNotice, repositoryID: GitRepositoryID, operationID: GitOperationID
-  ) async {
-    notices.append(notice)
   }
 }

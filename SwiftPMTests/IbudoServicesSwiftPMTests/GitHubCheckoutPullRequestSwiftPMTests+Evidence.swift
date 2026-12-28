@@ -60,9 +60,12 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
     let service = try await checkoutService(runner: runner, context: context)
     let authorization = try await service.prepare(context)
 
-    #expect(
-      await service.checkout(authorization, operationID: "conflicting-dirty")
-        == .commandFailed)
+    let result = await service.checkout(authorization, operationID: "conflicting-dirty")
+    guard case .commandFailed(let reason) = result else {
+      Issue.record("Expected a failed command, got \(result)")
+      return
+    }
+    #expect(reason.contains("tracked.txt"))
     #expect(try repo.currentBranch() == "main")
     #expect(try repo.read("tracked.txt") == "local conflict\n")
   }
@@ -156,7 +159,9 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
       refresh: { await refresh.record($0) })
     let authorization = try await service.prepare(context)
 
-    #expect(await service.checkout(authorization, operationID: "collision") == .commandFailed)
+    #expect(
+      await service.checkout(authorization, operationID: "collision")
+        == .commandFailed(reason: "a branch named feature already exists"))
     #expect(await refresh.domains == [[.branch, .status, .history]])
   }
 
@@ -171,7 +176,7 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
       existingOID: mismatch == "collision" ? wrong : nil)
     let service = try await checkoutService(runner: runner, context: context)
     let authorization = try await service.prepare(context)
-    #expect(await service.checkout(authorization, operationID: mismatch) == .commandFailed)
+    #expect(await service.checkout(authorization, operationID: mismatch) == .commandFailed(reason: ""))
     #expect(await runner.requests.contains { $0.arguments.first == "checkout" } == false)
     #expect(await runner.requests.allSatisfy { $0.environmentSnapshot?["HOME"] == "/test-home" })
   }
@@ -208,7 +213,7 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
 
     #expect(
       await service.checkout(authorization, operationID: "bare")
-        == (checkoutSucceeds ? .succeeded : .commandFailed))
+        == (checkoutSucceeds ? .succeeded : .commandFailed(reason: "error: local changes")))
   }
 
   private func checkoutContext(

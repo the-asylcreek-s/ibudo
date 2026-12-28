@@ -60,15 +60,15 @@ extension CommandPaletteController {
     waiters.forEach { $0.resume() }
   }
 
-  /// The palette was opened again while the action ran. What it shows now stays as it is, but the
+  /// Also for a palette opened again while the action ran: what it shows stays as it is, but the
   /// user is still told that the action failed.
-  func reportLateFailure(_ result: ActionDispatchResult, of request: ActionRequest) {
+  func reportFailure(_ result: ActionDispatchResult, of request: ActionRequest) {
     switch result {
-    case .unavailable(let refusal):
+    case .unavailable(let refusal) where !refusal.isAlreadyTold:
       reportRefusal(of: request, refusal.reason, refusal.diagnosticCode)
-    case .failed(let failure):
+    case .failed(let failure) where !failure.isAlreadyTold:
       reportRefusal(of: request, failure.message, failure.diagnostic.diagnosticCode)
-    case .succeeded, .requiresConfirmation: break
+    default: break
     }
   }
 
@@ -151,7 +151,7 @@ extension CommandPaletteController {
             canceling: focusRestorationHandle
           )
         else {
-          if let result { reportLateFailure(result, of: request) }
+          if let result { reportFailure(result, of: request) }
           return
         }
         if let result {

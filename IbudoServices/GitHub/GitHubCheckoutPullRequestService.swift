@@ -40,7 +40,8 @@ public struct GitHubCheckoutAuthorization: Equatable, Sendable {
 
 public enum GitHubCheckoutResult: Equatable, Sendable {
   case succeeded
-  case commandFailed
+  /// Git's own words, empty when it said nothing.
+  case commandFailed(reason: String)
   case commandNotStarted
   case stalePresentation
   case confirmationInvalid(GitHubConfirmationDecision)
@@ -156,7 +157,9 @@ public actor GitHubCheckoutPullRequestService {
           let disposition: GitCommandStartedDisposition =
             result.succeeded
             ? .succeeded
-            : .failed(Self.checkoutCommandError(repoRoot: operation.request.repoRoot))
+            : .failed(
+              Self.checkoutCommandError(
+                repoRoot: operation.request.repoRoot, stderr: result.stderrPreview))
           return GitOperationCompletion(
             refreshDomains: [.branch, .status, .history],
             commandStartedDisposition: disposition)
@@ -170,8 +173,8 @@ public actor GitHubCheckoutPullRequestService {
       case .succeeded:
         await refreshCurrentPullRequest()
         return .succeeded
-      case .failed:
-        return .commandFailed
+      case .failed(let error):
+        return .commandFailed(reason: error.message)
       }
     } catch let error as GitContractError
       where error.diagnosticCode == "github_checkout_operation_excluded"
@@ -198,11 +201,12 @@ public actor GitHubCheckoutPullRequestService {
 
   private enum CheckoutRefusal: Error { case stale, notStarted }
 
-  private static func checkoutCommandError(repoRoot: String) -> GitContractError {
+  private static func checkoutCommandError(repoRoot: String, stderr: String) -> GitContractError {
     GitContractError(
       code: .commandFailed, repoRoot: repoRoot, operationFamily: .branch,
       diagnosticCode: "github_checkout_failed", retrySuitability: .notRetryable,
-      message: "Pull request checkout failed.")
+      message: GitDiagnosticText.domainMessage(
+        stderr.trimmingCharacters(in: .whitespacesAndNewlines)))
   }
 
   private static func checkoutExcludedError(repoRoot: String) -> GitContractError {

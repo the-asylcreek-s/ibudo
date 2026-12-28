@@ -39,20 +39,14 @@ extension GitHubModalCoordinator {
     finish(.succeeded)
   }
 
-  func showMergeCleanupIssues(_ details: String) {
-    let title = "Merge completed with cleanup issues"
-    if isPresenting, let state = mergeStateForTesting, state.isMerged {
-      state.showResult(title: title, details: details)
-      return
-    }
-    let alert = NSAlert()
-    alert.messageText = title
-    alert.informativeText = details
-    if let window = sheetParentWindow ?? presentationWindow(origin: nil) {
-      alert.beginSheetModal(for: window)
-    } else {
-      alert.runModal()
-    }
+  static let mergeCleanupIssuesTitle = "Merge completed with cleanup issues"
+
+  /// False when the merge sheet is closed, so the caller has to tell the user.
+  @discardableResult
+  func showMergeCleanupIssues(_ details: String) -> Bool {
+    guard isPresenting, let state = mergeStateForTesting, state.isMerged else { return false }
+    state.showResult(title: Self.mergeCleanupIssuesTitle, details: details)
+    return true
   }
 
   private func mergeProgressDidChange(_ progress: GitHubMergeProgress, formID: String) {
