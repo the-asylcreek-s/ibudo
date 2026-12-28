@@ -217,7 +217,8 @@ func bashPromptEntry(function string) string {
 const bashPromptMarks = `case $- in *i*)
   if [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 4 ]; }; then
     __ibudo_prompt_mark() {
-      builtin eval "$1"
+      # The extra word is empty; it records the status without changing $? or PIPESTATUS.
+      builtin eval "$1" ${__ibudo_u[__ibudo_command_status=$?]-}
       __ibudo_prompt_mark_print "$?"
     }
     # Its own function, so a DEBUG trap set by the user's text fires once for the
@@ -231,7 +232,8 @@ const bashPromptMarks = `case $- in *i*)
       # Nothing there sets redraw=last again, so redraw=1 would erase its upper
       # prompt lines on a resize.
       [[ ${PS1@a} != *x* ]] || { PS0=${PS0/'\e]133;A;redraw=1\a'}; builtin export PS0; }
-      [[ -z ${__ibudo_prompt_marked-} ]] || builtin printf '\033]133;D\007'
+      [[ -z ${__ibudo_prompt_marked-} ]] || builtin printf '\033]133;D;%s\007' "$__ibudo_command_status"
+      builtin export -n __ibudo_command_status
       __ibudo_prompt_marked=1
       builtin printf '\033]133;A;redraw=last\007'
       return "$1"
@@ -279,9 +281,11 @@ const zshPromptMarks = `if [[ -o interactive ]] && (( ! ${+functions[__ibudo_pro
     if [[ -n ${__ibudo_prompt_mark_ps2+x} && $PS2 == $__ibudo_prompt_mark_ps2 ]]; then PS2=$__ibudo_prompt_mark_clean_ps2; fi
   }
   __ibudo_prompt_mark_precmd() {
+    # Read before emulate, which resets $?.
+    builtin local __ibudo_command_status=$?
     emulate -L zsh -o no_aliases
     __ibudo_prompt_mark_restore
-    [[ -z ${__ibudo_prompt_mark_running-} ]] || print -n $'\e]133;D\a'
+    [[ -z ${__ibudo_prompt_mark_running-} ]] || print -n $'\e]133;D;'$__ibudo_command_status$'\a'
     typeset -g __ibudo_prompt_mark_running=
     if [[ -o prompt_percent ]]; then
       typeset -g __ibudo_prompt_mark_clean_ps1=$PS1 __ibudo_prompt_mark_clean_ps2=$PS2
