@@ -29,6 +29,30 @@ struct PaneOperationSwiftPMTests {
     _ = snapshot
   }
 
+  @Test func testMaximizeFollowsFocusInsideItsSlotAndEndsWhenFocusLeavesIt() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let tabID = store.selectedTabID
+    guard case .created(let siblingID) = store.createLocalTerminalPane(in: tabID),
+      case .created(let otherSlotID) = store.createLocalTerminalPane(in: tabID)
+    else {
+      Issue.record("Expected three panes")
+      return
+    }
+    var snapshot = twoPaneSnapshot(selectedSlotID: "slot-1", secondPaneID: otherSlotID)
+    snapshot.slotRecords[0].contentIDs = ["pane-1", siblingID]
+    expectEqual(store.applyBonsplitLayoutSnapshot(snapshot, to: tabID), .applied(tabID))
+
+    expectEqual(store.toggleMaximizedPane("pane-1", in: tabID), .maximized("pane-1"))
+    store.selectPaneContent(siblingID, in: tabID)
+    expectEqual(store.selectedTab!.maximizedPaneContentID, siblingID)
+    expectEqual(store.toggleMaximizedPane("pane-1", in: tabID), .restored)
+
+    expectEqual(store.toggleMaximizedPane(siblingID, in: tabID), .maximized(siblingID))
+    store.selectPaneContent(otherSlotID, in: tabID)
+    #expect(store.selectedTab!.maximizedPaneContentID == nil)
+    #expect(store.selectedTab!.isPaneVisible(otherSlotID))
+  }
+
   @Test func testReorderInSlotPreservesPaneIdentityAndSelection() {
     let slot = PaneSlotRecord(
       id: "slot-1",

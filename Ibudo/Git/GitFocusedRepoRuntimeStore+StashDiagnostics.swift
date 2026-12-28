@@ -64,6 +64,9 @@ extension GitFocusedRepoRuntimeStore {
             confirmationID: confirmationID
           ))
       }
+      GitBellRun(
+        stash: request.action.actionID, operationID: request.operationID, context: resolved
+      ).began()
       return await finishStashMutationDispatch(
         await service.perform(
           request,
@@ -181,7 +184,9 @@ extension GitFocusedRepoRuntimeStore {
         ? error.message
         : hasConflicts
           ? "Resolve the conflicts in the Diff tab."
-          : "Review the current repository state and try again."
+          : error.diagnosticCode == "git_stash_failed"
+            ? error.message
+            : "Review the current repository state and try again."
     )
   }
 
@@ -313,6 +318,31 @@ extension GitFocusedRepoRuntimeStore {
       Double(components.seconds) * 1_000
       + Double(components.attoseconds) / 1_000_000_000_000_000
     return max(milliseconds, 0.001)
+  }
+
+  /// Ends the bell's run too, and marks the failure as told so the palette does not repeat it.
+  func toldStashFailure(
+    _ error: GitContractError, actionID: ActionID, operationID: GitOperationID,
+    model: GitFocusedRepoRuntimeModel, context: GitFocusedRepoContext, finished: Bool = false
+  ) -> ActionDispatchFailure {
+    let run = GitBellRun(stash: actionID, operationID: operationID, context: context)
+    let shown = model.panelShowsFailure(actionID, error.diagnosticCode)
+    var failure = stashFailure(actionID: actionID, error: error, finished: finished)
+    failure.isAlreadyTold =
+      if finished {
+        run.report(stashFinishedTitle(actionID), detail: error.message, shownElsewhere: shown)
+      } else if error.diagnosticCode == "git_stash_conflicts" {
+        run.report("Stash applied with conflicts", detail: error.message, shownElsewhere: shown)
+      } else if stashFinalPreflightChanged(error) {
+        run.report(run.failedTitle, detail: stashRepositoryChanged, shownElsewhere: shown)
+      } else {
+        run.failed(error, shownElsewhere: shown)
+      }
+    return failure
+  }
+
+  var stashRepositoryChanged: String {
+    "The repository changed before Git could start. Review the current changes and try again."
   }
 
   func stashFailure(

@@ -53,6 +53,18 @@ struct SensitiveDataRedactionSwiftPMTests {
   }
 
   @Test
+  func redactsCredentialsInNotificationURLsAndGitHubTokens() {
+    let redaction = SensitiveDataRedaction()
+
+    #expect(
+      redaction.sanitizeNotificationText("origin\thttps://bob:hunter2@example.com/a.git (fetch)")
+        == "origin\thttps://[redacted]@example.com/a.git (fetch)")
+    #expect(redaction.sanitizeNotificationText("used ghp_abc123") == "used [redacted]")
+    #expect(
+      redaction.sanitizeNotificationText("/home/me/sk-learn/a.csv") == "/home/me/sk-learn/a.csv")
+  }
+
+  @Test
   func redactsNotificationSensitiveKeyValuesWithCommonPrefixes() {
     let redaction = SensitiveDataRedaction()
 

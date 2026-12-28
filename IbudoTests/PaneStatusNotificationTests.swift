@@ -37,6 +37,19 @@ final class PaneStatusNotificationTests: XCTestCase {
     XCTAssertNil(requests.first?.trigger)
   }
 
+  func testASoundOnlyNotificationIsPresentedWithoutABanner() async {
+    var requests: [UNNotificationRequest] = []
+    let service = service { requests.append($0) }
+    for soundOnly in [true, false] {
+      await service.notifyPaneStatus(
+        title: "t", subtitle: "s", body: "b", paneID: "p1", sound: true, soundOnly: soundOnly,
+        isStillWanted: { true })
+    }
+    XCTAssertEqual(
+      requests.map { ImagePasteNotificationService.paneStatusPresentation($0.content) },
+      [[.sound], [.banner, .list, .sound]])
+  }
+
   func testNothingIsPostedWithoutPermission() async {
     var requests: [UNNotificationRequest] = []
     let service = service(status: .denied) { requests.append($0) }

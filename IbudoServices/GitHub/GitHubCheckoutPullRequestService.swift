@@ -1,5 +1,6 @@
 import Foundation
 import IbudoCore
+import os
 
 public struct GitHubCheckoutLiveContext: Equatable, Sendable {
   public let presentation: GitHubPullRequestPresentationIdentity
@@ -40,7 +41,8 @@ public struct GitHubCheckoutAuthorization: Equatable, Sendable {
 
 public enum GitHubCheckoutResult: Equatable, Sendable {
   case succeeded
-  case commandFailed
+  /// Git's own words, empty when it said nothing.
+  case commandFailed(reason: String)
   case commandNotStarted
   case stalePresentation
   case confirmationInvalid(GitHubConfirmationDecision)
@@ -124,6 +126,8 @@ public actor GitHubCheckoutPullRequestService {
       operationID: GitOperationID(operationID), family: .branch,
       repoRoot: captured.localRepositoryID.root, repositoryID: captured.localRepositoryID,
       requestID: GitRequestID(operationID), retrySuitability: .notRetryable)
+    // `GitContractError` keeps 240 characters, which cuts Git's list of blocked files short.
+    let gitReason = OSAllocatedUnfairLock(initialState: "")
     do {
       // End the mutation's lease before panel refreshes acquire their own scopes.
       let completion = try await GitHubEnvironmentScope.withRepository(
@@ -153,10 +157,14 @@ public actor GitHubCheckoutPullRequestService {
               retrySuitability: .notRetryable, message: "Pull request checkout was interrupted.")
           }
           guard result.didStart else { throw CheckoutRefusal.notStarted }
+          let stderr = result.stderrPreview.trimmingCharacters(in: .whitespacesAndNewlines)
+          gitReason.withLock { $0 = stderr }
           let disposition: GitCommandStartedDisposition =
             result.succeeded
             ? .succeeded
-            : .failed(Self.checkoutCommandError(repoRoot: operation.request.repoRoot))
+            : .failed(
+              Self.checkoutCommandError(
+                repoRoot: operation.request.repoRoot, stderr: stderr))
           return GitOperationCompletion(
             refreshDomains: [.branch, .status, .history],
             commandStartedDisposition: disposition)
@@ -171,7 +179,7 @@ public actor GitHubCheckoutPullRequestService {
         await refreshCurrentPullRequest()
         return .succeeded
       case .failed:
-        return .commandFailed
+        return .commandFailed(reason: gitReason.withLock { $0 })
       }
     } catch let error as GitContractError
       where error.diagnosticCode == "github_checkout_operation_excluded"
@@ -198,11 +206,11 @@ public actor GitHubCheckoutPullRequestService {
 
   private enum CheckoutRefusal: Error { case stale, notStarted }
 
-  private static func checkoutCommandError(repoRoot: String) -> GitContractError {
+  private static func checkoutCommandError(repoRoot: String, stderr: String) -> GitContractError {
     GitContractError(
       code: .commandFailed, repoRoot: repoRoot, operationFamily: .branch,
       diagnosticCode: "github_checkout_failed", retrySuitability: .notRetryable,
-      message: "Pull request checkout failed.")
+      message: GitDiagnosticText.domainMessage(stderr))
   }
 
   private static func checkoutExcludedError(repoRoot: String) -> GitContractError {

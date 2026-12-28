@@ -250,6 +250,10 @@
                       "description" : "Search Git History"
                     },
                     {
+                      "const" : "palette.scope.panes",
+                      "description" : "Search Panes"
+                    },
+                    {
                       "const" : "palette.scope.pull_requests",
                       "description" : "Search Pull Requests"
                     },
@@ -3619,6 +3623,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "palette.scope.panes"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "palette.scope.pull_requests"
                           }
                         ],
@@ -4362,6 +4393,39 @@
                               "pane_id",
                               "target_index",
                               "workspace_tab_id"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "pane.reveal"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "server" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "pane_id",
+                              "server"
                             ],
                             "type" : "object"
                           }
@@ -6884,6 +6948,10 @@
                           "description" : "Search Git History"
                         },
                         {
+                          "const" : "palette.scope.panes",
+                          "description" : "Search Panes"
+                        },
+                        {
                           "const" : "palette.scope.pull_requests",
                           "description" : "Search Pull Requests"
                         },
@@ -6978,6 +7046,10 @@
                         {
                           "const" : "pane.reorder_in_slot",
                           "description" : "Reorder Pane In Slot"
+                        },
+                        {
+                          "const" : "pane.reveal",
+                          "description" : "Go to Pane"
                         },
                         {
                           "const" : "pane.split_down",

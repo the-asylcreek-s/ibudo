@@ -23,42 +23,28 @@ extension ImagePasteNotificationService {
     ]
   }
 
-  /// Reports a finished download. A saved file gets a "Show in Finder" action; when banners are off
-  /// an alert stands in, so neither result is silently dropped.
-  public func notifyDownload(
-    _ outcome: FileDownloadOutcome, fallback: (@MainActor (FileDownloadOutcome) -> Void)? = nil
-  ) async {
-    preparePermission(eventID: nil, record: { _, _ in })
-    _ = await permission?.value
+  /// A saved file stays in the bell, where a click shows it in Finder.
+  public func notifyDownload(_ outcome: FileDownloadOutcome) async {
     switch outcome {
     case .failed(let name, let message):
       let title = name.map { "Download failed: \(Self.displayName($0))" } ?? "Download failed"
-      let canPresentBanner = await client.canPresentBanner()
-      var alert: (@MainActor (String) -> Void)?
-      if let fallback { alert = { _ in fallback(outcome) } }
-      await notifyActionFailure(
-        title: title, category: Self.fileDownloadFailureCategory, message: message,
-        canPresentBanner: canPresentBanner, fallback: alert)
+      await announce(
+        BellNotice(
+          id: "\(Self.fileDownloadFailureCategory)-\(UUID().uuidString)", title: title,
+          detail: message),
+        .failed)
     case .saved(let path):
       let url = URL(fileURLWithPath: path)
       let name = Self.displayName(url.lastPathComponent)
-      guard await client.canPresentBanner(),
-        [.authorized, .provisional].contains(await client.authorization())
-      else {
-        Self.showSaved(outcome, name: name, url: url, fallback: fallback)
-        return
-      }
       let content = UNMutableNotificationContent()
       content.categoryIdentifier = Self.fileDownloadCategory
       content.title = "Download complete"
       content.body = name
       content.userInfo = [Self.fileDownloadPathKey: path]
-      do {
-        try await client.add(
-          UNNotificationRequest(
-            identifier: "\(Self.fileDownloadCategory)-\(UUID().uuidString)", content: content,
-            trigger: nil))
-      } catch { Self.showSaved(outcome, name: name, url: url, fallback: fallback) }
+      let notice = BellNotice(
+        id: "\(Self.fileDownloadCategory)-\(UUID().uuidString)", title: content.title, detail: name,
+        open: { Self.revealInFinder(url) })
+      await deliver(notice, .done, content: content, keepsRow: true)
     }
   }
 
@@ -81,23 +67,5 @@ extension ImagePasteNotificationService {
   private nonisolated static func displayName(_ name: String) -> String {
     SensitiveDataRedaction().sanitizeNotificationText(
       (name as NSString).lastPathComponent, maxLength: 140)
-  }
-
-  @MainActor private static func showSaved(
-    _ outcome: FileDownloadOutcome, name: String, url: URL,
-    fallback: (@MainActor (FileDownloadOutcome) -> Void)?
-  ) {
-    if let fallback {
-      fallback(outcome)
-      return
-    }
-    let alert = NSAlert()
-    alert.messageText = "Download complete"
-    alert.informativeText = name
-    alert.addButton(withTitle: "Show in Finder")
-    alert.addButton(withTitle: "OK")
-    whenRunLoopIsIdle {
-      if alert.runModal() == .alertFirstButtonReturn { revealInFinder(url) }
-    }
   }
 }

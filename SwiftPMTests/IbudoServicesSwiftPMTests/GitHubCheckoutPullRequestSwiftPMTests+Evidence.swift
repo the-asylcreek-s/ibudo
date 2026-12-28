@@ -60,9 +60,12 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
     let service = try await checkoutService(runner: runner, context: context)
     let authorization = try await service.prepare(context)
 
-    #expect(
-      await service.checkout(authorization, operationID: "conflicting-dirty")
-        == .commandFailed)
+    let result = await service.checkout(authorization, operationID: "conflicting-dirty")
+    guard case .commandFailed(let reason) = result else {
+      Issue.record("Expected a failed command, got \(result)")
+      return
+    }
+    #expect(reason.contains("tracked.txt"))
     #expect(try repo.currentBranch() == "main")
     #expect(try repo.read("tracked.txt") == "local conflict\n")
   }
@@ -156,8 +159,27 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
       refresh: { await refresh.record($0) })
     let authorization = try await service.prepare(context)
 
-    #expect(await service.checkout(authorization, operationID: "collision") == .commandFailed)
+    #expect(
+      await service.checkout(authorization, operationID: "collision")
+        == .commandFailed(reason: "a branch named feature already exists"))
     #expect(await refresh.domains == [[.branch, .status, .history]])
+  }
+
+  @Test
+  func aLongListOfBlockedFilesKeepsGitsAdvice() async throws {
+    let fixture = try GitHubMutationFixture()
+    let context = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
+    let files = (1...8).map { "\tIbudoServices/GitHub/GitHubCheckoutPullRequestService\($0).swift\n" }
+    let reason =
+      "error: Your local changes to the following files would be overwritten by checkout:\n"
+      + files.joined() + "Please commit your changes or stash them before you switch branches."
+    let runner = RecordingNativeCheckoutRunner([.failure(exitCode: 1, stderr: reason)])
+    let service = try await checkoutService(runner: runner, context: context)
+    let authorization = try await service.prepare(context)
+
+    #expect(
+      await service.checkout(authorization, operationID: "blocked")
+        == .commandFailed(reason: reason))
   }
 
   @Test(arguments: ["fetched", "collision"])
@@ -171,7 +193,7 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
       existingOID: mismatch == "collision" ? wrong : nil)
     let service = try await checkoutService(runner: runner, context: context)
     let authorization = try await service.prepare(context)
-    #expect(await service.checkout(authorization, operationID: mismatch) == .commandFailed)
+    #expect(await service.checkout(authorization, operationID: mismatch) == .commandFailed(reason: ""))
     #expect(await runner.requests.contains { $0.arguments.first == "checkout" } == false)
     #expect(await runner.requests.allSatisfy { $0.environmentSnapshot?["HOME"] == "/test-home" })
   }
@@ -208,7 +230,7 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
 
     #expect(
       await service.checkout(authorization, operationID: "bare")
-        == (checkoutSucceeds ? .succeeded : .commandFailed))
+        == (checkoutSucceeds ? .succeeded : .commandFailed(reason: "error: local changes")))
   }
 
   private func checkoutContext(
