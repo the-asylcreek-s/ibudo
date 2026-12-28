@@ -371,7 +371,7 @@ public final class FocusTransitionCoordinator {
     updateFocusPresentation(
       paneID: applied.restoredPaneID,
       owner: applied.restoredOwner,
-      actionContext: snapshot.actionContext
+      actionContext: applied.replacementContext ?? snapshot.actionContext
     )
     if recordsDiagnostics {
       diagnostics.traceRecorder?.recordRestoreApplied(
@@ -764,9 +764,11 @@ extension FocusTransitionCoordinator {
     if !result.succeeded, let current = currentActionContext(actionContext),
       let replacement = current.selectedPane?.id, replacement != paneID
     {
-      return restorePane(
+      var restored = restorePane(
         replacement, owner: paneOwner(for: replacement, in: current), actionContext: current,
         dispatcher: dispatcher, realizedDiagnosticCode: realizedDiagnosticCode)
+      restored.replacementContext = restored.replacementContext ?? current
+      return restored
     }
     let realized = result.succeeded && isPaneFocusRealized(paneID, actionContext)
     if result.succeeded && !realized {

@@ -369,10 +369,18 @@ enum RuntimeFocusComposition {
           bonsplitWorkspaceTabSurfaceRegistry.cancelPendingInteractionFocus()
         },
         currentActionContext: { context in
-          context.workspaceTab.flatMap {
-            workspaceRuntimeAccess.actionContext(
-              tabID: $0.id, focusedWindowID: context.focusedWindowID)
+          guard let tabID = context.workspaceTab?.id else { return nil }
+          if let current = workspaceRuntimeAccess.actionContext(
+            tabID: tabID, focusedWindowID: context.focusedWindowID)
+          {
+            return current
           }
+          // The whole tab closed, so the tab now shown takes over.
+          guard foundation.runtimeReference.runtime?.workspaceServices.isLocal == true else {
+            return nil
+          }
+          return workspaceRuntimeAccess.selectedActionContext(
+            focusedWindowID: context.focusedWindowID)
         }
       )
       browser.addressFocusRegistry.focusRealized = {
