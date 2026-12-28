@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ibudo-remote/foreground"
+	"ibudo-remote/sshclient"
 )
 
 func waitFor(t *testing.T, what string, done func() bool) {
@@ -302,4 +303,42 @@ func TestSSHFallbackCWDIsPublishedOnTheHelperSnapshot(t *testing.T) {
 			t.Fatalf("%q kept as %q", invalid, got)
 		}
 	}
+}
+
+func TestSSHFolderIsTheLastOneTheSessionReported(t *testing.T) {
+	t.Parallel()
+	helper := &sshHelperSession{}
+	ref := managedTerminalReference{ConnectionID: "connection", Generation: "generation"}
+	c := &sshConnection{helper: helper, snapshot: &sshConnectionSnapshot{State: sshConnected,
+		Resource: sshConnectionResource{ConnectionID: ref.ConnectionID, Generation: ref.Generation}}}
+	s := &server{sshConnections: map[string]*sshConnection{ref.ConnectionID: c}}
+	publish := func(session, state string, cwd *sshclient.CWDEvent) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.publishSSHHelperLocked(c, sshHelperSnapshot{SessionID: session, State: state, CWD: cwd})
+	}
+	expect := func(step, want string) {
+		t.Helper()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if got := c.snapshot.Folder; got != want {
+			t.Fatalf("%s: folder = %q, want %q", step, got, want)
+		}
+	}
+	shell := &sshclient.CWDEvent{Path: "/home/app"}
+
+	publish("session", "ready", shell)
+	expect("shell report", "/home/app")
+	s.setSSHFallbackCWD(ref, helper, "/srv/nested")
+	expect("nested shell", "/srv/nested")
+	publish("session", "ready", shell)
+	expect("shell report behind a nested shell", "/srv/nested")
+	s.setSSHFallbackCWD(ref, helper, "")
+	expect("back at the prompt", "/home/app")
+	publish("session", "ready", nil)
+	expect("no usable folder", "/home/app")
+	publish("retry", "bootstrapping", nil)
+	expect("helper retry", "/home/app")
+	publish("retry", "unavailable", nil)
+	expect("helper failure", "/home/app")
 }

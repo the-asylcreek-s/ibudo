@@ -63,7 +63,7 @@ actor LocalCheckoutGitHubRunner: GitCommandRunning {
     let result = repository.gitResult(["switch", branch])
     return .init(
       stdout: Data(result.stdout.utf8), stderr: Data(result.stderr.utf8), exitCode: result.status,
-      commandSummary: "git")
+      commandSummary: "git", stderrPreview: result.stderr)
   }
 }
 

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 @testable import IbudoAppShell
 import IbudoBrowserRuntime
@@ -82,6 +83,58 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
     XCTAssertEqual(result.outcome, .notApplied)
     XCTAssertFalse(commandKinds.contains(.unexpected))
+  }
+
+  func testAResultIsReportedAfterItsForwardedWorkspaceIsGone() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: directory.path,
+      gitFocusedRepoResolver: { path, _ in
+        .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
+      })
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let context = Self.actionContext(try resolvedContext(in: runtime))
+    let parent = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    parent.isReleasedWhenClosed = false
+    parent.orderFront(nil)
+    defer { parent.close() }
+    var lostWorkspace: @MainActor () -> Void = {}
+    let production = GitHubProductionWorkflowCoordinator(
+      executor: GitHubProductionReconciliationRunner(), gitRunner: runtime.gitCommandRunner,
+      operationQueue: runtime.gitOperationQueue,
+      operationCoordinator: runtime.gitHubOperationCoordinator,
+      runCleanup: runtime.gitHubRunCleanup,
+      focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,
+      dispatchModal: { _, _, _ in
+        lostWorkspace()
+        return .unavailable(
+          ActionUnavailable(
+            reason: "The pull request close outcome is unresolved.",
+            diagnosticCode: "github_close_unresolved"))
+      })
+    lostWorkspace = { [weak production] in production?.discardForwardedPresentation() }
+    let sheet = Task {
+      await production.modalCoordinator.presentConfirmation(
+        GitHubConfirmationModalRequest(
+          actionID: "github.close_pull_request", targetID: "target", context: context,
+          prompt: ActionConfirmationPrompt(
+            id: "close", title: "Close Pull Request", message: "Close #7.", destructive: true)))
+    }
+    try await waitForGitTest("sheet") { production.modalCoordinator.isPresenting }
+    var reported: [String] = []
+    let presenter = GestureFailurePresenter { title, message in reported += [title, message] }
+    GestureFailurePresenter.$override.withValue(presenter) {
+      production.modalCoordinator.submitForTesting()
+    }
+
+    let outcome = await sheet.value
+    XCTAssertEqual(outcome, .invalidated)
+    try await waitForGitTest("report") { !reported.isEmpty }
+    XCTAssertEqual(
+      reported, ["Action not confirmed", "The pull request close outcome is unresolved."])
   }
 
   func testFreshListDuplicateRetainsItsOwnAuthorityWhenCurrentIsStale() async throws {

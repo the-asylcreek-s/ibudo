@@ -10,10 +10,10 @@ final class UploadActivityOwnerTests: XCTestCase {
   private final class Fake {
     var status: UNAuthorizationStatus = .authorized
     var requests: [UNNotificationRequest] = []
-    var alerts: [String] = []
+    let bell = BellStore()
     lazy var service = ImagePasteNotificationService(client: .init(
       authorization: { self.status }, requestAuthorization: { self.status = .denied; return false },
-      add: { self.requests.append($0) }), presentAlert: { self.alerts.append("\($0): \($1)") })
+      add: { self.requests.append($0) }), bell: bell)
   }
   private final class TraceLines: @unchecked Sendable {
     private let lock = NSLock()
@@ -47,21 +47,21 @@ final class UploadActivityOwnerTests: XCTestCase {
   }
   private func drain() async { for _ in 0..<30 { await Task.yield() } }
 
-  func testAHiddenBatchAlertsOnceWhenNotificationsAreOff() async throws {
-    for visible in [false, true] {
-      let fake = Fake()
-      fake.status = .denied
-      let (owner, _) = try make(fake, visible: visible)
-      let attempts = [UUID(), UUID()]
-      owner.receive(event(.batchStarted, attempts[0]))
-      for attempt in attempts {
-        owner.receive(event(.attemptStarted, attempt))
-        owner.receive(event(.outcome, attempt, error: .idleTimeout))
-      }
-      owner.receive(event(.batchEnded, attempts[0]))
-      await drain()
-      XCTAssertEqual(fake.alerts.count, visible ? 0 : 1)
+  func testABatchKeepsOneRowForItsFailuresAndOneForItsSuccesses() async throws {
+    let fake = Fake()
+    let (owner, _) = try make(fake, visible: false)
+    owner.receive(event(.batchStarted, UUID()))
+    for error: SSHFileUploadError? in [.idleTimeout, .idleTimeout, nil, nil] {
+      let id = UUID()
+      owner.receive(event(.attemptStarted, id))
+      owner.receive(event(.outcome, id,
+        result: error == nil ? .init(outcome: .uploaded, basename: "notes.txt", path: "/remote/notes.txt", bytes: 42) : nil,
+        error: error))
     }
+    await drain()
+    XCTAssertEqual(fake.bell.items.count, 2)
+    XCTAssertEqual(fake.bell.items.filter { $0.level == .finished(.failed) }.count, 1)
+    XCTAssertEqual(fake.bell.items.compactMap(\.paneID), ["pane", "pane"])
   }
 
   func testLifecycleRetryIdentityAndBoundedProgress() throws {

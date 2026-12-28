@@ -97,6 +97,19 @@ struct GitPanelView: View {
           .padding(10)
       }
 
+      // Above the lists, so it shows in every scope and wherever they are scrolled. The bell leaves
+      // out what shows here.
+      if let failure = model.inlineFailure {
+        GitPanelInlineFailureView(failure: failure)
+          .padding(10)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      if let failure = model.branchInlineNotification {
+        GitPanelInlineFailureView(failure: failure)
+          .padding(10)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+
       ZStack {
         if hasShownHistory || model.selectedTab == .history {
           GeometryReader { geometry in
@@ -108,14 +121,6 @@ struct GitPanelView: View {
                 LazyVStack(alignment: .leading, spacing: 10) {
                   if model.statusTitle != "Repository ready" {
                     GitPanelStatus(title: model.statusTitle, detail: model.statusDetail)
-                  }
-
-                  if let inlineFailure = model.generalInlineFailure {
-                    GitPanelInlineFailureView(failure: inlineFailure)
-                  }
-
-                  if let branchInlineNotification = model.branchInlineNotification {
-                    GitPanelInlineFailureView(failure: branchInlineNotification)
                   }
 
                   GitPanelHistory(

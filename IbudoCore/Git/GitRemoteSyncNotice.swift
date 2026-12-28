@@ -7,6 +7,14 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
   public let body: String
   public let isFailure: Bool
 
+  /// Subtitle and body as one text, for a place that shows only one.
+  public var detail: String {
+    guard isFailure else { return body }
+    // "Push failed" already says that it was rejected.
+    let parts = subtitle == Self.rejected && !body.isEmpty ? [body] : [subtitle, body]
+    return parts.filter { !$0.isEmpty }.joined(separator: " ")
+  }
+
   public init(title: String, subtitle: String, body: String, isFailure: Bool) {
     self.title = title
     self.subtitle = subtitle
@@ -42,10 +50,33 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
         outcome: outcome, diagnosticCode: diagnosticCode, diagnosticMessage: diagnosticMessage) ?? ""
       return Self(
         title: commandSucceeded
-          ? successTitle(action: action, snapshot: snapshot) : failureTitle(action),
+          ? successTitle(action: action, snapshot: snapshot)
+          : "\(name(action)) \(outcome == .unresolved ? "not confirmed" : "failed")",
         subtitle: outcomeTitle(outcome, diagnosticCode: diagnosticCode) ?? "",
         body: detail.count > 512 ? "\(detail.prefix(512))… Open Activity for the rest." : detail,
         isFailure: true)
+    }
+  }
+
+  /// What the bell says while the operation runs.
+  public static func runningTitle(
+    action: GitRemoteSyncAction, authority: GitRemoteSyncAuthority
+  ) -> String {
+    let branch = authority.localFullRef.map { shortName($0) }
+    switch action {
+    case .fetch(let remote), .fetchPrune(let remote):
+      return "Fetching \(remote.rawValue)…"
+    case .fetchAll:
+      return "Fetching all remotes…"
+    case .pull, .pullMerge, .pullRebase:
+      return authority.upstream.map { "Pulling from \($0.remoteName.rawValue)…" } ?? "Pulling…"
+    case .push:
+      return branch.map { "Pushing \($0)…" } ?? "Pushing…"
+    case .publish(let remote):
+      return branch.map { "Publishing \($0) to \(remote.rawValue)…" }
+        ?? "Publishing to \(remote.rawValue)…"
+    case .deleteRemoteBranch(let remote, let ref, _):
+      return "Deleting \(branchLabel(remote, ref))…"
     }
   }
 
@@ -72,20 +103,25 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
     }
   }
 
-  private static func failureTitle(_ action: GitRemoteSyncAction) -> String {
+  /// The same for every variant of an action.
+  public static func name(_ action: GitRemoteSyncAction) -> String {
     switch action {
-    case .fetch, .fetchPrune, .fetchAll: "Fetch failed"
-    case .pull, .pullMerge, .pullRebase: "Pull failed"
-    case .push: "Push failed"
-    case .publish: "Publish failed"
-    case .deleteRemoteBranch(let remote, let ref, _): "Delete \(branchLabel(remote, ref)) failed"
+    case .fetch, .fetchPrune, .fetchAll: "Fetch"
+    case .pull, .pullMerge, .pullRebase: "Pull"
+    case .push: "Push"
+    case .publish: "Publish"
+    case .deleteRemoteBranch(let remote, let ref, _): "Delete \(branchLabel(remote, ref))"
     }
   }
 
   private static func branchLabel(_ remote: GitRemoteName, _ ref: GitFullRef) -> String {
+    "\(remote.rawValue)/\(shortName(ref))"
+  }
+
+  private static func shortName(_ ref: GitFullRef) -> String {
     let prefix = "refs/heads/"
-    let name = ref.rawValue.hasPrefix(prefix) ? String(ref.rawValue.dropFirst(prefix.count)) : ref.rawValue
-    return "\(remote.rawValue)/\(name)"
+    return ref.rawValue.hasPrefix(prefix)
+      ? String(ref.rawValue.dropFirst(prefix.count)) : ref.rawValue
   }
 
   /// The current branch against its upstream, as it is after the operation.
@@ -110,6 +146,7 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
 
   private static let unreadableCode = "git_remote_sync_repository_unreadable"
   private static let unreachableCode = "git_remote_unreachable"
+  private static let rejected = "Remote operation was rejected."
 
   public static func outcomeTitle(_ outcome: GitRemoteSyncOutcome, diagnosticCode: String?) -> String? {
     switch diagnosticCode {
@@ -124,7 +161,7 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
     }
     return switch outcome {
     case .succeeded: nil
-    case .notApplied: "Remote operation was rejected."
+    case .notApplied: rejected
     case .authenticationRequired: "Authentication is required."
     case .needsUserAction: "The operation needs your attention."
     case .cancelled: "Remote operation cancelled."
@@ -186,10 +223,16 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
   }
 }
 
-/// Delivers a finished remote operation's notice to the user.
+/// Tells the user how a remote operation is going and how it ended.
 @MainActor
 public protocol GitRemoteSyncNotifying {
+  func began(
+    _ title: String, action: GitRemoteSyncAction, repositoryID: GitRepositoryID,
+    operationID: GitOperationID, paneID: PaneContentID)
+  /// The operation ended with nothing worth announcing.
+  func dropped(operationID: GitOperationID)
   func notify(
-    _ notice: GitRemoteSyncNotice, repositoryID: GitRepositoryID, operationID: GitOperationID
+    _ notice: GitRemoteSyncNotice, action: GitRemoteSyncAction, repositoryID: GitRepositoryID,
+    operationID: GitOperationID
   ) async
 }

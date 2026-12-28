@@ -288,6 +288,8 @@ extension GitFocusedRepoRuntimeStore {
     }
     let lifetime = GitFocusedRepoBranchOperationLifetime()
     branchOperationLifetimes[operationID] = lifetime
+    let run = GitBellRun(target, actionID: actionID, operationID: operationID, context: resolved)
+    run.began()
     model.prepareBranchSubmission(target: target, capturedContext: context)
     projectBranchOperation(operationID, repositoryID: resolved.repositoryID)
     let boundService = model.executionBundle?.mutation
@@ -312,7 +314,7 @@ extension GitFocusedRepoRuntimeStore {
         contextGeneration: resolved.contextGeneration
       )
     )
-    let actionResult = await finishBranchResult(
+    var actionResult = await finishBranchResult(
       result,
       actionID: actionID,
       operationID: operationID,
@@ -320,6 +322,19 @@ extension GitFocusedRepoRuntimeStore {
       resolved: resolved,
       displayName: target.activityDisplayName
     )
+    if let error = result.failure {
+      // Any tab on this repository draws the failure, so ask whichever is showing.
+      let told = run.failed(
+        error,
+        shownElsewhere: GitBellRun.sheetShowsFailure()
+          || models.values.contains { $0.panelShowsFailure(actionID, error.diagnosticCode) })
+      if case .failed(var failure) = actionResult {
+        failure.isAlreadyTold = told
+        actionResult = .failed(failure)
+      }
+    } else {
+      run.succeeded()
+    }
     await endCoordinatedMutation?(resolved.repositoryID, operationID)
     return actionResult
   }

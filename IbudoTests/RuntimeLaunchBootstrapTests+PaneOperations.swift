@@ -50,6 +50,103 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertFalse(surface.controller.isSplitZoomed)
   }
 
+  func testFocusingAPaneBehindTheMaximizedOneBringsItBackOnScreen() throws {
+    let (runtime, surface) = try Self.runtimeWithSplitSurface()
+    let maximize = ActionRequest(
+      id: "pane.toggle_maximize",
+      payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string("pane-1")])
+    _ = runtime.actionDispatcher.dispatch(
+      maximize, context: runtime.currentActionContext(focusedWindowID: "window-1"))
+    XCTAssertTrue(surface.controller.isSplitZoomed)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "pane.focus_right"),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
+
+    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    XCTAssertEqual(tab.focusState.selectedPaneContentID, "pane-2")
+    XCTAssertNil(tab.maximizedPaneContentID)
+    XCTAssertFalse(surface.controller.isSplitZoomed)
+  }
+
+  func testMaximizingAPaneThatIsNotFocusedGivesItTheKeyboard() throws {
+    let (runtime, surface, adapter) = try Self.runtimeWithSplitSurfaceAndTerminalAdapter()
+    XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
+    let focusedCallCount = adapter.focusedPaneContentIDs.count
+    func toggle() -> ActionDispatchResult {
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "pane.toggle_maximize",
+          payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string("pane-2")]),
+        context: runtime.currentActionContext(focusedWindowID: "window-1"))
+    }
+
+    XCTAssertEqual(toggle(), .succeeded(ActionDispatchReceipt(actionID: "pane.toggle_maximize")))
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.maximizedPaneContentID, "pane-2")
+    XCTAssertTrue(surface.controller.isSplitZoomed)
+    XCTAssertEqual(Array(adapter.focusedPaneContentIDs.dropFirst(focusedCallCount)), ["pane-2"])
+
+    // Restoring and maximizing the selected pane leaves the keyboard alone, such as in the composer.
+    _ = toggle()
+    _ = toggle()
+    XCTAssertTrue(surface.controller.isSplitZoomed)
+    XCTAssertEqual(Array(adapter.focusedPaneContentIDs.dropFirst(focusedCallCount)), ["pane-2"])
+  }
+
+  func testMaximizingAPaneInAHiddenTabLeavesTheKeyboardWhereItIs() async throws {
+    let (runtime, surface, adapter) = try Self.runtimeWithSplitSurfaceAndTerminalAdapter()
+    XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
+    _ = try await runtime.dispatchThroughServer(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"))
+    let store = runtime.workspaceTabStore
+    let shownTab = try XCTUnwrap(store.selectedTab)
+    XCTAssertNotEqual(shownTab.id, "tab-1")
+    let keyboardOwner = try XCTUnwrap(runtime.paneKeyboardOwner(in: shownTab.id))
+    let focusedCallCount = adapter.focusedPaneContentIDs.count
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.toggle_maximize",
+        payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string("pane-2")]),
+      context: store.actionContext(tabID: "tab-1", focusedWindowID: "window-1"))
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.toggle_maximize")))
+    let hiddenTab = try XCTUnwrap(store.tabs.first { $0.id == "tab-1" })
+    XCTAssertEqual(hiddenTab.maximizedPaneContentID, "pane-2")
+    XCTAssertEqual(hiddenTab.focusState.selectedPaneContentID, "pane-2")
+    XCTAssertTrue(surface.controller.isSplitZoomed)
+    XCTAssertEqual(runtime.paneKeyboardOwner(in: shownTab.id), keyboardOwner)
+    XCTAssertEqual(adapter.focusedPaneContentIDs.count, focusedCallCount)
+  }
+
+  func testSwitchingPanesInsideTheMaximizedSlotKeepsStoreAndSurfaceInSync() throws {
+    let (runtime, surface) = try Self.runtimeWithSplitSurface()
+    let store = runtime.workspaceTabStore
+    guard case .created(let siblingID) = store.createLocalTerminalPane(in: "tab-1") else {
+      return XCTFail("Expected a third pane")
+    }
+    _ = store.movePaneContent(siblingID, to: "slot-1", in: "tab-1")
+    surface.installRestoredTab(try XCTUnwrap(store.selectedTab))
+    XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
+    func toggle() {
+      _ = runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "pane.toggle_maximize"),
+        context: runtime.currentActionContext(focusedWindowID: "window-1"))
+    }
+
+    toggle()
+    XCTAssertEqual(surface.performFocus(paneContentID: siblingID), .succeeded)
+    XCTAssertEqual(store.selectedTab?.maximizedPaneContentID, siblingID)
+    XCTAssertTrue(surface.controller.isSplitZoomed)
+
+    toggle()
+    XCTAssertNil(store.selectedTab?.maximizedPaneContentID)
+    XCTAssertFalse(surface.controller.isSplitZoomed)
+  }
+
   func testPaneRenameUsesContextWorkspaceWhenItIsNotSelected() async throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,

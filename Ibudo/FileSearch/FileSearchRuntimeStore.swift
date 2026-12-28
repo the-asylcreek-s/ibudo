@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -12,6 +13,8 @@ final class FileSearchRuntimeStore {
   @ObservationIgnored var noiseNames: @MainActor () -> [String] = {
     FileTreePolicy.defaultNoiseNames
   }
+  /// Nil until the app binds it at launch.
+  @ObservationIgnored var notices: ImagePasteNotificationService?
   private var models: [WorkspaceTabID: FileSearchRuntimeModel] = [:]
   @ObservationIgnored private let snapshotReconciler: FileSearchSnapshotReconciler
   @ObservationIgnored private let retained = FileSearchRetainedIndexes()
@@ -454,6 +457,7 @@ final class FileSearchRuntimeStore {
     cancelWork(for: root.workspaceTabID)
     _ = models[root.workspaceTabID]?.clearIndex(root: root)
     trace("file.search.reset_completed", root: root, status: .succeeded)
+    announceIndexCleared(root)
     recordDiagnosticActivity(
       eventType: "file_search.reset.succeeded",
       severity: .success,
@@ -596,6 +600,7 @@ final class FileSearchRuntimeStore {
       actionID: userActionID,
       actionContext: userActionContext
     )
+    if userActionID != nil { beginRebuildNotice(root: root, token: rebuild.token) }
     if preservingRoot == nil { model.markQueued(root: root) }
     trace("file.search.index_queued", root: root, status: .succeeded)
     let state = FileSearchRebuildStateContext(
@@ -624,6 +629,7 @@ final class FileSearchRuntimeStore {
       },
       trace: { [self] name, root, status in trace(name, root: root, status: status) },
       recordSuccess: { [self] operation in
+        endRebuildNotice(operation, failureCode: nil)
         recordRebuildSuccessActivityIfNeeded(
           actionID: operation.actionID,
           context: operation.actionContext,
@@ -631,6 +637,7 @@ final class FileSearchRuntimeStore {
         )
       },
       recordFailure: { [self] operation, message, diagnosticCode in
+        endRebuildNotice(operation, failureCode: diagnosticCode)
         recordRebuildFailureActivityIfNeeded(
           actionID: operation.actionID,
           context: operation.actionContext,

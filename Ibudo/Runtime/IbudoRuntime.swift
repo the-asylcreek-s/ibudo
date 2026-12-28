@@ -510,6 +510,11 @@ final class IbudoRuntime {
     gitRuntimeCoordinator.whenConfigChanges { [weak self] in
       self?.gitHubWorkflowCoordinator.gitConfigChanged(in: $0)
     }
+    // This Mac's Git is not paused while the window shows another Mac, yet its panel is hidden then.
+    let localGitPanel = gitFocusedRepoRuntimeStore.visibleGitPanelTabID
+    gitFocusedRepoRuntimeStore.visibleGitPanelTabID = { [weak self] in
+      self?.workspaceServices.isLocal == true ? localGitPanel() : nil
+    }
     gitFocusedRepoRuntimeStore.didUpdateResolvedContext = { [weak self] context in
       guard let self else { return }
       // A local palette reads the repo captured at open, so a repo that resolves later is swapped in.
