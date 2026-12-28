@@ -39,6 +39,7 @@ struct GitPanelCommitBox: View {
         .lineLimit(3...5)
         .accessibilityLabel("Commit message")
         .sidebarKeyboardTarget()
+        .modifier(KeepsCaret())
       }
       .frame(minHeight: 64, alignment: .topLeading)
 
@@ -109,5 +110,44 @@ struct GitPanelCommitBox: View {
     }
     .background(AppChromeStyle.regionRaisedFill)
     .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+  }
+}
+
+/// AppKit selects all the text of a field that gets the keyboard, so the next letter would replace
+/// a half-written message.
+private struct KeepsCaret: ViewModifier {
+  @FocusState private var isFocused: Bool
+  @State private var caret: NSRange?
+
+  func body(content: Content) -> some View {
+    content
+      .focused($isFocused)
+      .onReceive(
+        NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)
+      ) { notification in
+        // The field stays focused behind a sheet, whose own field must not move this caret.
+        guard isFocused, let editor = notification.object as? NSTextView, editor.isFieldEditor,
+          FocusResponderAdapter.isInPanel(editor), !editor.isAllSelected
+        else { return }
+        caret = editor.selectedRange()
+      }
+      .onChange(of: isFocused) { _, isFocused in
+        guard isFocused else { return }
+        // The field gets its editor after this update.
+        DispatchQueue.main.async {
+          guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isFieldEditor,
+            FocusResponderAdapter.isInPanel(editor), editor.isAllSelected
+          else { return }
+          let end = (editor.string as NSString).length
+          editor.setSelectedRange(
+            caret.flatMap { NSMaxRange($0) <= end ? $0 : nil } ?? NSRange(location: end, length: 0))
+        }
+      }
+  }
+}
+
+extension NSTextView {
+  fileprivate var isAllSelected: Bool {
+    selectedRange().length == (string as NSString).length
   }
 }
