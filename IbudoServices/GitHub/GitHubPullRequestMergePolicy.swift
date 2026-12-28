@@ -55,7 +55,7 @@ public enum GitHubPullRequestMergePolicy {
       case .pending, .unknown:
         blockers.append(.checksRunning(done: total - counts.pending - counts.unknown, total: total))
       case .failing, .cancelled:
-        blockers.append(.checksFailing(failed: counts.fail + counts.cancelled, total: total))
+        blockers.append(.checksFailing(failed: counts.unsuccessful, total: total))
       }
     }
     if mergeState == .behind { blockers.append(.behind) }

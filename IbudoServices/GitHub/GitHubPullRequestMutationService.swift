@@ -157,7 +157,7 @@ public actor GitHubPullRequestMutationService {
     }
     guard live == binding.presentation else { return .init(failure: .stalePresentation) }
     guard let detail = try? await readDetail(id) else { return .init(failure: .gitHubUnreadable) }
-    guard Self.matches(detail.summary, binding.presentation), detail.summary.state == .open else {
+    guard binding.presentation.matches(detail.summary), detail.summary.state == .open else {
       return .init(failure: .unavailable)
     }
     guard
@@ -181,14 +181,13 @@ public actor GitHubPullRequestMutationService {
   public func merge(
     _ binding: GitHubMergeConfirmationBinding, confirmationID: GitHubConfirmationID,
     workingRepositoryID: GitRepositoryID, operationID: String,
-    confirmedSummary: GitHubPullRequestSummary? = nil,
     onCleanup: (@Sendable (GitHubPullRequestMutationResult) async -> Void)? = nil
   ) async -> GitHubPullRequestMutationResult {
     if !GitHubEnvironmentScope.contains(workingRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(workingRepositoryID) {
         await self.merge(
           binding, confirmationID: confirmationID, workingRepositoryID: workingRepositoryID,
-          operationID: operationID, confirmedSummary: confirmedSummary, onCleanup: onCleanup)
+          operationID: operationID, onCleanup: onCleanup)
       }
     }
     let confirmation = await confirmations.consume(confirmationID, matching: .merge(binding))
@@ -223,7 +222,7 @@ public actor GitHubPullRequestMutationService {
       return await submitToOwner(
         ownerMutation, intent: intent, id: id, checkout: workingRepositoryID,
         operationID: operationID, cleanup: cleanup, onCleanup: onCleanup,
-        validate: { try await self.finalMergeFactsMatch(binding, confirmedSummary: confirmedSummary) })
+        validate: { try await self.finalMergeFactsMatch(binding) })
     }
     do {
       guard try await readPresentation(id) == binding.presentation,
@@ -412,7 +411,7 @@ public actor GitHubPullRequestMutationService {
     guard let summary = try? await readSummary(presentation.pullRequestID) else {
       throw GitHubUnreadable()
     }
-    return summary.state == .open && Self.matches(summary, presentation)
+    return summary.state == .open && presentation.matches(summary)
   }
 
   private enum MergeFact: Sendable {
@@ -420,9 +419,7 @@ public actor GitHubPullRequestMutationService {
     case authority(GitHubPullRequestMergeAuthority)
   }
 
-  private func finalMergeFactsMatch(
-    _ binding: GitHubMergeConfirmationBinding, confirmedSummary: GitHubPullRequestSummary? = nil
-  ) async throws -> Bool {
+  private func finalMergeFactsMatch(_ binding: GitHubMergeConfirmationBinding) async throws -> Bool {
     let id = binding.presentation.pullRequestID
     do {
       return try await withThrowingTaskGroup(of: MergeFact.self) { group in
@@ -433,11 +430,10 @@ public actor GitHubPullRequestMutationService {
         for try await fact in group {
           switch fact {
           case .detail(let live):
-            // The check list and the merge state may move between reads; `authorize` below
-            // requires a clean one where it gates the merge.
-            guard confirmedSummary.map({ $0 == live.summary }) ?? true,
-              Self.matches(live.summary, binding.presentation),
-              live.checks.counts == binding.checks.counts,
+            // `authorize` below refuses whatever stops an ordinary merge. A queue also takes
+            // failed checks, so there only a new failure stops it.
+            guard binding.presentation.matches(live.summary),
+              live.checks.counts.unsuccessful <= binding.checks.counts.unsuccessful,
               live.checks.headObjectID == binding.checks.headObjectID
             else {
               group.cancelAll()
@@ -461,17 +457,6 @@ public actor GitHubPullRequestMutationService {
     } catch {
       throw GitHubUnreadable()
     }
-  }
-
-  private static func matches(
-    _ summary: GitHubPullRequestSummary,
-    _ presentation: GitHubPullRequestPresentationIdentity
-  ) -> Bool {
-    summary.id == presentation.pullRequestID && summary.title == presentation.title
-      && summary.baseRefName == presentation.baseRefName
-      && summary.headRefName == presentation.headRefName
-      && summary.headRepositoryID == presentation.headRepositoryID
-      && summary.headObjectID == presentation.headObjectID
   }
 
   private func classifyClose(_ id: GitHubPullRequestID) async -> GitHubMutationOutcome {

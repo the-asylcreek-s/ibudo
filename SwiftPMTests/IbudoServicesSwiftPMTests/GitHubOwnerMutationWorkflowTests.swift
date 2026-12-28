@@ -348,28 +348,14 @@ struct GitHubOwnerMutationWorkflowTests {
         return GitHubMergeCleanupReport(progress: cleanup, steps: [])
       }, ownerMutation: .init(client: { _ in owner }, coordinator: coordinator, reconcile: { _ in })
     )
-    let oldSummary = try GitHubPullRequestSummary(
-      id: detail.summary.id, title: detail.summary.title, state: .open, isDraft: false,
-      baseRefName: detail.summary.baseRefName, headRefName: detail.summary.headRefName,
-      headObjectID: detail.summary.headObjectID, headRepositoryID: detail.summary.headRepositoryID,
-      crossRepository: detail.summary.crossRepository, mergeability: detail.summary.mergeability,
-      url: detail.summary.url,
-      updatedAt: detail.summary.updatedAt.addingTimeInterval(-1))
-    let staleToken = await service.confirmMerge(binding)
-    let stale = await service.merge(
-      binding, confirmationID: staleToken, workingRepositoryID: checkout,
-      operationID: "stale", confirmedSummary: oldSummary)
-    #expect(stale.failure == .stalePresentation)
-    #expect(await transport.operations.isEmpty)
-    #expect(await reads.ids == [detail.summary.id])
     let token = await service.confirmMerge(binding)
     // The follow must outlast a dropped owner connection after the sheet is gone.
     await transport.dropCompleteAfterCleanupPending()
     let result = await service.merge(
       binding, confirmationID: token, workingRepositoryID: checkout, operationID: "merge",
-      confirmedSummary: detail.summary, onCleanup: onCleanup)
+      onCleanup: onCleanup)
     #expect(result.outcome == .applied)
-    #expect(await reads.ids == [detail.summary.id, detail.summary.id])
+    #expect(await reads.ids == [detail.summary.id])
     let completed: GitHubPullRequestMutationResult
     if pendingCleanup {
       try #require(result.ownerCleanupPending)
@@ -401,17 +387,59 @@ struct GitHubOwnerMutationWorkflowTests {
     #expect(await coordinator.ownership(for: fixture.repository) == nil)
   }
 
-  @Test
-  func ownerQueueMergeIgnoresMergeStateAndCheckListChanges() async throws {
+  /// The queue takes a pull request whose checks still run, so only a new failure stops it here.
+  @Test(arguments: [GitHubCheckOverallStatus.pending, .passing, .failing])
+  func ownerQueueMergeStopsOnlyForANewFailure(_ status: GitHubCheckOverallStatus) async throws {
     let fixture = try GitHubMutationFixture()
     let authority = try fixture.queueAuthority(capability: .canEnqueue, entry: nil)
     let binding = try fixture.queueBinding(authority: authority)
-    let summary = try fixture.detail().summary
+    let now = try fixture.detail(mergeState: .blocked, checkStatus: status)
     let live = GitHubPullRequestDetail(
-      summary: summary,
+      summary: now.summary,
       checks: GitHubCheckSummary(
-        counts: binding.checks.counts, headObjectID: binding.checks.headObjectID,
+        counts: now.checks.counts, headObjectID: binding.checks.headObjectID,
         mergeState: .blocked, attentionChecks: [GitHubCheck(name: "tests", outcome: .running)]))
+
+    let isSent = try await ownerMergeIsSent(binding, live: live, authority: authority)
+    #expect(isSent == (status != .failing))
+  }
+
+  enum LastMinuteChange: CaseIterable, Sendable {
+    case checkPassed, checkFailed, checkStarted, conflict, draft, closed, push
+  }
+
+  @Test(arguments: LastMinuteChange.allCases)
+  func ownerMergeStopsOnlyForChangesThatMatter(_ change: LastMinuteChange) async throws {
+    let fixture = try GitHubMutationFixture()
+    let authority = try fixture.ordinaryAuthority()
+    // The sheet was read before the pull request had any checks.
+    let binding = try GitHubMergeConfirmationBinding(
+      presentation: fixture.presentation(), checks: fixture.detail(checkStatus: .noChecks).checks,
+      authorization: .init(authority: authority, selectedMethod: .squash),
+      consequence: .immediate, cleanup: .init(requested: [], completed: []), cleanupBindings: nil)
+    let live =
+      switch change {
+      case .checkPassed: try fixture.detail()
+      case .checkFailed: try fixture.detail(checkStatus: .failing)
+      case .checkStarted: try fixture.detail(checkStatus: .pending)
+      case .conflict: try fixture.detail(mergeability: .conflicting, mergeState: .dirty)
+      case .draft: try fixture.detail(draft: true)
+      case .closed: try fixture.detail(state: .closed)
+      case .push:
+        try GitHubPullRequestDetail(
+          summary: fixture.detailWithHeadDrift("oid", state: .open).summary,
+          checks: fixture.detail().checks)
+      }
+
+    let isSent = try await ownerMergeIsSent(binding, live: live, authority: authority)
+    #expect(isSent == (change == .checkPassed))
+  }
+
+  /// Whether the owner is asked to merge when GitHub answers the last check with `live`.
+  private func ownerMergeIsSent(
+    _ binding: GitHubMergeConfirmationBinding, live: GitHubPullRequestDetail,
+    authority: GitHubPullRequestMergeAuthority
+  ) async throws -> Bool {
     let transport = GitHubOwnerStub()
     let owner = try await makeGitHubOwnerService(transport)
     let coordinator = emptyCoordinator()
@@ -421,13 +449,12 @@ struct GitHubOwnerMutationWorkflowTests {
       readAuthority: { _ in authority },
       ownerMutation: .init(client: { _ in owner }, coordinator: coordinator, reconcile: { _ in }))
     let confirmation = await service.confirmMerge(binding)
-
     let result = await service.merge(
       binding, confirmationID: confirmation, workingRepositoryID: GitRepositoryID(root: "/repo"),
-      operationID: "merge", confirmedSummary: summary)
-
-    #expect(result.failure != .stalePresentation)
-    #expect(await transport.operations.first == "github.mutation.begin:merge")
+      operationID: "merge")
+    let isSent = await transport.operations.first == "github.mutation.begin:merge"
+    #expect((result.failure == .stalePresentation) == !isSent)
+    return isSent
   }
 
   enum MergeRead: Sendable, Hashable {
@@ -471,7 +498,7 @@ struct GitHubOwnerMutationWorkflowTests {
     let result = await GitHubEnvironmentScope.withRepository(checkout) {
       await service.merge(
         binding, confirmationID: confirmation, workingRepositoryID: checkout,
-        operationID: "merge", confirmedSummary: detail.summary)
+        operationID: "merge")
     }
     #expect(await reads.overlapped)
     if let failingRead {

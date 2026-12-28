@@ -284,6 +284,7 @@ public struct GitHubCheckCounts: Codable, Equatable, Hashable, Sendable {
   public let skipping: Int
   public let cancelled: Int
   public let unknown: Int
+  public var unsuccessful: Int { fail + cancelled }
 
   public init(
     pass: Int = 0, fail: Int = 0, pending: Int = 0, skipping: Int = 0,

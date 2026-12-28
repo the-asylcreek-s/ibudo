@@ -99,6 +99,40 @@ extension RuntimeLaunchBootstrapGitHubTests {
     }
   }
 
+  func testHarmlessChangesDoNotStopTheMerge() async throws {
+    let runner = GitHubMergeBlockersRunner()
+    await runner.setFacts(mergeState: "CLEAN", reviewDecision: "REVIEW_REQUIRED")
+    try await withOpenMergeSheet(runner: runner, reviewDecision: .reviewRequired) { sheet in
+      // A check passes, someone approves and someone comments while the sheet is open.
+      await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED")
+      await runner.setPassedCheckAndComment()
+      sheet.production.modalCoordinator.submitForTesting()
+      try await waitForMergeSheetToClose(sheet)
+      let merges = await runner.mergeCount
+      XCTAssertEqual(merges, 1)
+    }
+  }
+
+  func testMergeGoesAheadRightAfterTheListReadAComment() async throws {
+    let runner = GitHubMergeBlockersRunner()
+    await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED")
+    try await withOpenMergeSheet(runner: runner) { sheet in
+      await runner.setPassedCheckAndComment()
+      try await acceptList(
+        [mergeSheetPullRequest(.approved, updatedAt: "2026-08-02T00:00:00Z")], in: sheet.runtime,
+        prepared: sheet.prepared, query: sheet.listQuery)
+      // Clicks before the sheet has followed the list.
+      sheet.production.modalCoordinator.mergeFormValues[sheet.formID] = .init(
+        method: .squash, deleteLocalHead: false, deleteRemoteHead: false, switchTarget: nil)
+      let result = await sheet.runtime.gitHubWorkflowCoordinator.mergePullRequest(
+        targetID: sheet.targetID, formID: sheet.formID, confirmation: .none)
+      XCTAssertEqual(
+        result, .succeeded(ActionDispatchReceipt(actionID: "github.merge_pull_request")))
+      let merges = await runner.mergeCount
+      XCTAssertEqual(merges, 1)
+    }
+  }
+
   func testRefusedMergeSaysWhenThePullRequestWasMergedElsewhere() async throws {
     let runner = GitHubMergeBlockersRunner()
     await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED")
@@ -327,7 +361,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
   }
 
   private func mergeSheetPullRequest(
-    _ decision: GitHubReviewDecision, title: String = "Pull request"
+    _ decision: GitHubReviewDecision, title: String = "Pull request",
+    updatedAt: String = "2026-08-01T00:00:00Z"
   ) throws -> GitHubPullRequestSummary {
     let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
     return try GitHubPullRequestSummary(
@@ -338,7 +373,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       headRepositoryID: repositoryID, crossRepository: .no,
       mergeability: .mergeable, reviewDecision: decision,
       url: URL(string: "https://github.com/owner/repository/pull/12")!,
-      updatedAt: ISO8601DateFormatter().date(from: "2026-08-01T00:00:00Z")!)
+      updatedAt: XCTUnwrap(ISO8601DateFormatter().date(from: updatedAt)))
   }
 
   /// The list behind the sheet reads GitHub.
@@ -386,6 +421,8 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
   private var title = "Pull request"
   private var state = "OPEN"
   private var checkedHead = String(repeating: "a", count: 40)
+  private var checks = "null"
+  private var updatedAt = "2026-08-01T00:00:00Z"
   private var mergeReply: GitHubHTTPResult?
   private var isReachable = true
   private(set) var mergeCount = 0
@@ -402,6 +439,14 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
   }
 
   func setCheckedHead(_ head: String) { checkedHead = head }
+
+  func setPassedCheckAndComment() {
+    checks = """
+      {"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
+      {"__typename":"StatusContext","context":"tests","state":"SUCCESS"}]}}
+      """
+    updatedAt = "2026-08-02T00:00:00Z"
+  }
 
   /// Answers a merge with `reply` while the pull request still reads as open.
   func setMergeReply(_ reply: GitHubHTTPResult) { mergeReply = reply }
@@ -426,7 +471,9 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
     if query.contains("statusCheckRollup") {
       return success(
         GitHubHTTPTestPayload.emptyChecks.replacingOccurrences(of: "CLEAN", with: mergeState)
-          .replacingOccurrences(of: String(repeating: "a", count: 40), with: checkedHead))
+          .replacingOccurrences(of: String(repeating: "a", count: 40), with: checkedHead)
+          .replacingOccurrences(
+            of: "\"statusCheckRollup\":null", with: "\"statusCheckRollup\":\(checks)"))
     }
     if query.contains("pullRequests(first:30") {
       let rows = state == "OPEN" || !query.contains("\"states\":[\"OPEN\"]") ? row : ""
@@ -467,7 +514,7 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
     "headRepository":{"nameWithOwner":"owner/repository","url":"https://github.com/owner/repository"},
     "isCrossRepository":false,"mergeable":"\(mergeable)",
     "reviewDecision":"\(reviewDecision)",
-    "url":"https://github.com/owner/repository/pull/12","updatedAt":"2026-08-01T00:00:00Z"}
+    "url":"https://github.com/owner/repository/pull/12","updatedAt":"\(updatedAt)"}
     """
   }
 

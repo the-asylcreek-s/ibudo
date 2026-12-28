@@ -99,7 +99,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     let authority: GitHubPullRequestMergeAuthority
     let cleanup: MergeCleanupContext
     let summary: GitHubPullRequestSummary
-    let sheetDetail: GitHubPullRequestDetail?
+    let sheetChecks: GitHubCheckSummary?
     var ownerRetry: (authority: GitHubWorkflowCoordinator.WorkflowAuthority, binding: GitHubMergeConfirmationBinding)?
   }
 

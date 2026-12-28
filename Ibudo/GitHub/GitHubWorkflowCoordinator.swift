@@ -381,6 +381,8 @@ final class GitHubWorkflowCoordinator {
       }
     } else {
       confirmed = nil
+      // `prepareMerge` decides whether what the list read since the sheet opened matters.
+      followShownPullRequest(targetID: targetID)
     }
     guard let target = targets[targetID],
       let authority = executorReference.executor.ownerRetryAuthority(formID: formID, targetID: targetID)

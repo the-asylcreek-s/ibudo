@@ -57,7 +57,7 @@ extension GitHubWorkflowCoordinator {
       guard !isTerminating else { return nil }
       var summary = summary
       // The merge guard compares against GitHub, so a list older than GitHub
-      // (for example, before a new approval) would make every merge attempt fail.
+      // (for example, before a push) would make every merge attempt fail.
       if let live = await live, live != summary {
         guard let refreshed = await adoptLivePullRequest(live, targetID: targetID, authority: authority)
         else { return nil }
@@ -111,7 +111,7 @@ extension GitHubWorkflowCoordinator {
 
   /// A read behind the open sheet can find newer facts first and give the row a new target, so
   /// the sheet's own target follows what the list shows.
-  private func followShownPullRequest(targetID: String) {
+  func followShownPullRequest(targetID: String) {
     guard let shown = shownPullRequest(targetID: targetID) else { return }
     targets[targetID]?.pullRequest = shown
   }

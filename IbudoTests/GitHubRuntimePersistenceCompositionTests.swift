@@ -102,12 +102,11 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let mergeAuthority = try GitHubPullRequestMergeAuthority(
       repositoryID: repository, pullRequestNumber: 7, baseRefName: "main",
       mode: .ordinary(allowedMethods: [.squash], defaultMethod: .squash))
-    let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
+    let sheetAuthority = GitHubWorkflowCoordinator.WorkflowAuthority(
       binding: binding, currentQuery: nil, pullRequest: summary, createCapability: nil,
       mergeAuthority: mergeAuthority)
-    let sheetChecks = await production.mergeSheetChecks(authority)
+    let sheetChecks = await production.mergeSheetChecks(sheetAuthority)
     XCTAssertEqual(sheetChecks, passing)
-    let detail = try GitHubPullRequestDetail(summary: summary, checks: XCTUnwrap(sheetChecks))
     let service = GitHubPullRequestMutationService(
       executor: runner, coordinator: coordinator, readPresentation: { _ in presentation },
       readDetail: production.service.pullRequestDetail, readAuthority: { _ in mergeAuthority },
@@ -117,10 +116,21 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       cleanup: .init(
         localRepositoryID: checkout, bindingLocalHead: nil, pullRequestLocalHead: nil,
         pullRequestLocalHeadIsCurrent: false, switchTargets: [:], remoteHead: nil),
-      summary: summary, sheetDetail: detail)
+      summary: summary, sheetChecks: sheetChecks)
     production.modalCoordinator.mergeFormValues["form"] = .init(
       method: .squash, deleteLocalHead: false, deleteRemoteHead: false, switchTarget: nil)
     let beforeClick = await runner.requestCount
+    // The list behind the sheet has since read a comment, which changes only the time.
+    let commented = try GitHubPullRequestSummary(
+      id: summary.id, title: summary.title, state: summary.state, isDraft: summary.isDraft,
+      baseRefName: summary.baseRefName, headRefName: summary.headRefName,
+      headObjectID: summary.headObjectID, headRepositoryID: summary.headRepositoryID,
+      crossRepository: summary.crossRepository, mergeability: summary.mergeability,
+      reviewDecision: summary.reviewDecision, reviews: summary.reviews, url: summary.url,
+      updatedAt: summary.updatedAt.addingTimeInterval(60), author: summary.author)
+    let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
+      binding: binding, currentQuery: nil, pullRequest: commented, createCapability: nil,
+      mergeAuthority: mergeAuthority)
     let prepared = try await production.prepareMerge(.init(
       targetID: "target", formID: "form", authority: authority))
     let authorization = try XCTUnwrap(prepared)

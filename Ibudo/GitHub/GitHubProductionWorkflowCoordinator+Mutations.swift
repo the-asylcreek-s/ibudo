@@ -266,8 +266,7 @@ extension GitHubProductionWorkflowCoordinator {
       return nil
     }
     // Only the owner path confirms and merges against what the sheet showed.
-    let sheetDetail =
-      usesOwner ? GitHubPullRequestDetail(summary: summary, checks: checks) : nil
+    let sheetChecks = usesOwner ? checks : nil
     let cleanup = await cleanupContext
     guard !Task.isCancelled, contextIsCurrent(context) else { return nil }
     // A push between the two reads leaves checks about the commit before it.
@@ -277,7 +276,7 @@ extension GitHubProductionWorkflowCoordinator {
     return (
       session: MergeSession(
         service: mutation, presentation: presentation,
-        authority: mergeAuthority, cleanup: cleanup, summary: summary, sheetDetail: sheetDetail),
+        authority: mergeAuthority, cleanup: cleanup, summary: summary, sheetChecks: sheetChecks),
       presentation: Self.mergePresentation(
         summary: summary, authority: mergeAuthority, cleanup: cleanup,
         checks: isAboutAnotherCommit ? nil : checks)
@@ -322,10 +321,10 @@ extension GitHubProductionWorkflowCoordinator {
       return .init(binding: retry.binding, confirmationID: confirmationID)
     }
     if ownerMutation != nil, invocation.authority.binding.localRepositoryID.endpoint == .local {
-      guard let sheetDetail = session.sheetDetail, sheetDetail.summary == summary,
+      guard let sheetChecks = session.sheetChecks, session.presentation.matches(summary),
         let binding = mergeBinding(
           formID: invocation.formID, authority: invocation.authority,
-          checks: sheetDetail.checks, mergeAuthority: session.authority)
+          checks: sheetChecks, mergeAuthority: session.authority)
       else { return nil }
       let confirmationID = await session.service.confirmMerge(binding)
       return .init(binding: binding, confirmationID: confirmationID)
@@ -336,7 +335,7 @@ extension GitHubProductionWorkflowCoordinator {
     let liveAuthority = try await service.mergeAuthority(
       repository: repository, number: summary.id.number,
       expectedBaseRefName: summary.baseRefName)
-    guard liveDetail.summary == summary,
+    guard session.presentation.matches(liveDetail.summary),
       let binding = mergeBinding(
         formID: invocation.formID, authority: invocation.authority,
         checks: liveDetail.checks, mergeAuthority: liveAuthority)
@@ -372,7 +371,7 @@ extension GitHubProductionWorkflowCoordinator {
     let result = await session.service.merge(
       authorization.binding, confirmationID: authorization.confirmationID,
       workingRepositoryID: invocation.authority.binding.localRepositoryID,
-      operationID: invocation.operationID, confirmedSummary: session.sheetDetail?.summary,
+      operationID: invocation.operationID,
       onCleanup: { [weak self] result in
         await self?.finishMergeAfterDismissal(
           formID: formID, invocation: invocation, binding: authorization.binding, result: result)
@@ -610,7 +609,7 @@ extension GitHubProductionWorkflowCoordinator {
       selected = defaultMethod ?? methods.first
       queueTitle = nil
       blockers = GitHubPullRequestMergePolicy.blockers(summary: summary, checks: checks)
-      // The click compares this summary with a fresh one, so wait for mergeability to settle.
+      // The server merges only what GitHub calls mergeable, so wait for that to settle.
       if blockers.isEmpty, summary.mergeability == .unknown { blockers = [.checkingMergeability] }
       isSubmissionEnabled = selected != nil && blockers.isEmpty
     case .queueRequired(let method, let capability, let entry, _):

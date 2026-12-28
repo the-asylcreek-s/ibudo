@@ -15,7 +15,7 @@ extension GitHubProductionWorkflowCoordinator {
   static var mergeRefreshTimingForTesting: MergeRefreshTiming?
 
   /// Re-reads GitHub while the merge sheet is usable and idle: when the app becomes active, on ↻,
-  /// when the list behind it finds a newer version of the pull request, which the click would
+  /// when the list behind it finds a newer version of the pull request, which the click can
   /// refuse, and on a timer while something blocks the merge. A ready sheet is not polled, since
   /// the click re-checks everything anyway.
   func keepMergeSheetFresh(
