@@ -195,7 +195,8 @@ public enum GitErrorClassifier {
       operationFamily: request.family,
       diagnosticCode: "git_operation_failed",
       retrySuitability: request.retrySuitability,
-      message: GitDiagnosticText.domainMessage(String(describing: error)),
+      message: GitDiagnosticText.domainMessage(
+        (error as? LocalizedError)?.errorDescription ?? String(describing: error)),
       redactedCommandSummary: GitDiagnosticText.commandSummary(operationSummary(for: request))
     )
   }
