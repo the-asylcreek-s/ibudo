@@ -208,6 +208,33 @@ final class ForwardedGitDiffOpenWiringTests: ForwardedGitWorkspaceTestCase {
     XCTAssertEqual(command.context.capturedSource, .uncommitted)
   }
 
+  func testAGitPanelDiffThatFailsIsToldWhenTheLinkDropsButNotAfterASwitch() async throws {
+    for linkDrops in [true, false] {
+      let viewer = try await makeDiffViewer()
+      viewer.server.holdsReplies = true
+      viewer.server.refusal = "disconnected"
+      var told: [String] = []
+      let presenter = GestureFailurePresenter { _, message in told.append(message) }
+      GestureFailurePresenter.$override.withValue(presenter) {
+        XCTAssertNotNil(dispatchGitPanelActionIfAsync(
+          ActionRequest(id: "git.open_diff_pane"), context: viewer.graph.actionContext(),
+          runtime: viewer.fixture.runtime, tracing: ActionDispatchTraceContext()))
+      }
+      try await waitUntil { viewer.server.diffReceived.count == 1 }
+
+      if linkDrops {
+        try viewer.fixture.applyListing(connected: false)
+      } else {
+        viewer.fixture.servers.activateLocal()
+      }
+      viewer.server.releaseReplies()
+      if linkDrops { try await waitUntil { !told.isEmpty } }
+      try await Task.sleep(for: .milliseconds(50))
+
+      XCTAssertEqual(told.count, linkDrops ? 1 : 0, "link drops: \(linkDrops)")
+    }
+  }
+
   func testViewerDiffCommentOpenReturnsOnlyOnceThePaneIsInTheStoreAndSelected() async throws {
     let viewer = try await makeDiffViewer()
     let git = try XCTUnwrap(viewer.graph.git)

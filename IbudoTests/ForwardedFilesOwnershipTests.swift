@@ -772,7 +772,8 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
   }
 
   func makeListing(
-    _ owner: FilesOwnerFixture, id: UUID, socketPath: String = "/fixture/owner.sock"
+    _ owner: FilesOwnerFixture, id: UUID, socketPath: String = "/fixture/owner.sock",
+    status: String = "connected"
   ) throws -> RemoteServersSnapshot {
     try JSONDecoder().decode(
       RemoteServersSnapshot.self,
@@ -782,7 +783,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
           [
             "id": id.uuidString, "profileID": UUID().uuidString,
             "displayName": "Owner", "installationID": owner.identity.serverID,
-            "status": "connected",
+            "status": status,
             "endpoint": ["socketPath": socketPath, "epoch": owner.identity.epoch],
           ]
         ],

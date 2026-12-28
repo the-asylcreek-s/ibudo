@@ -593,9 +593,6 @@ extension CommandRoutingLaunchBootstrap {
           attributes: ComposerActionReporting.attributes(
             request, context: dispatchContext, runtime: inputs.runtimeReference.runtime, target: target),
           appendActivity: recordDispatchActivity)
-      let isAppWide = RemoteServersRuntime.appWideActionIDs.contains(
-        inputs.registry.canonicalID(for: request.id))
-      let owner = inputs.runtimeReference.runtime?.workspaceServicesIdentity
       return try await RemoteServersRuntime.$actionTarget.withValue(target) {
         do {
           let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
@@ -606,9 +603,6 @@ extension CommandRoutingLaunchBootstrap {
             confirmation: confirmation,
             tracing: traceContext
           )
-          guard isAppWide || inputs.runtimeReference.runtime?.workspaceServicesIdentity == owner else {
-            throw CancellationError()
-          }
           if !isSecretInsertion {
             trace.postDispatchObserver?(request, result)
           }

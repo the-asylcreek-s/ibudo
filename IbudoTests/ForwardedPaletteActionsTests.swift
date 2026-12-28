@@ -928,7 +928,7 @@ extension ForwardedFilesOwnershipTests {
     palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
   }
 
-  private func openForwardedPalette(
+  func openForwardedPalette(
     _ viewer: IbudoRuntime, query: String
   ) async -> CommandPaletteController {
     XCTAssertEqual(
