@@ -121,7 +121,7 @@ final class IbudoRuntime {
   var workspaceServicesIdentity: AnyHashable {
     switch workspaceServices {
     case .local: AnyHashable(localGraphID)
-    case .forwarded(let graph): AnyHashable(graph.id)
+    case .forwarded(let graph): AnyHashable(graph.connectionID)
     case .unavailable(let serverID): AnyHashable(serverID)
     }
   }
@@ -637,7 +637,8 @@ extension IbudoRuntime {
 
   func fileTreePanelPresentation(tabID: WorkspaceTabID? = nil) -> FileTreePanelPresentation {
     if tabID == nil, !workspaceServices.isLocal {
-      return forwardedFiles?.tree.presentation() ?? ForwardedFilesRuntime.unavailablePresentation
+      return remoteServers.displayedGraph?.files.tree.presentation()
+        ?? ForwardedFilesRuntime.unavailablePresentation
     }
     _ = remoteToolRevision.value
     var presentation = filesRuntimeCoordinator.fileTreePanelPresentation(
@@ -671,7 +672,8 @@ extension IbudoRuntime {
     expectedIdentity: FileTreePanelSearchIdentity
   ) {
     if !workspaceServices.isLocal {
-      forwardedFiles?.tree.updateSearch(query, identity: expectedIdentity)
+      // Offline the tree holds the query, and answers it once its index is read again.
+      remoteServers.displayedGraph?.files.tree.updateSearch(query, identity: expectedIdentity)
       return
     }
     filesRuntimeCoordinator.updateFileTreePanelSearchQuery(
@@ -698,6 +700,7 @@ extension IbudoRuntime {
     await gitRuntimeCoordinator.reconcileFocusedRepoRuntime(
       context: currentActionContextSnapshot()
     )
+    diffRuntimeCoordinator.readMissedCapturedDiffs()
     gitRuntimeCoordinator.scheduleRepositoryRecheck(context: currentActionContextSnapshot()) {
       [weak self] in await self?.reconcileGitFocusedRepoRuntime()
     }

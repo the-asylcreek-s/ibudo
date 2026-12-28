@@ -7,7 +7,7 @@ import IbudoServices
 import XCTest
 
 extension RemoteServersRuntimeTests {
-  func testRemotePanelsKeepSnapshotsOnSwitchAndClearOnSuspension() async throws {
+  func testRemotePanelsKeepSnapshotsOnSwitchAndSuspensionAndClearOnRetire() async throws {
     let transport = SessionPersistenceTransport(replies: [
       .layout("remote", ServerSessionSnapshot(rows: try twoWorkspaceRows()))
     ], snippetTitle: "Owner snippet")
@@ -56,6 +56,12 @@ extension RemoteServersRuntimeTests {
 
     local.remoteServers.activateLocal()
     remote.suspend()
+    XCTAssertEqual(panels.snippets.snippets.map(\.title), ["Owner snippet"])
+    XCTAssertEqual(panels.profiles.validProfiles, [updatedProfile])
+    XCTAssertEqual(panels.activity.events.map(\.id), ["owner-event"])
+    XCTAssertEqual(panels.ports.snapshot.listeners.map(\.port), [43210])
+
+    remote.retire()
     XCTAssertTrue(panels.snippets.snippets.isEmpty)
     XCTAssertNil(panels.profiles.panelProjection)
     XCTAssertTrue(panels.activity.events.isEmpty)
@@ -328,14 +334,15 @@ extension RemoteServersRuntimeTests {
     await transport.enqueueReply(.layout("reconnected", rows))
     servers.apply(try listing(savedID, owner: transport.identity), identity: viewer)
     try await waitUntil { palette.flatRows.contains { $0.title == "Switch to Project" && $0.subtitle == "Workspace on Mini" } }
-    XCTAssertFalse(servers.connectedGraph(for: mini.serverID) === mini)
+    XCTAssertTrue(servers.connectedGraph(for: mini.serverID) === mini)
 
     let channel = RecordingCommandChannel.install(
       on: try XCTUnwrap(servers.connectedGraph(for: mini.serverID)).sessionWriter)
     palette.updateQuery("Renamed")
     let renamed = servers.dispatchSwitcherAction(
       .rename(ServerResourceReference(serverID: mini.serverID, resourceID: "project"),
-        name: "Renamed", graphID: servers.connectedGraph(for: mini.serverID)?.id), confirmation: .none)
+        name: "Renamed", graphID: servers.connectedGraph(for: mini.serverID)?.connectionID),
+      confirmation: .none)
     guard case .succeeded = renamed else { return XCTFail("Remote rename failed: \(renamed)") }
     try await waitUntil { channel.sent.count == 1 }
     // The server's row comes back on the session stream: it renames the workspace in the store and

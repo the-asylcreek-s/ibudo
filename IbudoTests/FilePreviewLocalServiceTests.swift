@@ -5,6 +5,7 @@ import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
 import XCTest
+import os
 
 @testable import IbudoAppShell
 
@@ -372,6 +373,41 @@ final class ServerFilePreviewServiceTests: XCTestCase {
     XCTAssertEqual(content.loadedByteCount, 70_000)
     XCTAssertTrue(content.isByteTruncated)
     XCTAssertTrue(content.isLineTruncated)
+  }
+
+  @MainActor
+  func testAReadTheServerNeverAnswersKeepsTheFileOnScreenAndSaysSo() async throws {
+    func service(answers: Bool) -> ServerFilePreviewService {
+      ServerFilePreviewService(
+        service: ServerFilesService(
+          client: ServerServiceClient(
+            transport: Transport(bytes: Data("text".utf8), statFails: !answers))))
+    }
+    let reads = [service(answers: true), service(answers: false), service(answers: true)]
+    let next = OSAllocatedUnfairLock(initialState: 0)
+    let model = FilePreviewRuntimeModel(
+      workspaceID: "workspace", tabID: "tab", paneID: "pane",
+      context: FilePreviewPaneContext(
+        location: try LocalFileLocation(path: "/server-only/a.txt", rootPath: "/server-only")),
+      loader: { request in
+        let read = next.withLock { index in
+          defer { index += 1 }
+          return index
+        }
+        return await reads[read].load(request)
+      }, traceRecorder: nil)
+    await model.load()
+    let content = model.content
+    XCTAssertTrue(model.hasLoadedContent)
+    XCTAssertFalse(model.refreshFailed)
+
+    await model.load()
+    XCTAssertTrue(model.hasLoadedContent)
+    XCTAssertEqual(model.content, content)
+    XCTAssertTrue(model.refreshFailed)
+
+    await model.load()
+    XCTAssertFalse(model.refreshFailed)
   }
 
   @MainActor

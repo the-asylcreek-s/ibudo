@@ -57,15 +57,18 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
     fatalError("init(coder:) has not been implemented")
   }
 
-  func showConnectionStatus(_ statusView: NSView?) {
+  /// `overScreen` keeps the last screen readable, with the status across the top of the pane.
+  /// Otherwise the status replaces the terminal.
+  func showConnectionStatus(_ statusView: NSView?, overScreen: Bool = false) {
     connectionStatusView?.removeFromSuperview()
     connectionStatusView = statusView
-    if statusView != nil, window?.firstResponder === self { returnsKeyboardWhenShown = true }
+    let replacesScreen = statusView != nil && !overScreen
+    if replacesScreen, window?.firstResponder === self { returnsKeyboardWhenShown = true }
     // Hide the stale Metal frame, so the status can share the window's theme
     // instead of covering terminal text with a solid background.
-    isHidden = statusView != nil
+    isHidden = replacesScreen
     installConnectionStatusView()
-    guard statusView == nil, returnsKeyboardWhenShown else { return }
+    guard !replacesScreen, returnsKeyboardWhenShown else { return }
     returnsKeyboardWhenShown = false
     // Whatever took the keyboard during the outage keeps it.
     if let window, window.firstResponder === window { window.makeFirstResponder(self) }
@@ -85,12 +88,14 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
     guard let statusView = connectionStatusView, let superview else { return }
     statusView.translatesAutoresizingMaskIntoConstraints = false
     superview.addSubview(statusView, positioned: .above, relativeTo: self)
+    // A follower's terminal can be smaller than its pane; the strip spans the pane.
+    let area = isHidden ? self : superview
     NSLayoutConstraint.activate([
-      statusView.leadingAnchor.constraint(equalTo: leadingAnchor),
-      statusView.trailingAnchor.constraint(equalTo: trailingAnchor),
-      statusView.topAnchor.constraint(equalTo: topAnchor),
-      statusView.bottomAnchor.constraint(equalTo: bottomAnchor),
+      statusView.leadingAnchor.constraint(equalTo: area.leadingAnchor),
+      statusView.trailingAnchor.constraint(equalTo: area.trailingAnchor),
+      statusView.topAnchor.constraint(equalTo: area.topAnchor),
     ])
+    if isHidden { statusView.bottomAnchor.constraint(equalTo: bottomAnchor).isActive = true }
   }
 
   override func keyDown(with event: NSEvent) {
@@ -185,6 +190,8 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
   }
 
   private func handleSpecialPaste(_ board: NSPasteboard) -> Bool {
+    // An offline pane keeps the keyboard.
+    if connectionStatusView != nil { return true }
     let handler = isForwarded ? adapter?.forwardedPasteHandler : adapter?.imagePasteHandler
     if handler?(paneContentID, board) == true { return true }
     guard isRemote, Self.refusesTransfer(from: board) else { return false }
@@ -446,8 +453,9 @@ extension GhosttyTerminalDelegate: TerminalSurfaceClipboardConfirmationDelegate,
   TerminalSurfaceOpenURLHandlingDelegate
 {
   func terminalDidRequestClipboardConfirmation(_ request: TerminalClipboardConfirmationRequest) {
-    // An OSC 52 read would disclose the clipboard; programs never get it.
-    guard request.kind == .paste else {
+    // An OSC 52 read would disclose the clipboard; programs never get it. A paste into an offline
+    // pane must not wait in the prompt until the server is back.
+    guard request.kind == .paste, handle?.localServerSession?.acceptsInput != false else {
       request.respond(allow: false)
       return
     }

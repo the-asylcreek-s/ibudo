@@ -84,7 +84,10 @@ public struct FileTreePanelModel: Equatable, Sendable {
   }
 
   public var remoteRecoveryRequest: ActionRequest? {
-    guard state.directoryState == .unavailable(.remoteUnavailable), remoteHelperRetryAvailable
+    let keptListingFailure = state.rootContext.flatMap { state.refreshFailures[$0.rootPath] }
+    guard remoteHelperRetryAvailable,
+      state.directoryState == .unavailable(.remoteUnavailable)
+        || keptListingFailure == .unavailable(.remoteUnavailable)
     else {
       return nil
     }
@@ -468,7 +471,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
     return "~" + path.dropFirst(home.count)
   }
 
-  private static func title(_ reason: FileTreeUnavailableReason) -> String {
+  public static func title(_ reason: FileTreeUnavailableReason) -> String {
     switch reason {
     case .noTerminalContext:
       "No terminal context"
@@ -514,7 +517,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
     }
   }
 
-  private static func detail(_ reason: FileTreeUnavailableReason) -> String? {
+  public static func detail(_ reason: FileTreeUnavailableReason) -> String? {
     switch reason {
     case .noTerminalContext:
       "Focus a terminal pane to browse files."

@@ -91,6 +91,16 @@ final class RemoteFilePreviewRuntime {
     return !binding.isCurrent()
   }
 
+  /// Binds a preview to its own source pane again. True only when it was not bound and now is, so a
+  /// read that keeps failing is not repeated.
+  func rebind(_ location: RemoteFileLocation) -> Bool {
+    guard !isCurrent(location), let target = restoredShellTarget(location),
+      target.remoteTool == nil, target.cwdSource == .sshRemote,
+      (try? capture(location, target: target)) != nil
+    else { return false }
+    return isCurrent(location)
+  }
+
   @discardableResult
   func prepareRecovery(_ location: RemoteFileLocation) -> Recovery {
     if isCurrent(location) { return .matched(location) }
