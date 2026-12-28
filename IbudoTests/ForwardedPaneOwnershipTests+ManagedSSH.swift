@@ -25,7 +25,7 @@ extension ForwardedPaneOwnershipTests {
     defer { graph.retire() }
     graph.isDisplayed = true
     _ = graph.selectedSurface()
-    graph.standInSSHServer(owner)
+    let server = graph.standInSSHServer(owner)
     XCTAssertSuccess(
       try await graph.dispatchAsync(
         ActionRequest(
@@ -56,7 +56,15 @@ extension ForwardedPaneOwnershipTests {
     try await wait("owner says the pane is down") {
       sshPanes().first?.sshTerminalContext?.startupProgress?.canReconnect == true
     }
+    let startReconnect = server.onSSHReconnect
+    server.onSSHReconnect = { pane, generation in
+      server.onSSHReconnect = startReconnect
+      // The first press still waits for this reply, so a second one joins it.
+      self.XCTAssertSuccess(try await graph.dispatchAsync(reconnect))
+      return try await startReconnect?(pane, generation)
+    }
     XCTAssertSuccess(try await graph.dispatchAsync(reconnect))
+    XCTAssertEqual(server.sshReconnects.count, 1)
     try await wait("replacement pane ready on the owner") {
       let panes = sshPanes()
       return panes.count == 1 && panes[0].id == pane.id
