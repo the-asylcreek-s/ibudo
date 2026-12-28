@@ -36,7 +36,9 @@ struct GitConflictResolutionServiceSwiftPMTests {
     do {
       _ = try await service.stageAll(repoRoot: repo.root.path, operationID: GitOperationID(UUID().uuidString))
       Issue.record("Stage All must validate the bytes at execution, not acceptance")
-    } catch {}
+    } catch let error as GitContractError {
+      #expect(error.message == "Resolve every conflict marker before staging all files.")
+    }
     #expect(!(try repo.git(["ls-files", "-u"])).isEmpty)
   }
 

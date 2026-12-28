@@ -11,6 +11,14 @@ public enum GitErrorClassifier {
       message: "Git completion was lost. Refresh repository state before another operation.")
   }
 
+  /// For an operation that had not reached Git when its server went away.
+  static func connectionDropped(repoRoot: String, family: GitOperationFamily) -> GitContractError {
+    GitContractError(
+      code: .commandFailed, repoRoot: repoRoot, operationFamily: family,
+      diagnosticCode: "git_connection_dropped", retrySuitability: .retryAfterUserAction,
+      message: "The connection dropped before this could start, so nothing changed.")
+  }
+
   public static func pathNotAbsolute(originalPath: String) -> GitContractError {
     GitContractError(
       code: .pathNotAbsolute,
@@ -195,7 +203,8 @@ public enum GitErrorClassifier {
       operationFamily: request.family,
       diagnosticCode: "git_operation_failed",
       retrySuitability: request.retrySuitability,
-      message: GitDiagnosticText.domainMessage(String(describing: error)),
+      message: GitDiagnosticText.domainMessage(
+        (error as? LocalizedError)?.errorDescription ?? String(describing: error)),
       redactedCommandSummary: GitDiagnosticText.commandSummary(operationSummary(for: request))
     )
   }

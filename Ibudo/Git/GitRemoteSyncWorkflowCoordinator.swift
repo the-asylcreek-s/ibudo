@@ -83,6 +83,7 @@ final class GitRemoteSyncWorkflowCoordinator {
   private var projections: [GitRepositoryID: GitRemoteSyncProjection] = [:]
   private var tasks: [GitRepositoryID: Task<Void, Never>] = [:]
   private var isTerminating = false
+  private var connectionDrops = 0
 
   init(
     execute: @escaping Execute,
@@ -199,6 +200,7 @@ final class GitRemoteSyncWorkflowCoordinator {
       action: request.action, repositoryID: repositoryID, operationID: operationID,
       paneID: request.sourcePaneContentID)
     let requestID = GitRequestID(UUID().uuidString)
+    let dropsAtStart = connectionDrops
     request.executionRuntime?.bindOperation(
       operationID, bundle: request.refreshBundle ?? request.bundle)
     tasks[repositoryID] = Task { [weak self] in
@@ -215,7 +217,7 @@ final class GitRemoteSyncWorkflowCoordinator {
       }
       await self.complete(
         request: request, operationID: operationID, result: result,
-        startedAt: startedAt)
+        connectionDropped: connectionDrops != dropsAtStart, startedAt: startedAt)
     }
     return .accepted(operationID)
   }
@@ -236,6 +238,9 @@ final class GitRemoteSyncWorkflowCoordinator {
   func projection(for repositoryID: GitRepositoryID) -> GitRemoteSyncProjection? {
     projections[repositoryID]
   }
+
+  /// The server is gone. An operation that had sent nothing yet says so when it ends.
+  func connectionDropped() { connectionDrops += 1 }
 
   func waitForIdle() async {
     for task in Array(tasks.values) { await task.value }
@@ -260,6 +265,7 @@ final class GitRemoteSyncWorkflowCoordinator {
     request: GitRemoteSyncWorkflowRequest,
     operationID: GitOperationID,
     result: GitRemoteSyncServiceResult,
+    connectionDropped: Bool,
     startedAt: Date?
   ) async {
     let repositoryID = request.authority.repositoryID
@@ -270,6 +276,11 @@ final class GitRemoteSyncWorkflowCoordinator {
     var refreshAcceptance: GitRemoteSyncRefreshAcceptance?
     var diagnosticCode = result.diagnosticCode
     var diagnosticMessage = result.diagnosticMessage
+    // A command that reached the server ends unconfirmed when the connection drops, never cancelled.
+    if connectionDropped, outcome == .stale || outcome == .cancelled {
+      presentationOutcome = .notApplied(.rejected)
+      diagnosticCode = GitRemoteSyncNotice.connectionDroppedCode
+    }
     if result.commandStartDisposition != .notStarted, let effect = result.localRefreshEffect {
       activityRecorder?.trace(
         "git.remote.refresh_requested", operationID: operationID,

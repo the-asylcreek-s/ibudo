@@ -108,7 +108,8 @@ final class ForwardedGitRuntime {
   func disconnect() {
     pause()
     for model in store.models.values { model.holdDisconnected(showsError: false) }
-    Task { await assembly.operationQueue.cancelAll() }
+    assembly.remoteSyncWorkflowCoordinator.connectionDropped()
+    Task { await assembly.operationQueue.dropConnection() }
   }
 
   func resume() {

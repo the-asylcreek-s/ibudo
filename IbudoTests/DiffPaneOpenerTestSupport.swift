@@ -16,7 +16,7 @@ final class DiffOpenDevice {
   var mayFocus = true
   /// The server's answer. Nil lets `store` play the server.
   var reply: Result<DiffOpenResult, Error>?
-  var store: ((DiffPaneOpenRequest) -> DiffOpenResult?)?
+  var store: ((DiffPaneOpenRequest) throws -> DiffOpenResult?)?
   var isPresent: (PaneContentID, WorkspaceTabID) -> Bool = { _, _ in false }
   let layoutChanges = LayoutChangeSignal()
   /// What a real Mac does after the opener recorded it.
@@ -38,7 +38,7 @@ final class DiffOpenDevice {
           steps.append("send")
           requests.append(request)
           if let reply { return try reply.get() }
-          if let result = store?(request) { return result }
+          if let result = try store?(request) { return result }
           throw ServerServiceError.remote(code: "unplayed", message: "")
         }
       },
@@ -153,7 +153,7 @@ extension ForwardedWorkspaceGraph {
     // The stream's batch also lands in the surface that shows the tab.
     let playServer = device.store
     device.store = { [weak self] request in
-      let result = playServer?(request)
+      let result = try playServer?(request)
       if let tab = tabStore.tabs.first(where: { $0.id == request.tabID }) {
         self?.surfaceRegistry.surface(for: request.tabID)?.installRestoredTab(tab)
       }

@@ -40,6 +40,8 @@ actor GitOwnerFixture: ServerServiceTransport {
   private(set) var fileRequests: [String] = []
   private var pages: [String: Data] = [:]
   private var pauseStatus = false
+  private var pausedRef: String?
+  private var suspendedRefRead: CheckedContinuation<Void, Never>?
   private var pauseDiscovery = false
   private var suspendedDiscovery: CheckedContinuation<Void, Never>?
   private var suspendedStatus: CheckedContinuation<Void, Never>?
@@ -109,6 +111,18 @@ actor GitOwnerFixture: ServerServiceTransport {
   func resumeStage() {
     suspendedStage?.resume()
     suspendedStage = nil
+  }
+
+  /// `refs/heads` is the branch list; a full ref is one branch.
+  func pauseNextRead(of ref: String) { pausedRef = ref }
+
+  func waitForPausedRefRead() async throws {
+    try await wait { suspendedRefRead != nil }
+  }
+
+  func resumeRefRead() {
+    suspendedRefRead?.resume()
+    suspendedRefRead = nil
   }
 
   func pauseNextStatus() { pauseStatus = true }
@@ -429,6 +443,10 @@ actor GitOwnerFixture: ServerServiceTransport {
       gitCommands.append(args.filter { $0 != "--literal-pathspecs" })
       if request["githubContext"] != nil {
         XCTAssertEqual(payload["lease"] as? String, identity.serverID + "-lease")
+      }
+      if verb == "for-each-ref", let pausedRef, args.contains(pausedRef) {
+        self.pausedRef = nil
+        await withCheckedContinuation { suspendedRefRead = $0 }
       }
       switch verb {
       case "status":
