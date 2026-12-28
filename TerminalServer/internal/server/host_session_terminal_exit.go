@@ -91,32 +91,28 @@ func exitedPaneEffect(ctx context.Context, h *hostServices, tx *sql.Tx, paneID, 
 func removePaneEffect(ctx context.Context, tx *sql.Tx, pane sessionPaneTab, panes []sessionPaneTab,
 	layout *layout.Payload, version int, now time.Time) (*sessionEffect, error) {
 	remaining := slices.DeleteFunc(slices.Clone(panes), func(p sessionPaneTab) bool { return p.ID == pane.ID })
-	ids := make([]string, len(remaining))
-	for i, p := range remaining {
-		ids[i] = p.ID
-	}
-	if layout.LayoutState.RemovePane(pane.ID, now) != nil || layout.LayoutState.Validate(ids) != nil {
-		return nil, sessionRefusal("invalid_layout")
-	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM session_pane_tabs WHERE id = ?", pane.ID); err != nil {
 		return nil, err
 	}
 	effect := &sessionEffect{removedPanes: []sessionPaneTab{pane}, deletes: []sessionRowKey{{sessionTablePaneTabs, pane.ID}}}
-	stamp := activity.Timestamp(now)
-	for position, sibling := range remaining {
-		if sibling.Position != nil && *sibling.Position == position {
-			continue
-		}
-		sibling.Position, sibling.UpdatedAt = &position, stamp
-		if _, err := tx.ExecContext(ctx, "UPDATE session_pane_tabs SET position = ?, updated_at = ? WHERE id = ?", position, stamp, sibling.ID); err != nil {
-			return nil, err
-		}
-		effect.upserts.PaneTabs = append(effect.upserts.PaneTabs, sibling)
-	}
-	if err := writeLayoutEffect(ctx, tx, effect, pane.WorkspaceTabID, version, layout, now); err != nil {
+	if err := closePaneGap(ctx, tx, effect, pane.ID, remaining, layout, version, now); err != nil {
 		return nil, err
 	}
 	return effect, nil
+}
+
+// closePaneGap takes paneID out of its tab's layout and renumbers remaining, the
+// tab's other panes, of which there is at least one.
+func closePaneGap(ctx context.Context, tx *sql.Tx, effect *sessionEffect, paneID string, remaining []sessionPaneTab,
+	layout *layout.Payload, version int, now time.Time) error {
+	ids := paneIDs(remaining)
+	if layout.LayoutState.RemovePane(paneID, now) != nil || layout.LayoutState.Validate(ids) != nil {
+		return sessionRefusal("invalid_layout")
+	}
+	if err := writePanePositions(ctx, tx, effect, remaining, ids, now); err != nil {
+		return err
+	}
+	return writeLayoutEffect(ctx, tx, effect, remaining[0].WorkspaceTabID, version, layout, now)
 }
 
 // workspaceTabs reads the tabs of the workspace that holds tabID, in position
@@ -246,6 +242,6 @@ func writeLayoutEffect(ctx context.Context, tx *sql.Tx, effect *sessionEffect, t
 		return sessionRefusal("internal_error")
 	}
 	row, err := writeTabLayout(ctx, tx, tabID, version, encoded, now)
-	effect.upserts.LayoutSnapshots = []sessionLayout{row}
+	effect.upserts.LayoutSnapshots = append(effect.upserts.LayoutSnapshots, row)
 	return err
 }

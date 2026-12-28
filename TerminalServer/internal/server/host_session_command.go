@@ -115,6 +115,7 @@ var sessionCommands = map[string]sessionCommand{
 	"pane.move_to_slot":    {run: paneMoveToSlot},
 	"pane.reorder_in_slot": {run: paneReorderInSlot},
 	"pane.split_with_pane": {run: paneSplitWithPane},
+	"pane.move_to_tab":     {run: paneMoveToTab},
 	"layout.set_ratio":     {run: layoutSetRatio},
 
 	"tab.create":       {prepare: tabCreatePrepare, leavesOrder: createNamesFolder, run: tabCreate, readsTerminals: true, timeoutCode: "cwd_unavailable"},

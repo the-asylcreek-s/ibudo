@@ -188,6 +188,38 @@ func TestTabCreateRefusals(t *testing.T) {
 	}
 }
 
+func TestTabCreateClientTabID(t *testing.T) {
+	t.Parallel()
+	const id = "7B5C1E2A-0000-4000-8000-0000000000E1"
+	arguments := func(tabID string) string { return fmt.Sprintf(`{"sourcePaneID":"p1","tabID":%q}`, tabID) }
+	h := paneCreateHost(t, true)
+	pinSessionIDs(t, h, "NT", "NP", "NS")
+	reply, code := runCommand(h, "c1", "tab.create", arguments(id))
+	if want := map[string]string{"tabID": id, "paneID": "NP", "slotID": "NS"}; code != "" || !reflect.DeepEqual(reply.Created, want) {
+		t.Fatal(code, reply.Created)
+	}
+	if pane := paneRowByID(t, h, "NP"); pane.WorkspaceTabID != id {
+		t.Fatalf("pane = %+v", pane)
+	}
+	requireWorkspacesHaveTabs(t, h)
+
+	counter := h.sessionCounter
+	// A retry answers from the receipt, although the id is taken by now.
+	if retry, code := runCommand(h, "c1", "tab.create", arguments(id)); code != "" || !reflect.DeepEqual(retry, reply) {
+		t.Fatal(code, retry)
+	}
+	for name, tabID := range map[string]string{
+		"taken": id, "lower case": "7b5c1e2a-0000-4000-8000-0000000000e2", "not a UUID": "t9",
+	} {
+		if _, code := runCommand(h, "c-"+name, "tab.create", arguments(tabID)); code != "invalid_request" {
+			t.Errorf("%s: code = %q", name, code)
+		}
+	}
+	if h.sessionCounter != counter {
+		t.Fatal("a retry or refusal wrote")
+	}
+}
+
 func TestWorkspaceCreateRows(t *testing.T) {
 	home := t.TempDir()
 	for _, tc := range []struct{ name, argument, want string }{

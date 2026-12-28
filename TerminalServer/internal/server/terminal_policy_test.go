@@ -140,7 +140,8 @@ func TestTerminalPolicyPrograms(t *testing.T) {
 		return string(fields.Programs)
 	}
 	const programs = `[{"id":"z","name":"Zed","command":"zed .","folder":"~/site","openIn":"split_down","closeOnQuit":true},` +
-		`{"id":"a","name":"Agent","command":"codex","openIn":"tab","closeOnQuit":false}]`
+		`{"id":"a","name":"Agent","command":"codex","openIn":"tab","closeOnQuit":false},` +
+		`{"id":"f","name":"Float","command":"top","openIn":"floating","closeOnQuit":true}]`
 
 	if got := advertised(); got != "[]" {
 		t.Fatalf("programs before a publication: %s", got)
