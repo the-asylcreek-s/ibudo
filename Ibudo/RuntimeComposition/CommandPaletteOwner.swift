@@ -119,9 +119,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     // The switcher and server rows name their server in their IDs and are the same in every workspace.
     workspaceSwitcherRows() + remoteServerRows()
       + (owner.actionRows(context: context) + owner.composerRows(context: context)
-      + owner.toolRows(context: context) + owner.snippetRows(context: context)
-      + owner.programRows(context: context)
-      + owner.profileRows(context: context)).scopingUsage(toOwner: owner.usageOwner)
+        + owner.toolRows(context: context) + owner.snippetRows(context: context)
+        + owner.programRows(context: context) + owner.profileRows(context: context))
+      .scopingUsage(toOwner: owner.usageOwner)
   }
 
   func githubRows(owner: any CommandPaletteOwner, context: RootSearchContext) -> [RootSearchRow] {

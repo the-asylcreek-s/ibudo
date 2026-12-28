@@ -3,8 +3,8 @@ import IbudoAppShell
 import IbudoStorage
 
 extension IbudoRuntime {
-  /// Applies keymap, leader, palette hint, noise name and program settings after each config reload. Chains
-  /// the owner's existing `didReload` hooks; never replaces them.
+  /// Applies keymap, leader, palette hint, noise name and program settings after each config
+  /// reload. Chains the owner's existing `didReload` hooks; never replaces them.
   func installLiveSettingsHook(on owner: AppConfigurationOwner) {
     var appliedHintDelay = owner.current.config.keymap.paletteNumberHintDelayMilliseconds
     var appliedNoise = owner.current.config.files.noise

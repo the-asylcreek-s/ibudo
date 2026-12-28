@@ -2,8 +2,8 @@ import IbudoCore
 import IbudoServices
 
 extension ForwardedWorkspaceGraph {
-  /// Keeps `ownerLastPaneExit` and `ownerPrograms` current while the graph lives. Servers that do not announce the
-  /// `terminalPolicy` change domain keep the handshake value.
+  /// Keeps `ownerLastPaneExit` and `ownerPrograms` current while the graph lives. Servers that do
+  /// not announce the `terminalPolicy` change domain keep the handshake value.
   func observeOwnerTerminalPolicy() {
     guard terminalPolicyObservation == nil,
       handshake.info.changeDomains?.contains("terminalPolicy") == true
