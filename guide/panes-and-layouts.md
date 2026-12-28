@@ -28,6 +28,36 @@ You can also **drag a pane tab** to reorder panes inside a slot, move a pane int
 
 ---
 
+## Programs
+
+A program is a named command you open often, such as Lazygit, Codex or a dev server. Add one in **Settings → Programs**, or in `~/.config/ibudo/config.toml`:
+
+```toml
+[terminal.programs.lazygit]
+name = "Lazygit"            # required
+command = "lazygit"         # required, one line
+folder = "~/Documents/site" # optional, a full path or ~/...; without it, the focused pane's folder
+open_in = "split_right"     # optional: pane (default), split_right, split_down or tab
+close_on_quit = true        # optional, true by default
+```
+
+Type its name in the Command Palette (`⌘K`) and press `↩`, or press `<leader> f x` to list only your programs. Press `⌘K` on its row to open it somewhere else this once. To give it a keybinding, add `program.open` to `keymap.jsonc`. `place` is optional:
+
+```jsonc
+"<leader> r g": ["program.open", { "program": "lazygit" }],
+"<leader> r t": ["program.open", { "program": "lazygit", "place": "tab" }]
+```
+
+ibùdó opens a shell and types the command at its prompt. If you type first, the command is not sent. When the command succeeds, its pane closes unless `close_on_quit` is off. When it ends with an error, which most commands do if you stop them with `⌃C`, the shell stays so you can read what happened. The command is never run again on its own: a restored pane, or one reopened after the terminal server restarts, is a plain shell.
+
+Closing the pane needs `shell_integration`, which is on by default, and `zsh`, `fish` or `bash` 4.4 or later. In any other shell, such as macOS's own `bash`, the command can take up to 10 seconds to appear and the pane stays open.
+
+From an SSH pane, a program without a `folder` opens on that host, in the folder you are in there. This needs `zsh`, `fish` or `bash` 4.4 or later as the shell there. With any other shell you get an ordinary SSH pane and the command is not typed. A program with a `folder` always opens on your Mac.
+
+In another Mac's workspace you see that Mac's programs, and you edit them on that Mac. If none show, update ibùdó there.
+
+---
+
 ## Pane types
 
 ### Terminal panes

@@ -35,6 +35,8 @@ struct SettingsRootView: View {
           searchResults
         } else if navigation.category == SettingsNavigationModel.filesCategory {
           SettingsFilesView(configuration: configuration)
+        } else if navigation.category == SettingsNavigationModel.programsCategory {
+          ProgramsSettingsView(configuration: configuration, navigation: navigation)
         } else if navigation.category == SettingsNavigationModel.serversCategory,
           let remoteServers
         {
@@ -49,11 +51,17 @@ struct SettingsRootView: View {
       .sheet(isPresented: $navigation.showsAddServer) {
         if let remoteServers { AddRemoteServerSheet(runtime: remoteServers) }
       }
+      .onChange(of: configuration.revision) { _, _ in
+        navigation.programsReloaded(configuration.current.config.terminal.programs)
+      }
       .onChange(of: navigation.revealedSetting) { _, setting in
         if let setting { proxy.scrollTo(setting, anchor: .center) }
       }
       .onChange(of: navigation.revealsThemes) { _, reveals in
         if reveals { proxy.scrollTo(SettingsNavigationModel.themesAnchor, anchor: .top) }
+      }
+      .onChange(of: navigation.programDraft.map(ObjectIdentifier.init)) { _, openRow in
+        if let openRow { proxy.scrollTo(openRow) }
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
   }
@@ -66,8 +74,15 @@ struct SettingsRootView: View {
     Self.themeSearchWords.localizedCaseInsensitiveContains(navigation.search)
   }
 
+  /// Programs are not settings, so search knows the page by their names and commands.
+  private var matchesPrograms: Bool {
+    (["programs", "command"]
+      + configuration.current.config.terminal.programs.flatMap { [$0.name, $0.command] })
+      .contains { $0.localizedCaseInsensitiveContains(navigation.search) }
+  }
+
   @ViewBuilder private var searchResults: some View {
-    if matches.isEmpty && !matchesTheme {
+    if matches.isEmpty && !matchesTheme && !matchesPrograms {
       Section { Text("No settings match your search.").foregroundStyle(IbudoTheme.secondaryText) }
     }
     ForEach(ConfigurationSettingCategory.allCases, id: \.rawValue) { category in
@@ -110,6 +125,22 @@ struct SettingsRootView: View {
         } header: {
           SettingsSectionHeader(category.rawValue)
         }
+      }
+    }
+    if matchesPrograms {
+      Section {
+        Button {
+          navigation.select(SettingsNavigationModel.programsCategory)
+        } label: {
+          LabeledContent {
+            Image(systemName: "chevron.forward").foregroundStyle(IbudoTheme.tertiaryText)
+          } label: {
+            Text("Programs")
+          }.contentShape(Rectangle())
+            .padding(.vertical, IbudoTheme.scaledExtra(4))
+        }.buttonStyle(.plain)
+      } header: {
+        SettingsSectionHeader(SettingsNavigationModel.programsCategory)
       }
     }
   }

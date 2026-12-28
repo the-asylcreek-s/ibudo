@@ -61,11 +61,12 @@ public struct IbudoConfigLoader {
   public func loadConfig(source: String, sourceURL url: URL) -> IbudoConfigLoadResult {
     do {
       var unknownKeys: [String] = []
-      let values = try SimpleTomlParser().parse(source, including: Self.knownKeys) {
+      let values = try SimpleTomlParser().parse(source, including: Self.isKnown) {
         unknownKeys.append($0)
       }
       var config = IbudoConfig.defaults
       try apply(values: values, to: &config)
+      config.terminal.programs = try Self.programs(in: values)
       let presence = Set(values.keys).union(values.keys.compactMap { Self.legacyAliases[$0] })
       return IbudoConfigLoadResult(
         config: config, state: .loaded, diagnostics: [],
@@ -116,7 +117,82 @@ public struct IbudoConfigLoader {
       setting.legacyKey.map { ($0, setting.rawValue) }
     })
 
-  private static let knownKeys = Set(appliers.keys)
+  private static func isKnown(_ key: String) -> Bool {
+    appliers[key] != nil || ProgramKey(key) != nil
+  }
+
+  /// One key of a `[terminal.programs.<id>]` section.
+  private struct ProgramKey {
+    enum Field: String {
+      case name, command, folder
+      case openIn = "open_in"
+      case closeOnQuit = "close_on_quit"
+    }
+
+    let id: String
+    let field: Field
+
+    init?(_ key: String) {
+      let parts = key.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+      guard parts.count == 4, parts[0] == "terminal", parts[1] == "programs",
+        let field = Field(rawValue: parts[3])
+      else { return nil }
+      id = parts[2]
+      self.field = field
+    }
+  }
+
+  private static func programs(in values: [String: SimpleTomlValue]) throws -> [TerminalProgram] {
+    let ids = Set(values.keys.compactMap { ProgramKey($0)?.id })
+    return try ids.map { id in
+      let section = "terminal.programs.\(id)"
+      guard id.wholeMatch(of: #/[a-z0-9][a-z0-9_-]{0,63}/#) != nil else {
+        throw ConfigValidationError(
+          location: section,
+          summary: "[\(section)] can only use lower case letters, digits, - and _ after programs.")
+      }
+      func value(_ field: ProgramKey.Field) -> (value: SimpleTomlValue, key: String)? {
+        let key = "\(section).\(field.rawValue)"
+        return values[key].map { ($0, key) }
+      }
+      func requiredLine(_ field: ProgramKey.Field) throws -> String {
+        guard let (value, key) = value(field) else {
+          throw ConfigValidationError(
+            location: section, summary: "[\(section)] has no \(field.rawValue)")
+        }
+        return try line(value, key: key)
+      }
+      var program = TerminalProgram(
+        id: id, name: try requiredLine(.name), command: try requiredLine(.command))
+      if let (value, key) = value(.folder) {
+        let folder = try line(value, key: key)
+        guard folder == "~" || folder.hasPrefix("~/") || folder.hasPrefix("/") else {
+          throw ConfigValidationError(
+            location: key, summary: "\(key) needs a full path, or one that starts with ~/")
+        }
+        program.folder = folder
+      }
+      if let (value, key) = value(.openIn) {
+        program.openIn = try enumValue(value, key: key, type: TerminalProgram.Place.self)
+      }
+      if let (value, key) = value(.closeOnQuit) {
+        program.closeOnQuit = try bool(value, key: key)
+      }
+      return program
+    }
+    .sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
+  }
+
+  /// Not blank, and without control characters: a line break in a command would run it early.
+  private static func line(_ value: SimpleTomlValue, key: String) throws -> String {
+    guard case .string(let string) = value,
+      !string.trimmingCharacters(in: .whitespaces).isEmpty,
+      !string.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+    else {
+      throw ConfigValidationError(location: key, summary: "Invalid value for \(key)")
+    }
+    return string
+  }
 
   private static let appliers: [String: ConfigApplier] = [
     "appearance.theme_source": { value, config in

@@ -41,6 +41,8 @@ The schema checks the static file contract. Ibudo still checks shortcut syntax, 
 
 This is a small example. Use an action string when no required payload is needed. For parameterized actions, start with `["", {}]` and request completion inside the first string, then inside the payload object. `null` disables the shortcut in that context.
 
+`program.open` needs `program`, the id of a `[terminal.programs.<id>]` section in `config.toml`. Its optional `place` is `pane`, `split_right`, `split_down` or `tab`.
+
 ## Layering over the defaults
 
 - A binding with the same shortcut (or leader sequence) in the same context replaces the default.
@@ -64,6 +66,7 @@ A scope narrows the command palette to one kind of result. Typing the start of a
 | `palette.scope.history` | Git history |
 | `palette.scope.remotes` | Remotes |
 | `palette.scope.snippets` | Snippets |
+| `palette.scope.programs` | Programs (Enter opens; ⌘K opens it elsewhere or edits) |
 | `palette.scope.ssh` | SSH profiles (Enter connects; ⌘K edits or deletes) |
 | `palette.scope.tmux` | tmux sessions, windows and panes |
 | `palette.scope.workspaces` | Workspaces and servers (Enter switches; ⌘K renames or deletes) |
@@ -82,6 +85,7 @@ The defaults bind them under a `Find` leader group. Esc closes a palette opened 
 "<leader> f l": "palette.scope.history",
 "<leader> f o": "palette.scope.remotes",
 "<leader> f n": "palette.scope.snippets",
+"<leader> f x": "palette.scope.programs",
 "<leader> f h": "palette.scope.ssh",
 "<leader> f t": "palette.scope.tmux",
 "<leader> f w": "palette.scope.workspaces",

@@ -25,6 +25,7 @@ struct RuntimeLaunchShellActionInputs {
   var workspaceServicesIdentity: @MainActor @Sendable () -> AnyHashable? = { nil }
   var openSettings: @MainActor @Sendable () -> Void = {}
   var addServer: (@MainActor @Sendable () -> Void)?
+  var editPrograms: (@MainActor @Sendable (String?) -> Void)?
   var showUsageReport: (@MainActor @Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
   var setServerEnabledAvailability: ActionAvailabilityEvaluator?
   var setServerEnabled: AsyncActionHandler?
@@ -49,6 +50,8 @@ extension CommandRoutingLaunchBootstrap {
         snippetsProvider: {
           runtimeReference.runtime?.snippets ?? dependencies.foundation.initialSnippets
         },
+        programsProvider: programs(
+          of: runtimeReference, launch: dependencies.inputs.core.configuration),
         sshProfilesProvider: dependencies.inputs.ssh.profileSnapshot,
         fileSearchRuntimeStore: dependencies.filesRuntime.searchStore,
         fileSearchIndexer: dependencies.inputs.files.services.index,
@@ -138,7 +141,13 @@ extension CommandRoutingLaunchBootstrap {
         }
       },
       setServerEnabledAvailability: inputs.setServerEnabledAvailability,
-      setServerEnabled: inputs.setServerEnabled
+      setServerEnabled: inputs.setServerEnabled,
+      editPrograms: inputs.editPrograms.map { editPrograms in
+        { @Sendable program in
+          runOnMainActor { editPrograms(program) }
+          return .succeeded(ActionDispatchReceipt(actionID: "program.edit"))
+        }
+      }
     )
   }
 
@@ -261,6 +270,7 @@ extension CommandRoutingLaunchBootstrap {
     let controllerReference: CommandPaletteControllerReference
     let runtimeReference: RuntimeReference
     let snippetsProvider: @MainActor () -> [Snippet]
+    let programsProvider: @MainActor () -> [TerminalProgram]
     let sshProfilesProvider: @MainActor () -> [SSHProfile]
     let fileSearchRuntimeStore: FileSearchRuntimeStore
     let fileSearchIndexer: FileSearchRuntimeIndexer
@@ -408,6 +418,7 @@ extension CommandRoutingLaunchBootstrap {
         transfersFocusAfterSuccessfulDispatch: { request in
           request.id.rawValue == "settings.open"
             || request.id.rawValue == "servers.add"
+            || request.id.rawValue == "program.edit"
             || request.id.rawValue == "ssh.upload_files"
             || request.id.rawValue == GitBranchActionID.openRenameCurrentBranchModal.rawValue
             || request.id.rawValue

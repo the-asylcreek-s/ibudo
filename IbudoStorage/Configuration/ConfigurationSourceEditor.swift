@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import IbudoCore
 
 public struct ConfigurationSourceSnapshot: Equatable, Sendable {
   public let url: URL
@@ -30,6 +31,9 @@ public enum ConfigurationSourceEditError: Error, LocalizedError, Equatable {
   case removalNotSupported
   case notWritable(URL)
   case fileAlreadyExists
+
+  public static let programFolderNotAbsolute = Self.invalidValueMessage(
+    "Use a full folder path, or one that starts with ~/.")
 
   public var errorDescription: String? {
     switch self {
@@ -148,6 +152,96 @@ public struct ConfigurationSourceEditor {
       return try ConfigurationSourceMutation.replace(
         settingKey: "appearance.theme",
         replacement: theme.map(ConfigurationSetting.tomlString), source: withSource)
+    }
+  }
+
+  public func addProgram(
+    _ program: TerminalProgram, expected: ConfigurationSourceSnapshot
+  ) throws -> ConfigurationSourceSnapshot {
+    try validate(program)
+    let defaults = programValues(TerminalProgram(id: program.id, name: "", command: ""))
+    let assignments = zip(programValues(program), defaults).compactMap { entry, unset in
+      entry.value == unset.value ? nil : entry.value.map { (key: entry.key, value: $0) }
+    }
+    return try edit(expected: expected) {
+      try ConfigurationSourceMutation.append(
+        section: "terminal.programs.\(program.id)", assignments: assignments, source: $0)
+    }
+  }
+
+  /// Writes only the fields that differ from `previous`, so comments and other values stay.
+  public func updateProgram(
+    _ program: TerminalProgram, from previous: TerminalProgram,
+    expected: ConfigurationSourceSnapshot
+  ) throws -> ConfigurationSourceSnapshot {
+    try validate(program)
+    return try edit(expected: expected) { source in
+      // Writing one key of a program that is gone would leave half a section behind.
+      guard expected.loadResult.config.terminal.programs.contains(where: { $0.id == previous.id })
+      else { throw ConfigurationSourceEditError.revisionChanged }
+      var candidate = source
+      for (entry, old) in zip(programValues(program), programValues(previous))
+      where entry.value != old.value {
+        candidate = try ConfigurationSourceMutation.replace(
+          settingKey: "terminal.programs.\(previous.id).\(entry.key)", replacement: entry.value,
+          source: candidate)
+      }
+      return candidate
+    }
+  }
+
+  public func removeProgram(
+    id: String, expected: ConfigurationSourceSnapshot
+  ) throws -> ConfigurationSourceSnapshot {
+    try edit(expected: expected) {
+      try ConfigurationSourceMutation.remove(section: "terminal.programs.\(id)", source: $0)
+    }
+  }
+
+  /// A section name for a new program. It never changes, so a rename keeps what refers to it.
+  public static func programID(named name: String, taken: Set<String>) -> String {
+    let folded = name.folding(
+      options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX")
+    ).lowercased()
+    let words = folded.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+    let stem = words.isEmpty ? "program" : String(words.joined(separator: "-").prefix(64))
+    var id = stem
+    var number = 1
+    while taken.contains(id) {
+      number += 1
+      let suffix = "-\(number)"
+      id = stem.prefix(64 - suffix.count) + suffix
+    }
+    return id
+  }
+
+  private func programValues(_ program: TerminalProgram) -> [(key: String, value: String?)] {
+    [
+      ("name", ConfigurationSetting.tomlString(program.name)),
+      ("command", ConfigurationSetting.tomlString(program.command)),
+      ("folder", program.folder.map(ConfigurationSetting.tomlString)),
+      ("open_in", ConfigurationSetting.tomlString(program.openIn.rawValue)),
+      ("close_on_quit", String(program.closeOnQuit)),
+    ]
+  }
+
+  /// The loader's rules, said in the page's words.
+  private func validate(_ program: TerminalProgram) throws {
+    func refuse(_ message: String) -> ConfigurationSourceEditError { .invalidValueMessage(message) }
+    if program.name.trimmingCharacters(in: .whitespaces).isEmpty { throw refuse("Enter a name.") }
+    if program.command.trimmingCharacters(in: .whitespaces).isEmpty {
+      throw refuse("Enter a command.")
+    }
+    for text in [program.name, program.command, program.folder ?? ""]
+    where text.contains("'''")
+      || text.unicodeScalars.contains(where: {
+        $0.properties.generalCategory == .control || CharacterSet.newlines.contains($0)
+      })
+    {
+      throw refuse("Line breaks, control characters and ''' cannot be saved.")
+    }
+    if let folder = program.folder, folder != "~", !folder.hasPrefix("~/"), !folder.hasPrefix("/") {
+      throw ConfigurationSourceEditError.programFolderNotAbsolute
     }
   }
 

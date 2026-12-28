@@ -26,6 +26,7 @@ Every scope can be opened directly from the default **Find** leader group (`⌃,
 | Git history | `<leader> f l` | `palette.scope.history` |
 | Remotes | `<leader> f o` | `palette.scope.remotes` |
 | Snippets | `<leader> f n` | `palette.scope.snippets` |
+| Programs | `<leader> f x` | `palette.scope.programs` |
 | SSH profiles | `<leader> f h` | `palette.scope.ssh` |
 | tmux sessions, windows & panes | `<leader> f t` | `palette.scope.tmux` |
 | Workspaces & servers | `<leader> f w` | `palette.scope.workspaces` |

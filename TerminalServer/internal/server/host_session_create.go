@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/layout"
 )
 
@@ -21,15 +22,30 @@ import (
 
 type tabCreateArguments struct {
 	SourcePaneID string `json:"sourcePaneID"`
+	Program      string `json:"program"`
 }
 
 type workspaceCreateArguments struct {
 	Name string `json:"name"`
 }
 
+func tabCreatePrepare(_ context.Context, h *hostServices, arguments json.RawMessage) (json.RawMessage, error) {
+	args := decodeSessionRequest[tabCreateArguments](bytes.NewReader(arguments))
+	if args == nil {
+		return nil, sessionRefusal("invalid_request")
+	}
+	if args.Program != "" {
+		if err := h.requireProgramFolder(args.Program); err != nil {
+			return nil, err
+		}
+	}
+	return arguments, nil
+}
+
 // tabCreate puts a new tab in the source pane's workspace: right after the
 // source tab when the owner's policy says so, else at the end. Its terminal
-// starts in the source pane's working folder.
+// starts in the program's folder, else in the source pane's working folder. A
+// program without a folder opened from an SSH pane gets an SSH pane instead.
 func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
 	args := decodeSessionRequest[tabCreateArguments](bytes.NewReader(arguments))
 	if args == nil || args.SourcePaneID == "" {
@@ -50,9 +66,26 @@ func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.
 	if err != nil {
 		return nil, err
 	}
-	cwd, ok := terminalCWD(h, panes, source)
-	if !ok {
-		return nil, sessionRefusal("cwd_unavailable")
+	var program *hostapi.Program
+	var cwd string
+	var launch *sshLaunch
+	if args.Program != "" {
+		found, folder, err := h.program(args.Program)
+		if err != nil {
+			return nil, err
+		}
+		program, cwd = &found, folder
+		if folder == "" && source.Kind == "sshTerminal" {
+			if launch, err = sshLaunchFromPane(ctx, h, tx, source); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if cwd == "" && launch == nil {
+		var ok bool
+		if cwd, ok = terminalCWD(h, panes, source); !ok {
+			return nil, sessionRefusal("cwd_unavailable")
+		}
 	}
 	var count, next int
 	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(MAX(position), -1) + 1 FROM session_workspace_tabs WHERE workspace_id = ?",
@@ -67,7 +100,10 @@ func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.
 		windowID: sourceTab.WindowID, workspaceID: sourceTab.WorkspaceID, position: next,
 		tabID: ids[0], paneID: ids[1], slotID: ids[2], cwd: cwd,
 	}
-	effect := &sessionEffect{}
+	if launch != nil {
+		created.ssh = launch.spec
+	}
+	effect := &sessionEffect{program: program}
 	// A missing or invalid policy keeps the default, as for the last-pane exit.
 	if policy, _ := loadTerminalPolicy(h.terminalPolicyPath); policy.NewTabPosition == newPositionAfterCurrent {
 		tabs, err := readWorkspaceTabs(ctx, tx, sourceTab.WorkspaceID)
@@ -85,6 +121,11 @@ func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.
 		return nil, err
 	}
 	effect.created = map[string]string{"tabID": created.tabID, "paneID": created.paneID, "slotID": created.slotID}
+	if launch != nil {
+		if err := launch.start(ctx, h, tx, effect, now); err != nil {
+			return nil, err
+		}
+	}
 	return effect, nil
 }
 
@@ -154,6 +195,8 @@ type newTab struct {
 	windowID, workspaceID, tabID, paneID, slotID, cwd string
 	position                                          int
 	selectSlot                                        bool
+	// ssh makes the pane an SSH terminal, which has no cwd.
+	ssh *sshPaneSpec
 }
 
 // write inserts the tab, pane and layout rows and appends them to upserts.
@@ -169,8 +212,11 @@ func (n newTab) write(ctx context.Context, tx *sql.Tx, title string, now time.Ti
 	if err != nil {
 		return sessionRefusal("internal_error")
 	}
-	panePayload, err := encodePanePayload(&paneCreateArguments{WorkspaceTabID: n.tabID, Kind: "terminal"}, n.paneID, "Terminal 1",
-		"terminalContext", terminalPaneContext(n.cwd))
+	kind, paneTitle, contextKey, paneContext := "terminal", "Terminal 1", "terminalContext", terminalPaneContext(n.cwd)
+	if n.ssh != nil {
+		kind, paneTitle, contextKey, paneContext = "sshTerminal", n.ssh.title, "sshTerminalContext", n.ssh.context
+	}
+	panePayload, err := encodePanePayload(&paneCreateArguments{WorkspaceTabID: n.tabID, Kind: kind}, n.paneID, paneTitle, contextKey, paneContext)
 	if err != nil {
 		return sessionRefusal("internal_error")
 	}
@@ -192,7 +238,7 @@ func (n newTab) write(ctx context.Context, tx *sql.Tx, title string, now time.Ti
 	paneRow := 0
 	tab := sessionWorkspaceTab{ID: n.tabID, WindowID: n.windowID, WorkspaceID: n.workspaceID, Position: &n.position,
 		sessionRow: sessionRow{Payload: string(tabPayload), UpdatedAt: stamp}}
-	pane := sessionPaneTab{ID: n.paneID, WorkspaceTabID: n.tabID, Position: &paneRow, Kind: "terminal",
+	pane := sessionPaneTab{ID: n.paneID, WorkspaceTabID: n.tabID, Position: &paneRow, Kind: kind,
 		sessionRow: sessionRow{Payload: panePayload, UpdatedAt: stamp}}
 	row := sessionLayout{WorkspaceTabID: n.tabID, LayoutVersion: layout.Version, sessionRow: sessionRow{Payload: layoutJSON, UpdatedAt: stamp}}
 	for _, statement := range []struct {
