@@ -494,6 +494,31 @@ final class SettingsConfigurationTests: SettingsViewTestCase {
     XCTAssertNil(navigation.programDraft)
   }
 
+  func testRemovingAProgramRemovesItsKeysAndNoOthers() async throws {
+    for id in ["top", "htop"] {
+      let program = TerminalProgram(id: id, name: id, command: id)
+      try await assertAsync(
+        true, await owner.saveProgram(program, replacing: nil, expected: try owner.source()))
+    }
+    try Data(
+      """
+      [{"context": "Workspace", "bindings": {
+        "cmd-e": ["program.open", {"program": "top"}],
+        "cmd-u": ["program.open", {"program": "top", "place": "tab"}],
+        "cmd-y": ["program.open", {"program": "htop"}]
+      }}]
+      """.utf8
+    ).write(to: owner.current.paths.keymapURL)
+    _ = await owner.reloadFiles()
+
+    try await assertAsync(true, await owner.removeProgram(id: "top", expected: try owner.source()))
+
+    XCTAssertEqual(
+      owner.current.keymap.bindingEntries.compactMap { $0.value.payload["program"] },
+      [.string("htop")])
+    XCTAssertNil(owner.operationError)
+  }
+
   func testNativeSplitSidebarAndTrackingToolbarOwnWindowChrome() throws {
     let controller = SettingsWindowController(configuration: owner)
     let window = try XCTUnwrap(controller.window)

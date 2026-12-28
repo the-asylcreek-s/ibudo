@@ -41,7 +41,7 @@ open_in = "split_right"     # optional: pane (default), split_right, split_down 
 close_on_quit = true        # optional, true by default
 ```
 
-Type its name in the Command Palette (`⌘K`) and press `↩`, or press `<leader> f x` to list only your programs. Press `⌘K` on its row to open it somewhere else this once. To give it a keybinding, add `program.open` to `keymap.jsonc`. `place` is optional:
+Type its name in the Command Palette (`⌘K`) and press `↩`, or press `<leader> f x` to list only your programs. Press `⌘K` on its row to open it somewhere else this once. To give it a keybinding, open the program in **Settings → Programs** and set **Keys**. Removing a program removes its keys. You can also add `program.open` to `keymap.jsonc` yourself, which lets a keybinding name a `place` to open it in:
 
 ```jsonc
 "<leader> r g": ["program.open", { "program": "lazygit" }],

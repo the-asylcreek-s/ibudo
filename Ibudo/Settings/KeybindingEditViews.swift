@@ -144,6 +144,7 @@ struct KeybindingNoteLine: View {
 struct KeybindingStrip: View {
   let editor: KeybindingsEditor
   let open: KeybindingsEditor.Open
+  var removeTitle = "Remove"
 
   /// The row whose own keybinding is being changed.
   private var row: KeybindingRow? {
@@ -162,7 +163,7 @@ struct KeybindingStrip: View {
         VStack(alignment: .leading, spacing: IbudoTheme.scaled(8)) {
           message
           HStack(spacing: IbudoTheme.scaled(8)) {
-            button("Remove", identifier: "remove") { editor.remove() }
+            button(removeTitle, identifier: "remove") { editor.remove() }
             Spacer(minLength: IbudoTheme.scaled(8))
             cancelButton
           }

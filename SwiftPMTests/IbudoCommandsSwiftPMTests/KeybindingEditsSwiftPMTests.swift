@@ -438,6 +438,24 @@ struct KeybindingEditsSwiftPMTests {
         value: .action("input.send_key", payload: ["key": .string(key)])))
   }
 
+  @Test
+  func aProgramsRowsAreTheOnesThatOpenItAsItIsSetUp() throws {
+    func open(_ keys: String, _ payload: [String: ActionPayload]) -> KeymapBindingEntry {
+      .regular(
+        KeymapBinding(
+          context: .workspace, shortcut: Shortcut(keys),
+          value: .action("program.open", payload: payload)))
+    }
+    let programs = ["lazygit", "top"].map { TerminalProgram(id: $0, name: $0, command: $0) }
+    let plain = open("cmd-l", ["program": .string("lazygit")])
+    let again = open("cmd-e", ["program": .string("lazygit")])
+    let placed = open("cmd-u", ["program": .string("lazygit"), "place": .string("tab")])
+    let edits = try edits([plain, placed, again], programs: programs)
+
+    #expect(edits.rows(opening: "lazygit").map(\.entry) == [plain, again])
+    #expect(edits.rows(opening: "top").map(\.entry) == [nil])
+  }
+
   private func edits(
     _ entries: [KeymapBindingEntry], defaults: [KeymapBindingEntry] = [],
     programs: [TerminalProgram] = []

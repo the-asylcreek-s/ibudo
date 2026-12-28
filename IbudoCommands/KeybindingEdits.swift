@@ -87,6 +87,14 @@ public struct KeybindingEdits: Sendable {
     list.rows.first { $0.id == id }
   }
 
+  /// The rows that open a program as it is set up, so none with a `place`. A program without keys
+  /// has one.
+  public func rows(opening programID: String) -> [KeybindingRow] {
+    list.rows.filter {
+      $0.actionID == "program.open" && $0.value.payload == ["program": .string(programID)]
+    }
+  }
+
   /// The row that now holds `entry`. `Workspace` and `WorkspaceTab` are one place.
   public func rowID(holding entry: KeymapBindingEntry) -> KeybindingRow.ID? {
     list.rows.first { $0.entry.map { isSame($0, entry) } == true }?.id

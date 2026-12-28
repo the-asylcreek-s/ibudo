@@ -12,6 +12,7 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
   private static let newTab = "workspace_tab.create|Workspace|cmd-t"
   private static let firstRow = "command_palette.open|Workspace|cmd-k"
   private static let search = "settings.keybindings.search"
+  private static let lazygit = TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit")
 
   func testRecordedKeysRunAtOnceAndUndoByButtonAndEditUndo() async throws {
     try await open(search: "split down")
@@ -466,6 +467,95 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     try await assertComesIntoView { $0.addAnother(Self.newTab, in: .pane) }
   }
 
+  func testKeysSetInAProgramsFormAreSavedUndoneAndRemoved() async throws {
+    try await openProgramForm(Self.lazygit)
+    let before = try keymapText()
+
+    try await recordFromForm()
+    send("e", 14, .command)
+    try await waitUntil { self.action("cmd-e", in: .workspace) == "program.open" }
+    try await waitUntil { self.note == "Now ⌘e." }
+    XCTAssertNil(editor.open)
+
+    try await press("keybinding.note.undo")
+    try await waitUntil { self.note == nil }
+    XCTAssertEqual(try keymapText(), before)
+
+    try await recordFromForm()
+    send("e", 14, .command)
+    try await press("programs.keys.program.open|Workspace|cmd-e")
+    try await press("keybinding.strip.remove")
+    try await waitUntil { self.note == "⌘e removed." }
+    XCTAssertNil(action("cmd-e", in: .workspace))
+    XCTAssertEqual(owner.current.config.terminal.programs, [Self.lazygit])
+
+    // Nothing is left for ⌘Z to bring back once the program is gone.
+    await model.removeProgram().value
+    XCTAssertEqual(owner.current.config.terminal.programs, [])
+    XCTAssertEqual(window.undoManager?.canUndo, false)
+  }
+
+  func testAProgramsFormAsksBeforeItTakesKeys() async throws {
+    try await openProgramForm(Self.lazygit)
+    let before = try keymapText()
+
+    try await recordFromForm()
+    send("t", 17, .command)
+    try await waitUntil { self.message?.hasPrefix("⌘t is already New Tab.") == true }
+    XCTAssertEqual(try keymapText(), before)
+
+    try await press("keybinding.strip.replace")
+    try await waitUntil { self.action("cmd-t", in: .workspace) == "program.open" }
+  }
+
+  func testANewProgramIsSavedBeforeItsKeysAreRecorded() async throws {
+    try await openProgramForm(nil)
+    let draft = try XCTUnwrap(model.programDraft)
+    try await waitUntil { self.isEnabled("programs.keys") == false }
+
+    draft.edit { $0.name = "Lazygit" }
+    draft.edit { $0.command = "lazygit" }
+    try await waitUntil { self.isEnabled("programs.keys") == true }
+    try await recordFromForm()
+    XCTAssertEqual(owner.current.config.terminal.programs, [Self.lazygit])
+
+    send("e", 14, .command)
+    try await waitUntil { self.action("cmd-e", in: .workspace) == "program.open" }
+    try await waitUntil { self.element("programs.keys.program.open|Workspace|cmd-e") != nil }
+    XCTAssertTrue(model.programDraft === draft)
+  }
+
+  func testLeavingThePageWhileAProgramIsSavedStartsNoRecording() async throws {
+    try await openProgramForm(nil)
+    let draft = try XCTUnwrap(model.programDraft)
+    draft.edit { $0.name = "Lazygit" }
+    draft.edit { $0.command = "lazygit" }
+    try await waitUntil { self.isEnabled("programs.keys") == true }
+
+    try await press("programs.keys")
+    model.select("Terminal")
+    // The button's own save starts once this one is under way, so the second wait covers it.
+    for _ in 1...2 { _ = await draft.commit().value }
+    XCTAssertEqual(owner.current.config.terminal.programs, [Self.lazygit])
+    XCTAssertNil(editor.open)
+  }
+
+  func testEscapeAndClosingAProgramsFormStopTheRecording() async throws {
+    try await openProgramForm(Self.lazygit)
+    let before = try keymapText()
+
+    try await recordFromForm()
+    send("\u{1B}", 53)
+    XCTAssertNil(editor.open)
+    XCTAssertNotNil(model.programDraft)
+
+    try await recordFromForm()
+    try await press("programs.done")
+    try await waitUntil { self.model.programDraft == nil }
+    XCTAssertNil(editor.open)
+    XCTAssertEqual(try keymapText(), before)
+  }
+
   /// SwiftUI can redraw a row while `openID` is being set, so it has to hear about the change again.
   func testAViewRedrawnWhileARowOpensOrClosesHearsAboutItAgain() async throws {
     try await open(search: "split down")
@@ -479,6 +569,23 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
   }
 
   // MARK: - Helpers
+
+  /// The Programs page with this program's form open. Nil opens a new program's.
+  private func openProgramForm(_ program: TerminalProgram?) async throws {
+    try await open(search: "")
+    if let program {
+      try await assertAsync(
+        true, await owner.saveProgram(program, replacing: nil, expected: try owner.source()))
+    }
+    model.select(SettingsNavigationModel.programsCategory)
+    await model.openProgram(program, configuration: owner).value
+  }
+
+  /// The form saves the program before it records, so the recorder opens a moment after the press.
+  private func recordFromForm() async throws {
+    try await press("programs.keys")
+    try await waitUntil { self.editor.open != nil }
+  }
 
   private func assertComesIntoView(_ open: (KeybindingsEditor) -> Void) async throws {
     try await self.open(

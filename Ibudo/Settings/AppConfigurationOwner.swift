@@ -160,7 +160,16 @@ final class AppConfigurationOwner {
 
   func removeProgram(id: String, expected: ConfigurationSourceSnapshot) async throws -> Bool {
     _ = try editor.removeProgram(id: id, expected: expected)
-    return await applySaved()
+    guard await applySaved() else { return false }
+    let keys = current.keymap.bindingEntries.filter {
+      $0.value.actionID == "program.open" && $0.value.payload["program"] == .string(id)
+    }
+    // The program is gone either way. A keymap that did not load can't be edited, and Settings
+    // already says so; any other failure shows on its own.
+    if !keys.isEmpty, !isNotLoaded(.keymap) {
+      _ = await saveKeymap(KeymapEdit(removing: keys))
+    }
+    return true
   }
 
   private func saveAndReload(
