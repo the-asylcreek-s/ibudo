@@ -167,7 +167,15 @@ extension RuntimeLaunchBootstrapGitContextTests {
       lineSink: traceLines.enqueue
     )
     defer { try? FileManager.default.removeItem(at: setup.repo) }
+    let (notices, bell) = recordingGitNotices()
+    notices.isInFront = { true }
+    GitRuntimeComposition.notices = notices
+    defer { GitRuntimeComposition.notices = nil }
+    _ = setup.runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.toggle_git_sidebar"),
+      context: setup.runtime.currentActionContext())
     let context = setup.runtime.currentActionContext()
+    XCTAssertEqual(context.activePanelMode, .git)
     XCTAssertEqual(
       setup.runtime.gitFocusedRepoRuntimeStore.selectPanelTab(.history, context: context),
       .succeeded
@@ -185,6 +193,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
       return XCTFail("Expected stale selector refusal: \(result)")
     }
     XCTAssertEqual(failure.diagnostic.diagnosticCode, "git_stash_selector_stale")
+    // The open panel draws this one only in an expanded Stashes section.
+    let told = await waitUntilGitContext { bell.items.first?.app == "Couldn't apply stash" }
+    XCTAssertTrue(told, "\(bell.items)")
     XCTAssertEqual(model.stashInlineNotification?.message, "Stash was not applied")
     XCTAssertEqual(
       model.stashInlineNotification?.recovery,

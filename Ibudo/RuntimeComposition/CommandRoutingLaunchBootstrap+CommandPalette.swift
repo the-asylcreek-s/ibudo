@@ -428,11 +428,19 @@ extension CommandRoutingLaunchBootstrap {
         currentFocusWindow: { NSApplication.shared.keyWindow ?? NSApplication.shared.mainWindow },
         focusTraceRecorder: inputs.focusTraceRecorder,
         presentSuccessfulResult: { result in
-          guard case .succeeded(let receipt) = result,
-            SSHSecretInsertionActionID.contains(receipt.actionID),
-            let message = SSHSecretInsertionFeedback.message(for: result)
-          else { return }
-          trace.commandRoutingRuntime.announceSSHSecretInsertion(message)
+          guard case .succeeded(let receipt) = result else { return }
+          if SSHSecretInsertionActionID.contains(receipt.actionID) {
+            if let message = SSHSecretInsertionFeedback.message(for: result) {
+              trace.commandRoutingRuntime.announceSSHSecretInsertion(message)
+            }
+          } else if let words = inputs.registry.descriptor(for: receipt.actionID)?.copiedWords,
+            !LocalTerminalServer.isRunningUnderXCTest
+          {
+            Task {
+              await ImagePasteNotificationService.shared.announce(
+                BellNotice(id: "palette-copy", title: words), .done)
+            }
+          }
         },
         recordUsage: { actionID in
           // Owner-scoped item usage is kept per server; anything else is only this Mac's own.

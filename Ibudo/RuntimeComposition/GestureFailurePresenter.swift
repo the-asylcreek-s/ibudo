@@ -7,11 +7,18 @@ import IbudoCore
 final class GestureFailurePresenter {
   private static let shared = GestureFailurePresenter { title, message in
     guard !LocalTerminalServer.isRunningUnderXCTest else { return }
-    Task { await ImagePasteNotificationService.shared.notifyGestureFailure(title: title, message: message) }
+    let keepsRow =
+      GestureFailurePresenter.failedAfterReturn || title == GestureFailurePresenter.unconfirmedTitle
+    Task {
+      await ImagePasteNotificationService.shared.notifyGestureFailure(
+        title: title, message: message, keepsRow: keepsRow)
+    }
   }
 
   @TaskLocal static var override: GestureFailurePresenter?
   @TaskLocal static var silence = Silence.none
+  /// Nothing on screen answers a failure that comes after its click returned, so it keeps a row.
+  @TaskLocal private static var failedAfterReturn = false
 
   /// Who else tells the user. A task started by a dispatch inherits it.
   enum Silence {
@@ -47,17 +54,12 @@ final class GestureFailurePresenter {
   /// Buttons whose refusal changes nothing on screen, so the reason itself is shown.
   private static let actionsShowingTheirReason: Set<ActionID> = [
     "git.commit", "git.amend", "git.revert_all", "git.diff_pane.revert_all",
+    "git.fetch", "git.pull", "git.push", "git.publish",
   ]
 
-  private let now: () -> ContinuousClock.Instant
   private let deliver: @MainActor (_ title: String, _ message: String) -> Void
-  private var shown: [String: ContinuousClock.Instant] = [:]
 
-  init(
-    now: @escaping () -> ContinuousClock.Instant = { .now },
-    deliver: @escaping @MainActor (_ title: String, _ message: String) -> Void
-  ) {
-    self.now = now
+  init(deliver: @escaping @MainActor (_ title: String, _ message: String) -> Void) {
     self.deliver = deliver
   }
 
@@ -76,10 +78,17 @@ final class GestureFailurePresenter {
   /// For a button whose refusal changes nothing on screen.
   static func reportReason(_ result: ActionDispatchResult) {
     switch result {
-    case .unavailable(let refusal): report(refusal.diagnosticCode, refusal.reason)
-    case .failed(let failure): report(failure.diagnostic.diagnosticCode, failure.message)
-    case .succeeded, .requiresConfirmation: break
+    case .unavailable(let refusal) where !refusal.isAlreadyTold:
+      report(refusal.diagnosticCode, refusal.reason)
+    case .failed(let failure) where !failure.isAlreadyTold:
+      report(failure.diagnostic.diagnosticCode, failure.message)
+    default: break
     }
+  }
+
+  /// For a sheet's action when the sheet can no longer show the result.
+  static func reportAfterReturn(_ result: ActionDispatchResult) {
+    $failedAfterReturn.withValue(true) { reportReason(result) }
   }
 
   /// An action's own result. It can also be a local precondition (no pane to the left, nothing
@@ -103,6 +112,35 @@ final class GestureFailurePresenter {
     report(code, sentence(for: code) ?? fallback)
   }
 
+  /// For a clicked terminal link, so the sentence names it.
+  static func report(_ code: String, link path: String) {
+    let name = quoted(path)
+    switch code {
+    case "link_not_found": report(code, "\(name) was not found.")
+    case "link_folder_outside_root": report(code, "\(name) is outside this pane's folder.")
+    case _ where code.hasPrefix("link_"): report(code, "\(name) could not be opened as a file.")
+    default: report(code)
+    }
+  }
+
+  /// For a file preview, so the sentence names the file.
+  static func report(_ code: String, opening path: String) {
+    let name = quoted(path)
+    switch code {
+    case "invalid_location", "cwd_unavailable":
+      report(code, "\(name) could not be opened: its location is unavailable.")
+    case "source_pane_not_found", "pane_not_found", "tab_not_found":
+      report(code, "\(name) could not be opened: the pane or tab it came from was closed.")
+    case _ where (sentence(for: code) ?? fallback) == fallback:
+      report(code, "\(name) could not be opened.")
+    default: report(code)
+    }
+  }
+
+  private static func quoted(_ path: String) -> String {
+    "“\((path as NSString).lastPathComponent)”"
+  }
+
   /// Says why a port on another machine cannot open. Silent when it can.
   static func report(relay: RelayedURL) {
     if let code = relay.failureCode { report(code) }
@@ -118,24 +156,28 @@ final class GestureFailurePresenter {
   static func report(_ error: Error, _ failed: String) {
     let code = TerminalLinkOpener.reason(error)
     $silence.withValue(silence == .untilReturn ? .none : silence) {
-      switch code {
-      case "timeout", "disconnected", "stale_identity": report(code)
-      default: report(code, failed)
+      $failedAfterReturn.withValue(true) {
+        switch code {
+        case "timeout", "disconnected", "stale_identity": report(code)
+        default: report(code, failed)
+        }
       }
     }
   }
 
   private static let fallback = "The action could not be completed."
 
-  static let folderMissing =
-    "That folder no longer exists. If it was a worktree, run git worktree prune."
+  static func folderMissing(_ path: String? = nil) -> String {
+    "\(path.map(quoted) ?? "That folder") no longer exists. "
+      + "If it was a worktree, run git worktree prune."
+  }
 
   static func report(_ code: String, _ sentence: String) {
     guard silence == .none, !Task.isCancelled else { return }
     switch code {
     case _ where isCancellation(code): return
     case "requires_confirmation", "last_pane_rejected", "last_workspace_tab": return
-    default: (override ?? shared).show(sentence, title: title(for: code))
+    default: (override ?? shared).deliver(title(for: code), sentence)
     }
   }
 
@@ -151,8 +193,21 @@ final class GestureFailurePresenter {
     code == "cancelled" || code.hasSuffix("_cancelled") && code != "github_checkout_cancelled"
   }
 
+  private static let unconfirmedTitle = "Action not confirmed"
+
   private static func title(for code: String) -> String {
-    unconfirmed(code) == nil && code != "close_not_applied" ? "Action failed" : "Action not confirmed"
+    if code == "github_merge_cleanup_incomplete" {
+      return GitHubModalCoordinator.mergeCleanupIssuesTitle
+    }
+    let isUnconfirmed =
+      switch code {
+      case "close_not_applied", "github_owner_receipt_pending", "github_checkout_uncertain",
+        "github_checkout_cancelled":
+        true
+      default:
+        code.hasPrefix("github_") && code.hasSuffix("_unresolved") || unconfirmed(code) != nil
+      }
+    return isUnconfirmed ? unconfirmedTitle : "Action failed"
   }
 
   /// The server may still have done these, so they are not called failures.
@@ -166,20 +221,14 @@ final class GestureFailurePresenter {
 
   /// What a refused new pane or tab says when its code has more to tell than "it could not be
   /// created".
-  static func creationReason(_ code: String) -> String? {
+  static func creationReason(_ code: String, cwd: String? = nil) -> String? {
     switch code {
-    case "folder_missing", "program_not_found", "program_folder_missing", "ssh_unavailable",
-      "profile_not_found", "invalid_profile":
+    case "folder_missing": folderMissing(cwd)
+    case "program_not_found", "program_folder_missing", "ssh_unavailable", "profile_not_found",
+      "invalid_profile":
       sentence(for: code)
     default: unconfirmed(code)
     }
-  }
-
-  private func show(_ message: String, title: String) {
-    let instant = now()
-    if let previous = shown[message], instant - previous < .seconds(3) { return }
-    shown[message] = instant
-    deliver(title, message)
   }
 
   private static func sentence(for code: String) -> String? {
@@ -202,7 +251,7 @@ final class GestureFailurePresenter {
     case "cwd_unavailable", "invalid_location":
       "The folder or file location is unavailable."
     case "folder_missing":
-      folderMissing
+      folderMissing()
     case "program_not_found":
       "That program isn't set up here."
     case "program_folder_missing":

@@ -41,7 +41,7 @@ public struct GitCommandRequest: Sendable, Equatable {
 }
 
 public struct GitCommandResult: Sendable, Equatable {
-  public static let maxPreviewLength = 512
+  public static let maxPreviewLength = 1_000
   fileprivate static let maxPreviewBytes = 2_048
 
   public let stdout: Data

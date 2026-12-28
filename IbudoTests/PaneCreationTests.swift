@@ -180,7 +180,7 @@ final class PaneCreationTests: XCTestCase {
   }
 
   func testAFolderReachesTheServerAndAMissingOneSaysWhy() async throws {
-    let sentence = "That folder no longer exists. If it was a worktree, run git worktree prune."
+    let sentence = "“gone” no longer exists. If it was a worktree, run git worktree prune."
     let device = Device()
     device.refusal = "folder_missing"
     var expected = device.expected(.sameSlot)

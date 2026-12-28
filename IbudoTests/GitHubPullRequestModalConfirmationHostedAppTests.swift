@@ -20,32 +20,44 @@ final class GitHubPullRequestModalConfirmationHostedAppTests: XCTestCase {
     super.tearDown()
   }
 
-  func testCloseNotAppliedRetainsConfirmationAndShowsFeedback() async throws {
+  func testRefusedCheckoutKeepsConfirmationAndGrowsWithItsReason() async throws {
     var dispatchCount = 0
+    let reason = """
+      error: Your local changes to the following files would be overwritten by checkout:
+      \tone.md
+      \ttwo.md
+      \tthree.md
+      \tfour.md
+      \tfive.md
+      \tsix.md
+      \tseven.md
+      \teight.md
+      Please commit your changes or stash them before you switch branches.
+      Aborting
+      """
     let coordinator = GitHubModalCoordinator(dispatch: { _, _, _ in
       dispatchCount += 1
       return .unavailable(
-        ActionUnavailable(
-          reason: "The pull request close was not applied.",
-          diagnosticCode: "github_close_not_applied"))
+        ActionUnavailable(reason: reason, diagnosticCode: "github_checkout_not_applied"))
     })
     let task = Task {
       await coordinator.presentConfirmation(
         GitHubConfirmationModalRequest(
-          actionID: "github.close_pull_request", targetID: "close-target",
+          actionID: "github.checkout_pull_request", targetID: "checkout-target",
           context: githubModalContext(),
           prompt: ActionConfirmationPrompt(
-            id: "close", title: "Close Pull Request", message: "Close #7.",
+            id: "checkout", title: "Check Out Pull Request", message: "Check out #7.",
             destructive: true)))
     }
     try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
+    let height = try XCTUnwrap(coordinator.windowForTesting).frame.height
     coordinator.submitForTesting()
     try await waitForGitHubModal { coordinator.confirmationStateForTesting?.feedback != nil }
     XCTAssertTrue(coordinator.windowForTesting?.isVisible == true)
     XCTAssertEqual(
       coordinator.confirmationStateForTesting?.feedback,
-      "The pull request close was not applied. "
-        + "Close this dialog and reopen the action before trying again.")
+      reason + "\nClose this dialog and reopen the action before trying again.")
+    try await waitForGitHubModal { (coordinator.windowForTesting?.frame.height ?? 0) > height }
     XCTAssertTrue(coordinator.confirmationStateForTesting?.isTerminal == true)
     coordinator.submitForTesting()
     await Task.yield()
@@ -54,6 +66,42 @@ final class GitHubPullRequestModalConfirmationHostedAppTests: XCTestCase {
     let outcome = await task.value
     XCTAssertEqual(outcome, .cancelled)
     coordinator.shutdown()
+    HostedAppKitFixtureLifetimePool.retain(coordinator)
+  }
+
+  func testAResultTheSheetCannotShowIsReported() async throws {
+    var isValid = true
+    var couldShow: [Bool] = []
+    let coordinator = GitHubModalCoordinator(
+      dispatch: { _, _, _ in
+        couldShow.append(GitBellRun.sheetShowsFailure())
+        isValid = false
+        couldShow.append(GitBellRun.sheetShowsFailure())
+        return .unavailable(
+          ActionUnavailable(
+            reason: "The local branch was kept.",
+            diagnosticCode: "github_merge_cleanup_incomplete"))
+      }, isValid: { _, _ in isValid })
+    let task = Task {
+      await coordinator.presentConfirmation(
+        GitHubConfirmationModalRequest(
+          actionID: "github.checkout_pull_request", targetID: "checkout-target",
+          context: githubModalContext(),
+          prompt: ActionConfirmationPrompt(
+            id: "checkout", title: "Check Out Pull Request", message: "Check out #7.",
+            destructive: true)))
+    }
+    try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
+    var reported: [String] = []
+    let presenter = GestureFailurePresenter { title, message in reported += [title, message] }
+    GestureFailurePresenter.$override.withValue(presenter) { coordinator.submitForTesting() }
+
+    let outcome = await task.value
+    XCTAssertEqual(outcome, .invalidated)
+    XCTAssertEqual(couldShow, [true, false])
+    try await waitForGitHubModal { !reported.isEmpty }
+    XCTAssertEqual(
+      reported, ["Merge completed with cleanup issues", "The local branch was kept."])
     HostedAppKitFixtureLifetimePool.retain(coordinator)
   }
 

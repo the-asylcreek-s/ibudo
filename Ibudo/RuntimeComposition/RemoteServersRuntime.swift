@@ -47,7 +47,7 @@ final class RemoteServersRuntime {
     var needsRebuild = false
   }
 
-  private let service: RemoteServersService
+  let service: RemoteServersService
   private let profilesService: ServerSSHService
   private let viewStateLogger = Logger(subsystem: "com.ibudo.app", category: "SessionViewState")
   private(set) var snapshot: RemoteServersSnapshot?
@@ -79,8 +79,13 @@ final class RemoteServersRuntime {
     displayedFlag?.withLock { $0 = isDisplayed }
   }
 
-  private var identity: ServerIdentity?
+  private(set) var identity: ServerIdentity?
   private var entries: [UUID: Entry] = [:]
+  /// Nil until the app binds it at launch.
+  @ObservationIgnored var notices: ImagePasteNotificationService?
+  @ObservationIgnored var showServerSettings: (@MainActor () -> Void)?
+  /// Servers turned on that have not connected yet, by row ID.
+  @ObservationIgnored var connectingNotices: [UUID: (notice: BellNotice, hasFailed: Bool)] = [:]
   private var observer: Task<Void, Never>?
   private var retries: Set<UUID> = []
   private var isQuitting = false
@@ -304,11 +309,11 @@ final class RemoteServersRuntime {
     let expectedGraphID: UUID?
     switch action {
     case .retry(let id):
-      guard workspaceSections.contains(where: { $0.id == id }) else {
+      guard let section = workspaceSections.first(where: { $0.id == id }) else {
         return .unavailable(ForwardedWorkspaceGraph.offlineAction)
       }
       Task {
-        await GestureFailurePresenter.reporting("That server could not be contacted.") {
+        await GestureFailurePresenter.reporting("\(section.name) could not be contacted.") {
           try await retry(serverID: id)
         }
       }
@@ -618,6 +623,7 @@ final class RemoteServersRuntime {
         entries[row.id] = entry
       }
     }
+    settleConnectionNotices()
   }
 
   func retry(serverID: String) async throws {
@@ -735,6 +741,7 @@ final class RemoteServersRuntime {
         entries[row.id]?.status = .unavailable(reason: reason)
       }
       if entries[row.id]?.generation == generation { entries[row.id]?.loading = nil }
+      settleConnectionNotices()
     }
     entries[row.id] = entry
   }
@@ -879,11 +886,6 @@ final class RemoteServersRuntime {
   func setColor(_ color: RemoteServerColor, for id: UUID) async throws {
     guard let identity else { throw ServerServiceError.disconnected }
     try await service.setColor(color.hex, id: id, identity: identity)
-  }
-
-  func setEnabled(_ enabled: Bool, id: UUID) async throws {
-    guard let identity else { throw ServerServiceError.disconnected }
-    try await service.setEnabled(enabled, id: id, identity: identity)
   }
 
   func retry(_ id: UUID) async throws {

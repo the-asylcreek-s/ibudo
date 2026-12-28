@@ -60,6 +60,18 @@ extension CommandPaletteController {
     waiters.forEach { $0.resume() }
   }
 
+  /// Also for a palette opened again while the action ran: what it shows stays as it is, but the
+  /// user is still told that the action failed.
+  func reportFailure(_ result: ActionDispatchResult, of request: ActionRequest) {
+    switch result {
+    case .unavailable(let refusal) where !refusal.isAlreadyTold:
+      reportRefusal(of: request, refusal.reason, refusal.diagnosticCode)
+    case .failed(let failure) where !failure.isAlreadyTold:
+      reportRefusal(of: request, failure.message, failure.diagnostic.diagnosticCode)
+    default: break
+    }
+  }
+
   func makeDynamicConfirmationRetry(
     prompt: ActionConfirmationPrompt,
     request: ActionRequest,
@@ -127,18 +139,19 @@ extension CommandPaletteController {
           return
         }
         guard retry.enterDispatch() else { return }
+        pendingDispatchTask = nil
         let result = try await dispatchAfterPreflight(
           request,
           context,
           .confirmed(prompt.id)
         )
-        try Task.checkCancellation()
         guard
           dispatchSessionIsCurrent(
             dispatchSessionGeneration,
             canceling: focusRestorationHandle
           )
         else {
+          if let result { reportFailure(result, of: request) }
           return
         }
         if let result {

@@ -2,7 +2,7 @@ import Foundation
 import IbudoAppShell
 
 extension IbudoRuntime {
-  func openSettings(addServer: Bool = false) {
+  func openSettings(addServer: Bool = false, showsServers: Bool = false) {
     guard let settingsConfiguration else { return }
     CommandRoutingLaunchBootstrap.cancelPendingLeader(
       runtime: commandRoutingRuntime, because: .keyWindowChanged)
@@ -17,7 +17,7 @@ extension IbudoRuntime {
         palette.finishTransferredFocus(claim)
       }
     }
-    settingsWindowController?.present(addServer: addServer)
+    settingsWindowController?.present(addServer: addServer, showsServers: showsServers)
   }
 
   func openProgramSettings(_ program: String?) {

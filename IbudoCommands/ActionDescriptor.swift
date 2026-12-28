@@ -72,6 +72,8 @@ public enum ActionAvailability: Equatable, Sendable {
 public struct ActionUnavailable: Equatable, Sendable {
   public let reason: String
   public let diagnosticCode: String
+  /// The user has been told or can see why, so the palette does not say it again.
+  public var isAlreadyTold = false
 
   public var isRemoteWorkspaceRefusal: Bool {
     switch diagnosticCode {
@@ -129,6 +131,8 @@ public struct ActionDispatchDiagnostic: Equatable, Sendable {
 public struct ActionDispatchFailure: Equatable, Sendable {
   public let message: String
   public let diagnostic: ActionDispatchDiagnostic
+  /// As on `ActionUnavailable`.
+  public var isAlreadyTold = false
 
   public init(message: String, diagnostic: ActionDispatchDiagnostic) {
     self.message = message
@@ -238,5 +242,20 @@ public struct ActionDescriptor: Sendable {
     self.listsInPaletteRoot = listsInPaletteRoot
     self.asyncHandler = asyncHandler
     self.handler = handler
+  }
+}
+
+extension ActionDescriptor {
+  /// What to say after the palette ran a copy, which changes nothing on screen.
+  public var copiedWords: String? {
+    // The id too: `ssh.upload_files` is titled "Copy files…" and only opens a picker.
+    guard id.rawValue.split(separator: ".").last?.hasPrefix("copy") == true,
+      title.hasPrefix("Copy ")
+    else { return nil }
+    // All-capital words, such as URL and ID, stay as they are.
+    return "Copied "
+      + title.dropFirst("Copy ".count).split(separator: " ")
+      .map { $0 == $0.uppercased() ? String($0) : $0.lowercased() }
+      .joined(separator: " ")
   }
 }

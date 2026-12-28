@@ -15,10 +15,6 @@ extension GitPanelModel {
     stashInlineNotification
   }
 
-  var generalInlineFailure: GitPanelInlineFailure? {
-    inlineFailure
-  }
-
   var stashPendingMessage: String? {
     isStashOperationPending ? "Stash operation in progress…" : nil
   }
