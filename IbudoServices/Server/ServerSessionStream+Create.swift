@@ -11,6 +11,7 @@ public struct SessionCreatedTab: Sendable, Equatable {
 extension ServerSessionCommands {
   private struct TabCreateArguments: Encodable, Sendable {
     let sourcePaneID: String
+    let program: String?
   }
 
   private struct WorkspaceCreateArguments: Encodable, Sendable {
@@ -23,10 +24,13 @@ extension ServerSessionCommands {
   }
 
   /// Asks the server for a new tab at the end of the source pane's workspace. The server picks
-  /// the terminal's folder from the source pane.
-  public func createTab(sourcePaneID: String) async throws -> SessionCreatedTab {
+  /// the terminal's folder from the source pane, unless `program` names one of its programs.
+  public func createTab(sourcePaneID: String, program: String? = nil) async throws
+    -> SessionCreatedTab
+  {
     let reply = try await command(
-      "tab.create", arguments: TabCreateArguments(sourcePaneID: sourcePaneID))
+      "tab.create",
+      arguments: TabCreateArguments(sourcePaneID: sourcePaneID, program: program))
     return try created(reply, workspace: false)
   }
 

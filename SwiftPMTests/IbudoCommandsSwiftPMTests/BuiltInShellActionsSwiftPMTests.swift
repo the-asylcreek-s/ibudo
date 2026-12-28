@@ -68,6 +68,33 @@ struct BuiltInShellActionsSwiftPMTests {
   }
 
   @Test
+  func editProgramsPassesTheNamedProgramWhenThereIsOne() throws {
+    let registry = try ActionRegistry.builtIns(
+      shellActions: ShellActionHandlers(
+        openCommandPalette: { _ in
+          .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
+        },
+        copyActionContext: { _ in
+          .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context"))
+        },
+        editPrograms: { program in
+          .succeeded(
+            ActionDispatchReceipt(
+              actionID: "program.edit", details: ["program": .string(program ?? "none")]))
+        }
+      ))
+    let dispatcher = ActionDispatcher(registry: registry)
+
+    for (payload, expected) in [([:], "none"), (["program": ActionPayload.string("top")], "top")] {
+      expectEqual(
+        dispatcher.dispatch(
+          ActionRequest(id: "program.edit", payload: payload), context: ActionContextSnapshot()),
+        .succeeded(
+          ActionDispatchReceipt(actionID: "program.edit", details: ["program": .string(expected)])))
+    }
+  }
+
+  @Test
   func actionContextFormattingIsBounded() {
     let text = ShellActionContextFormatter.format(
       ActionContextSnapshot(focusedWindowID: "window-1"))

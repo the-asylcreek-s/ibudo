@@ -131,20 +131,20 @@ extension PaneActionHandlers {
       newTerminal: creationHandler(
         runtime, "terminal.new_pane", .sameSlot, span: "pane.operation.new_terminal"),
       newTerminalAsync: creationAsyncHandler(
-        runtime, "terminal.new_pane", .sameSlot, span: "pane.operation.new_terminal"),
+        runtime, .sameSlot, span: "pane.operation.new_terminal"),
       splitRightAvailability: focusedAvailability(runtime),
       splitRight: creationHandler(
         runtime, "pane.split_right", .splitRight, span: "pane.operation.split_right",
         direction: "right"),
       splitRightAsync: creationAsyncHandler(
-        runtime, "pane.split_right", .splitRight, span: "pane.operation.split_right",
+        runtime, .splitRight, span: "pane.operation.split_right",
         direction: "right"),
       splitDownAvailability: focusedAvailability(runtime),
       splitDown: creationHandler(
         runtime, "pane.split_down", .splitBelow, span: "pane.operation.split_down",
         direction: "down"),
       splitDownAsync: creationAsyncHandler(
-        runtime, "pane.split_down", .splitBelow, span: "pane.operation.split_down",
+        runtime, .splitBelow, span: "pane.operation.split_down",
         direction: "down"),
       closeAvailability: closeAvailability(runtime),
       close: closeHandler(),
@@ -359,7 +359,7 @@ extension PaneActionHandlers {
 
   /// The async handler of a creation action: it answers once the pane is in the store, or refused.
   private static func creationAsyncHandler(
-    _ runtime: PaneActionRuntimeContext, _ actionID: ActionID, _ placement: PaneCreatePlacement,
+    _ runtime: PaneActionRuntimeContext, _ placement: PaneCreatePlacement,
     span: String, direction: String? = nil
   ) -> AsyncActionHandler {
     { request, context, _, _ in
@@ -367,8 +367,8 @@ extension PaneActionHandlers {
       let store = runtime.store()
       let target = PaneActionTarget.resolve(request: request, context: context, store: store)
       let result = await createPane(
-        actionID: actionID, placement: placement, cwd: requestedFolder(request), target: target,
-        context: context, store: store,
+        actionID: request.id, placement: placement, cwd: requestedFolder(request),
+        program: requestedProgram(request), target: target, context: context, store: store,
         creation: runtime.creation, claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
       return tracePaneOperation(
         runtimeTraceRecorder: runtime.runtimeTraceRecorder, spanName: span, actionID: request.id,
@@ -380,6 +380,10 @@ extension PaneActionHandlers {
 
   private nonisolated static func requestedFolder(_ request: ActionRequest) -> String? {
     if case .string(let folder) = request.payload["cwd"] { folder } else { nil }
+  }
+
+  private nonisolated static func requestedProgram(_ request: ActionRequest) -> String? {
+    if case .string(let program) = request.payload["program"] { program } else { nil }
   }
 
   /// A close is a server command and so always dispatched async; the dispatch sites pick the

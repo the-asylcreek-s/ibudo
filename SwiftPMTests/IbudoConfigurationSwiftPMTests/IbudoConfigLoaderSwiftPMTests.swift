@@ -323,6 +323,65 @@ struct IbudoConfigLoaderSwiftPMTests {
   }
 
   @Test
+  func loadsProgramsSortedByName() throws {
+    let url = try writeConfig(
+      """
+      [terminal]
+      nvim_discovery = false
+
+      [terminal.programs.site]
+      name = "website"
+      command = "pnpm dev --name \\"site # 1\\""
+      folder = "~/work/site"
+      open_in = "split_down"
+      close_on_quit = false
+      colour = "red"
+
+      [terminal.programs.lazygit]
+      name = "Lazygit"
+      command = "lazygit"
+      """)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.state == .loaded)
+    #expect(result.config.terminal.nvimDiscovery == false)
+    #expect(
+      result.config.terminal.programs == [
+        TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit"),
+        TerminalProgram(
+          id: "site", name: "website", command: #"pnpm dev --name "site # 1""#,
+          folder: "~/work/site", openIn: .splitDown, closeOnQuit: false),
+      ])
+    #expect(result.unknownKeys == ["terminal.programs.site.colour"])
+  }
+
+  @Test(arguments: [
+    ("[terminal.programs.git]\ncommand = \"git\"", "terminal.programs.git"),
+    ("[terminal.programs.git]\nname = \"Git\"", "terminal.programs.git"),
+    ("[terminal.programs.Git]\nname = \"Git\"\ncommand = \"git\"", "terminal.programs.Git"),
+    ("[terminal.programs.git]\nname = \" \"\ncommand = \"git\"", "terminal.programs.git.name"),
+    (
+      "[terminal.programs.git]\nname = \"Git\"\ncommand = \"a\\nb\"",
+      "terminal.programs.git.command"
+    ),
+    (
+      "[terminal.programs.git]\nname = \"Git\"\ncommand = \"git\"\nfolder = \"work\"",
+      "terminal.programs.git.folder"
+    ),
+    (
+      "[terminal.programs.git]\nname = \"Git\"\ncommand = \"git\"\nopen_in = \"popup\"",
+      "terminal.programs.git.open_in"
+    ),
+  ])
+  func rejectsAnInvalidProgram(source: String, location: String) throws {
+    let result = IbudoConfigLoader().loadConfig(from: try writeConfig(source))
+
+    #expect(result.state == .defaulted)
+    #expect(result.diagnostics.map(\.location) == [location])
+  }
+
+  @Test
   func loadsPaletteNumberHintDelay() throws {
     let url = try writeConfig(
       """

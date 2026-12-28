@@ -433,6 +433,37 @@ struct ServerSessionCommandSwiftPMTests {
   }
 
   @Test(.timeLimit(.minutes(1)))
+  func programPanesAndTabsNameTheProgramAndNoFolder() async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    connection.respond { id, commandID in
+      [
+        Frames.commandReply(
+          id, commandID: commandID ?? "",
+          created: #","created":{"tabID":"t2","paneID":"p2","slotID":"s2","outcome":"created"}"#)
+      ]
+    }
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+    _ = try await stream.commands.createPane(
+      tabID: "t1", sourcePaneID: "p1", placement: .splitRight, program: "lazygit")
+    _ = try await stream.commands.createTab(sourcePaneID: "p1", program: "lazygit")
+
+    let arguments = try connection.sent.suffix(2).map { frame -> [String: String] in
+      let service = try #require(frame["service"] as? [String: Any])
+      let payload = try #require(service["payload"] as? [String: Any])
+      return try #require(payload["arguments"] as? [String: String])
+    }
+    #expect(
+      arguments == [
+        [
+          "workspaceTabID": "t1", "sourcePaneID": "p1", "placement": "splitRight",
+          "kind": "terminal", "program": "lazygit",
+        ],
+        ["sourcePaneID": "p1", "program": "lazygit"],
+      ])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
   func createPaneWithoutACreatedPaneIsAnInvalidResponse() async throws {
     let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
     connection.respond { id, commandID in [Frames.commandReply(id, commandID: commandID ?? "")] }

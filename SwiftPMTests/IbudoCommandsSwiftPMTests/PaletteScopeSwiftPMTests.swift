@@ -96,6 +96,7 @@ struct PaletteScopeSwiftPMTests {
       hasRepository: true, hasFileSource: true, hasGitHubRepository: true)
     facts.remoteCount = 1
     facts.hasSnippets = true
+    facts.hasPrograms = true
     facts.hasSSHProfiles = true
     facts.hasTmux = true
     facts.hasComments = true
@@ -113,6 +114,7 @@ struct PaletteScopeSwiftPMTests {
       PaletteScopes.scope(id: id)?.unavailableReason(PaletteScopeFacts())
     }
     expectEqual(reason("snippets"), "No snippets yet")
+    expectEqual(reason("programs"), "No programs yet")
     expectEqual(reason("ssh"), "No SSH profiles")
     expectEqual(reason("tmux"), "No tmux session in this pane")
     expectEqual(reason("comments"), "No comments in this tab")

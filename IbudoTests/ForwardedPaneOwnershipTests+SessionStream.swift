@@ -75,12 +75,12 @@ final class ViewerStream {
 extension ForwardedPaneOwnershipTests {
   func startViewerStream(
     viewStateRoot: URL? = nil, listsProfiles: Bool = false, rows customRows: SessionRowSnapshot? = nil,
-    readyHelper: Bool = false
+    readyHelper: Bool = false, programs: [TerminalProgram]? = nil
   ) async throws -> ViewerStream {
     let rows = try customRows ?? liveLayoutRows()
     let owner = OwnerPaneService(
       rows: rows, liveLayout: true, listsProfiles: listsProfiles, readyHelper: readyHelper,
-      advertisesSessionStream: true)
+      advertisesSessionStream: true, programs: programs)
     let loaded = try await load(owner)
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let graph = try makeGraph(loaded, adapter: adapter, viewStateRoot: viewStateRoot)

@@ -15,6 +15,7 @@ Requirements:
 - paste from composer
 - paste snippets
 - pane-level startup commands
+- programs: named commands that open in a new terminal pane or tab
 - layout restore
 - keymap integration
 - focus tracking

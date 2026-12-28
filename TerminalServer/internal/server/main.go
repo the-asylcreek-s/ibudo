@@ -232,6 +232,13 @@ func (v *viewer) resync() ([]event, error) {
 }
 
 type terminal struct {
+	// program is set until the command of the pane's program ends. Guarded by mu.
+	program *programRun
+	// programUnstarted is true while program has yet to start its command, so that input takes mu only
+	// then. Set under mu.
+	programUnstarted atomic.Bool
+	// closedByProgram is set by the reader, which is also the only one to read it.
+	closedByProgram         bool
 	tmuxNotificationCovered atomic.Bool
 	remoteTmuxNotifications atomic.Pointer[sshToolBridge]
 	tools                   *hosttools.Session
@@ -376,6 +383,10 @@ type server struct {
 	terminals    map[string]*terminal
 	connections  map[net.Conn]bool
 	cancelledIDs map[string]bool
+	// pendingPrograms holds, by pane id, the programs whose terminals have not started. Guarded by mu.
+	pendingPrograms map[string]hostapi.Program
+	// programWait replaces how long a program waits for a prompt, in tests.
+	programWait time.Duration
 	// Live shells remain here after their panes close so shutdown can wait for them.
 	children map[*terminal]struct{}
 	// ledger holds every terminal ID created and not yet closed, with its exit
@@ -600,6 +611,7 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		return nil, err
 	}
 	created = true
+	s.startPendingProgramLocked(t)
 	s.recordTerminalOwnerEvent(id, "created", nil, false, t.activityContext)
 	if s.children == nil {
 		s.children = make(map[*terminal]struct{})
@@ -662,6 +674,7 @@ func (s *server) read(t *terminal) {
 		t.titleReported = t.titleReported || firstTitleReport
 		metadataChanged := firstTitleReport || metadata != t.metadata
 		t.metadata = metadata
+		s.followProgramLocked(t, statusEvents)
 		t.sendOutput(b)
 		t.mu.Unlock()
 		if foregroundMayHaveChanged {
@@ -684,6 +697,10 @@ func (s *server) read(t *terminal) {
 	if status, ok := t.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 		code = -int(status.Signal())
 	}
+	// The hangup that closed a finished program's shell is not the program failing.
+	if t.closedByProgram {
+		code = 0
+	}
 	s.mu.Lock()
 	s.dropActiveStatusLocked(t.id)
 	s.recordExit(t.id, code)
@@ -691,6 +708,7 @@ func (s *server) read(t *terminal) {
 	t.master.Close()
 	t.exitCode = &code
 	t.exited = true
+	t.endProgramLocked()
 	for v := range t.viewers {
 		v.send(t.event("exited", nil))
 	}
@@ -719,6 +737,7 @@ func (s *server) read(t *terminal) {
 func (s *server) close(id string) *terminal {
 	t := s.terminals[id]
 	delete(s.terminals, id)
+	delete(s.pendingPrograms, id)
 	if s.cancelledIDs == nil {
 		s.cancelledIDs = make(map[string]bool)
 	}
@@ -1244,6 +1263,7 @@ func (s *server) handle(conn net.Conn) {
 		// PTY writes may block until the child drains input. Keep the state lock
 		// available so the output reader can keep draining the child's output.
 		if r.Op == "input" {
+			t.noteClientInput(r.Data)
 			// Tagged input is acknowledged only after this entire write completes.
 			// The scanner processes input serially, so earlier frames cannot be overtaken.
 			if len(r.InputID) > 64 {

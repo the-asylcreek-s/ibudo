@@ -169,6 +169,7 @@ final class ForwardedWorkspacePanels {
       let result = try await Self.$actionOrigin.withValue(origin) {
         try await handler(request, context, confirmation, execute)
       }
+      if case .succeeded = result { return result }
       return self.presentationOrigin == origin ? result : .unavailable(Self.unavailable)
     }
   }
@@ -280,6 +281,7 @@ final class ForwardedWorkspacePanels {
             }
           })
       }
+      if case .succeeded = result { return result }
       return isCurrent() ? result : .unavailable(Self.unavailable)
     }
     return handlers
