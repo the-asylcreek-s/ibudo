@@ -41,7 +41,8 @@ struct EffectiveShortcutMapSwiftPMTests {
       ("f", "palette.scope.files"), ("c", "palette.scope.commands"), ("b", "palette.scope.branches"),
       ("r", "palette.scope.pull_requests"), ("s", "palette.scope.stash"),
       ("l", "palette.scope.history"), ("o", "palette.scope.remotes"),
-      ("n", "palette.scope.snippets"), ("h", "palette.scope.ssh"), ("t", "palette.scope.tmux"),
+      ("n", "palette.scope.snippets"), ("x", "palette.scope.programs"),
+      ("h", "palette.scope.ssh"), ("t", "palette.scope.tmux"),
       ("w", "palette.scope.workspaces"), ("p", "palette.scope.panes"),
       ("m", "palette.scope.comments"),
     ] {
