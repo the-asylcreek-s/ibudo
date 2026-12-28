@@ -224,11 +224,3 @@ public protocol GitRemoteSyncNotifying {
     _ notice: GitRemoteSyncNotice, repositoryID: GitRepositoryID, operationID: GitOperationID
   ) async
 }
-
-extension GitRemoteSyncNotifying {
-  public func began(
-    _ title: String, repositoryID: GitRepositoryID, operationID: GitOperationID,
-    paneID: PaneContentID
-  ) {}
-  public func dropped(operationID: GitOperationID) {}
-}

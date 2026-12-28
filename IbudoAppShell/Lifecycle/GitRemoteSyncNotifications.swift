@@ -42,7 +42,7 @@ extension ImagePasteNotificationService: GitRemoteSyncNotifying {
     _ title: String, repositoryID: GitRepositoryID, operationID: GitOperationID
   ) -> BellNotice {
     BellNotice(
-      id: gitNoticeID(operationID), subject: repositoryID.root, title: title,
+      id: gitNoticeID(operationID), subject: repositoryID, title: title,
       place: (repositoryID.root as NSString).lastPathComponent)
   }
 }

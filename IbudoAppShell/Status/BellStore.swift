@@ -6,7 +6,7 @@ import Observation
 public struct BellNotice {
   public let id: String
   /// A new notice replaces the finished row with the same subject, such as a repository.
-  public var subject: String?
+  public var subject: AnyHashable?
   public var title: String
   public var detail: String?
   /// Shown on the row when it has no pane, or its pane is gone: a repository, a server, a host.
@@ -16,7 +16,7 @@ public struct BellNotice {
   public var open: (@MainActor () -> Void)?
 
   public init(
-    id: String, subject: String? = nil, title: String, detail: String? = nil,
+    id: String, subject: AnyHashable? = nil, title: String, detail: String? = nil,
     place: String? = nil, paneID: PaneContentID? = nil, open: (@MainActor () -> Void)? = nil
   ) {
     self.id = id
@@ -51,6 +51,7 @@ public final class BellStore {
   private struct Entry {
     var notice: BellNotice
     var level: PaneAttentionLevel
+    var server: String?
     var updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
   }
 
@@ -59,6 +60,8 @@ public final class BellStore {
   @ObservationIgnored private var resultExpiry: Task<Void, Never>?
   /// Called when a row that counts towards the bell comes or goes.
   @ObservationIgnored public var onCountChanged: (@MainActor () -> Void)?
+  /// The server that owns a pane, nil for this Mac. The same folder on two Macs is two subjects.
+  @ObservationIgnored public var server: @MainActor (PaneContentID) -> String? = { _ in nil }
 
   public init() {}
 
@@ -77,18 +80,22 @@ public final class BellStore {
 
   func begin(_ notice: BellNotice) {
     showResult(nil)
-    removeEntries(replacedBy: notice)
-    entries.append(Entry(notice: notice, level: .working))
+    let entry = Entry(notice: notice, level: .working, server: notice.paneID.flatMap(server))
+    removeEntries(replacedBy: entry)
+    entries.append(entry)
     onCountChanged?()
   }
 
   /// `keepsRow` leaves the result in the bell until the user has seen it.
   func finish(_ notice: BellNotice, _ outcome: BellOutcome, keepsRow: Bool) {
     var notice = notice
-    notice.paneID = notice.paneID ?? entries.first { $0.notice.id == notice.id }?.notice.paneID
+    let running = entries.first { $0.notice.id == notice.id }
+    notice.paneID = notice.paneID ?? running?.notice.paneID
     let level = PaneAttentionLevel.finished(outcome == .done ? .done : .failed)
-    removeEntries(replacedBy: notice)
-    if keepsRow { entries.append(Entry(notice: notice, level: level)) }
+    let entry = Entry(
+      notice: notice, level: level, server: running?.server ?? notice.paneID.flatMap(server))
+    removeEntries(replacedBy: entry)
+    if keepsRow { entries.append(entry) }
     switch outcome {
     case .done: showResult(Words(level: level, text: notice.title), for: .seconds(2))
     case .failed: showResult(Words(level: level, text: notice.title), for: .seconds(4))
@@ -118,10 +125,11 @@ public final class BellStore {
     markSeen(id)
   }
 
-  private func removeEntries(replacedBy notice: BellNotice) {
+  private func removeEntries(replacedBy new: Entry) {
     entries.removeAll {
-      $0.notice.id == notice.id
-        || notice.subject != nil && $0.notice.subject == notice.subject && $0.level != .working
+      $0.notice.id == new.notice.id
+        || new.notice.subject != nil && $0.notice.subject == new.notice.subject
+          && $0.server == new.server && $0.level != .working
     }
   }
 

@@ -195,6 +195,11 @@ extension IbudoRuntime {
       withdraw: { ImagePasteNotificationService.removePaneStatusNotification(for: $0) })
     paneAlertNotifier = notifier
     BellStore.shared.onCountChanged = { [weak notifier] in notifier?.refreshBadge() }
+    BellStore.shared.server = { [weak self] paneID in
+      self?.remoteServers.liveGraphs.first {
+        $0.workspaceStore.workspace(containingPaneContentID: paneID) != nil
+      }?.serverID
+    }
     remoteServers.onGraphsChanged = { [weak notifier] in notifier?.withdrawUnreachable() }
     service.isInFront = { [weak self] in self?.isInFront == true }
     service.bindPaneStatusResponseHandler { [weak self] response in

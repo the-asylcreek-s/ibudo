@@ -622,6 +622,12 @@ private actor QueueingGitRefreshService {
 private final class RecordingGitNotifier: GitRemoteSyncNotifying {
   private(set) var notices: [GitRemoteSyncNotice] = []
 
+  func began(
+    _ title: String, repositoryID: GitRepositoryID, operationID: GitOperationID,
+    paneID: PaneContentID
+  ) {}
+  func dropped(operationID: GitOperationID) {}
+
   func notify(
     _ notice: GitRemoteSyncNotice, repositoryID: GitRepositoryID, operationID: GitOperationID
   ) async {

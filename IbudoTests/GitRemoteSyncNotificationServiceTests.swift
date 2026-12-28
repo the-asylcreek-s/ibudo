@@ -91,6 +91,34 @@ final class GitRemoteSyncNotificationServiceTests: XCTestCase {
     XCTAssertEqual(bell.items.map(\.noticeID), ["git-remote-op2"])
   }
 
+  func testTheSameFolderOnAnotherMachineKeepsThisOnesFailure() async throws {
+    let bell = BellStore()
+    bell.server = { $0 == "book-pane" ? "book" : nil }
+    let service = service(bell: bell) { _ in }
+    let local = GitRepositoryID(root: "/work/repo")
+    let profile = try SSHProfileEditableDraft(displayName: "fixture", address: "host.invalid")
+      .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
+    let overSSH = GitRepositoryID(
+      root: "/work/repo", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
+    func push(_ repository: GitRepositoryID, from pane: PaneContentID, _ operation: String) async {
+      let id = GitOperationID(operation)
+      service.began("Pushing main…", repositoryID: repository, operationID: id, paneID: pane)
+      await service.notify(
+        GitRemoteSyncNotice(title: "Push failed", subtitle: "", body: "", isFailure: true),
+        repositoryID: repository, operationID: id)
+    }
+
+    await push(local, from: "here", "op1")
+    await push(overSSH, from: "ssh-pane", "op2")
+    await push(local, from: "book-pane", "op3")
+    XCTAssertEqual(
+      bell.items.map(\.noticeID), ["git-remote-op1", "git-remote-op2", "git-remote-op3"])
+
+    await push(local, from: "book-pane", "op4")
+    XCTAssertEqual(
+      bell.items.map(\.noticeID), ["git-remote-op1", "git-remote-op2", "git-remote-op4"])
+  }
+
   func testANotificationClickRunsTheRowsActionAndRemovesIt() async throws {
     let bell = BellStore()
     var requests: [UNNotificationRequest] = []
