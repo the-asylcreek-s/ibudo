@@ -746,6 +746,7 @@ targets:
           - ForwardedPaletteActionsTests.swift
           - GitOwnerFixture.swift
           - ForwardedGitOwnershipTests.swift
+          - ForwardedGitWorkspaceTestCase.swift
           - ForwardedPaletteOptionsTests.swift
           - GestureFailurePresenterTests.swift
           - ForwardedGitFocusedPaneTests.swift
@@ -1228,6 +1229,7 @@ targets:
       - IbudoTests/ForwardedPaletteActionsTests.swift
       - IbudoTests/GitOwnerFixture.swift
       - IbudoTests/ForwardedGitOwnershipTests.swift
+      - IbudoTests/ForwardedGitWorkspaceTestCase.swift
       - IbudoTests/ForwardedPaletteOptionsTests.swift
       - IbudoTests/GestureFailurePresenterTests.swift
       - IbudoTests/ForwardedGitFocusedPaneTests.swift
