@@ -487,7 +487,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         payload: ["pane_id": .string(pane.id.rawValue), "server": .string(server)],
         enabled: true),
       secondaryActions: [],
-      searchableText: (searched + [ssh?.resolvedDisplayLabel, detail]).compactMap { $0 }
+      searchableText: (searched + [ssh?.resolvedDisplayLabel, pane.effectiveTitle, detail])
+        .compactMap { $0 }
         .joined(separator: " "),
       paneKind: pane.kind)
   }

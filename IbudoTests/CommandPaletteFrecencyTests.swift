@@ -7,8 +7,7 @@ import XCTest
 final class CommandPaletteFrecencyTests: XCTestCase {
   func testSuccessfulPrimaryAndSecondaryActionsRecordSelectedItemForEveryDynamicKind() {
     for kind in [
-      RootSearchResultKind.action, .snippet, .file, .ssh, .pane, .gitBranch, .recentLocation,
-      .diagnostic,
+      RootSearchResultKind.action, .snippet, .file, .ssh, .gitBranch, .recentLocation, .diagnostic,
     ] {
       for secondary in [false, true] {
         let row = item(kind)

@@ -3,6 +3,9 @@ import IbudoCore
 
 public struct RootSearchEngine: Sendable {
   private static let recentSectionLimit = 5
+  /// Just below the matcher's weakest command score (500), so in plain ⌘K panes follow every
+  /// matching command.
+  private static let rootPaneScoreLimit = 499
 
   public init() {}
 
@@ -47,8 +50,11 @@ public struct RootSearchEngine: Sendable {
       }
       let boostedScore =
         match.score + contextBoost(row: row, activeSurfaceContexts: activeSurfaceContexts)
+      let score =
+        scope == nil && row.kind == .pane
+        ? min(match.score, Self.rootPaneScoreLimit) : match.score
       return RankedMatch(
-        row: row, score: match.score, usage: usage[row.usageID] ?? 0, rowScore: boostedScore,
+        row: row, score: score, usage: usage[row.usageID] ?? 0, rowScore: boostedScore,
         ranges: match.ranges)
     }.map { row in
       row.scored(

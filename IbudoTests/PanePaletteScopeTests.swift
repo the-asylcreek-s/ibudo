@@ -59,7 +59,7 @@ extension ForwardedFilesOwnershipTests {
             rawHost: "staging", requestedRemoteCWD: nil)),
         SessionRestoreFixture.panePayload(
           id: "ssh-plain", tabID: ssh, kind: .sshTerminal, terminalContext: nil,
-          sshTerminalContext: SessionRestoreFixture.sshTerminalContext(programTitle: "~")),
+          sshTerminalContext: SessionRestoreFixture.sshTerminalContext(programTitle: "vim main.go")),
         SessionRestoreFixture.panePayload(
           id: "web-pane", tabID: web, kind: .browser, terminalContext: nil,
           browserContext: BrowserPaneContext(
@@ -163,6 +163,8 @@ extension ForwardedFilesOwnershipTests {
       matches, remote("ssh-plain", "ssh-renamed", "web-pane", "preview-pane", "diff-pane"))
     matches = await found("staging")
     XCTAssertEqual(matches, remote("ssh-renamed"))
+    matches = await found("vim")
+    XCTAssertEqual(matches, remote("ssh-plain"))
     matches = await found("This Mac")
     XCTAssertEqual(matches, ["pane:local:\(localPane.rawValue)"])
     matches = await found("Tab 1")

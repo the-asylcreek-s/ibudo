@@ -29,13 +29,15 @@ struct PanePaletteScopeSwiftPMTests {
       category: .ssh, searched: "mini base mega-prod ~"),
   ]
 
-  private func results(_ query: String) throws -> [RootSearchRow] {
+  private func results(
+    _ query: String, panes: [RootSearchRow] = Self.panes, limit: Int = 500
+  ) throws -> [RootSearchRow] {
     let commands = ActionRootSearchSource(
       registry: try ActionRegistry.builtIns(), shortcutLabels: [:],
       availability: { _, _ in .available }
     ).rows(context: .empty)
     return RootSearchEngine().search(
-      RootSearchQuery(query), rows: commands + Self.panes, usage: [:], context: .empty, limit: 500
+      RootSearchQuery(query), rows: commands + panes, usage: [:], context: .empty, limit: limit
     ).sections.flatMap(\.rows)
   }
 
@@ -89,5 +91,24 @@ struct PanePaletteScopeSwiftPMTests {
     let terminal = try results("terminal")
     let newPane = try #require(terminal.firstIndex { $0.title == "New Terminal Pane" })
     #expect(newPane < (try #require(terminal.firstIndex { $0.kind == .pane })))
+  }
+
+  /// A pane matches by its title or folder as strongly as a command does by its title.
+  @Test(arguments: ["terminal", "tab", "git", "split", "settings", "sr"])
+  func panesNamedLikeACommandComeAfterTheCommands(query: String) throws {
+    let named = Self.pane(
+      "local:named", title: query, subtitle: "base", category: .terminal, searched: "base")
+    let inFolders = (0..<60).map {
+      Self.pane(
+        "local:\($0)", title: "api", subtitle: "base", category: .terminal,
+        searched: "base ~/\(query)/api")
+    }
+
+    let rows = try results(query, panes: [named] + inFolders, limit: 50)
+
+    let firstPane = try #require(rows.firstIndex { $0.kind == .pane })
+    #expect(firstPane > 0)
+    #expect(rows[firstPane...].allSatisfy { $0.kind == .pane })
+    expectEqual(rows[firstPane].id, named.id)
   }
 }
