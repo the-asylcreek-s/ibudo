@@ -75,7 +75,7 @@ public final class BellStore {
     }
   }
 
-  public func begin(_ notice: BellNotice) {
+  func begin(_ notice: BellNotice) {
     showResult(nil)
     removeEntries(replacedBy: notice)
     entries.append(Entry(notice: notice, level: .working))
@@ -98,13 +98,12 @@ public final class BellStore {
     onCountChanged?()
   }
 
-  /// Ended with nothing to say.
-  public func drop(_ id: String) {
+  func drop(_ id: String) {
     entries.removeAll { $0.notice.id == id }
   }
 
   /// Nil marks every finished notice as seen.
-  public func markSeen(_ id: String? = nil) {
+  func markSeen(_ id: String? = nil) {
     entries.removeAll { $0.level != .working && (id == nil || $0.notice.id == id) }
     onCountChanged?()
   }

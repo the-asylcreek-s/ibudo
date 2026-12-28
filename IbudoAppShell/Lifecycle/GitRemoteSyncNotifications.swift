@@ -9,13 +9,12 @@ extension ImagePasteNotificationService: GitRemoteSyncNotifying {
     _ title: String, repositoryID: GitRepositoryID, operationID: GitOperationID,
     paneID: PaneContentID
   ) {
-    var notice = redacted(
-      Self.gitNotice(title, repositoryID: repositoryID, operationID: operationID))
+    var notice = Self.gitNotice(title, repositoryID: repositoryID, operationID: operationID)
     notice.paneID = paneID
-    bell.begin(notice)
+    begin(notice)
   }
 
-  public func dropped(operationID: GitOperationID) { bell.drop(Self.gitNoticeID(operationID)) }
+  public func dropped(operationID: GitOperationID) { drop(Self.gitNoticeID(operationID)) }
 
   /// Silent: the user started the operation and is watching for the result.
   public func notify(

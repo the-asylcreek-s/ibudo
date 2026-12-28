@@ -103,9 +103,6 @@ struct IbudoApp: App {
       let composerOwner = runtime?.workspaceServicesIdentity
       let composerSelection = runtime?.remoteServers.workspaceSelectionRevision
       let composerGraph = runtime?.remoteServers.activeGraph
-      // Offline or still loading. An online server that only lacks newer methods keeps the bell.
-      let remoteWorkspaceUnavailable =
-        composerGraph.map { !$0.servicesAvailable } ?? (runtime?.workspaceServices.isLocal == false)
       let composerProjection: @MainActor @Sendable () -> WorkspaceTabComposerProjection? = {
         if let composerGraph {
           guard !composerGraph.sessionWriter.hidesContent,

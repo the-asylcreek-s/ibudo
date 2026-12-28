@@ -141,6 +141,12 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     }
   }
 
+  /// Shows the work as running in the bell until `announce` or `drop` ends it.
+  public func begin(_ notice: BellNotice) { bell.begin(redacted(notice)) }
+
+  /// Ends a running notice that has nothing to say, such as a cancelled one.
+  public func drop(_ id: String) { bell.drop(id) }
+
   /// The bell while ibùdó is in front, a macOS notification when it is not.
   /// Ends the running notice with the same id, if there is one.
   public func announce(_ notice: BellNotice, _ outcome: BellOutcome) async {
@@ -178,7 +184,7 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     } catch { record("notification_failed", eventID) }
   }
 
-  func redacted(_ notice: BellNotice) -> BellNotice {
+  private func redacted(_ notice: BellNotice) -> BellNotice {
     let redaction = SensitiveDataRedaction()
     var notice = notice
     notice.title = redaction.sanitizeNotificationText(notice.title)
