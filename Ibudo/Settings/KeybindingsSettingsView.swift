@@ -3,7 +3,7 @@ import IbudoCommands
 import IbudoCore
 import SwiftUI
 
-/// A grouped form as tall as its content, for the sections around the keybinding list.
+/// A grouped form as tall as its content, for the sections above the keybinding list.
 struct StaticSettingsForm<Content: View>: View {
   @ViewBuilder let content: Content
 
@@ -13,9 +13,17 @@ struct StaticSettingsForm<Content: View>: View {
   }
 }
 
-/// The search and its filter, kept above the scrolling page so they stay in place.
-struct KeybindingSearchBar: View {
+/// An empty form, for the page color of the grouped forms on the other pages.
+struct SettingsPageBackground: View {
+  var body: some View {
+    Form {}.formStyle(.grouped).accessibilityHidden(true).allowsHitTesting(false)
+  }
+}
+
+/// The search and its filter.
+private struct KeybindingSearchBar: View {
   @Bindable var navigation: SettingsNavigationModel
+  let focused: () -> Void
   @FocusState private var isFocused: Bool
 
   private var filter: KeybindingFilter { navigation.keybindingFilter }
@@ -41,8 +49,7 @@ struct KeybindingSearchBar: View {
       RoundedRectangle(cornerRadius: 9).strokeBorder(
         isFocused ? IbudoTheme.accent : IbudoTheme.foreground.opacity(0.16))
     }
-    // Lines up with the edges of the grouped form's cards.
-    .padding(.horizontal, 20).padding(.vertical, IbudoTheme.scaled(8))
+    .onChange(of: isFocused) { _, isFocused in if isFocused { focused() } }
   }
 
   private var filterMenu: some View {
@@ -84,96 +91,159 @@ struct KeybindingSearchBar: View {
   }
 }
 
-/// The page under the search bar. It is a lazy stack rather than the grouped form the other pages
-/// use, because a form builds every row again on each search.
+/// The Keybindings page: its settings, then the list under a search that stays in view. The list is
+/// a lazy stack rather than the grouped form the other pages use, because a form builds every row
+/// again on each search.
 struct KeybindingsSettingsView<Settings: View>: View {
-  static var settingsAnchor: String { "keybindings.settings" }
+  private static var listID: String { "keybindings.list" }
   let routing: CommandRoutingRuntime
   let navigation: SettingsNavigationModel
   let editor: KeybindingsEditor
   @ViewBuilder let settings: Settings
   @FocusState private var focusedRow: String?
+  @State private var isSearchBelowTop = true
+  @State private var headerHeight: CGFloat = 0
 
   var body: some View {
-    let leader = routing.shortcutMap.configuredLeader
     let edits = editor.edits
     let note = editor.note
     let sections = edits?.sections(
       filter: navigation.keybindingFilter, search: navigation.keybindingSearch,
       keeping: [note?.rowID, editor.draft?.id ?? editor.openID].compactMap { $0 })
-    let resets = edits?.resets() ?? [:]
-    let isBroken = editor.isBroken
     GeometryReader { page in
-      ScrollView {
-        VStack(spacing: 0) {
-          LazyVStack(alignment: .leading, spacing: 0) {
-            if let sections {
-              ForEach(sections) { section in
-                let sendsKeys = section.topic == .sendKeys
-                // Matches the grouped form on the other pages, with shorter rows because there are many.
-                SettingsSectionHeader(section.topic.rawValue)
-                  .padding(.horizontal, 10).padding(.bottom, sendsKeys ? 3 : 10)
-                  .padding(.top, section.id == sections.first?.id ? 20 : 29)
-                if sendsKeys {
-                  SettingsHelpText("You press one key and the terminal gets another.")
-                    .padding(.horizontal, 10).padding(.bottom, 10)
-                }
-                ForEach(section.actions) { action in
-                  let lines = lines(of: action)
-                  let itsNote = note.flatMap { note in
-                    lines.contains { $0.id == note.rowID } && note.rowID != editor.openID
-                      ? note : nil
-                  }
-                  KeybindingActionView(
-                    action: action, lines: lines, leader: leader, editor: editor, resets: resets,
-                    note: itsNote, isBroken: isBroken, focus: $focusedRow
-                  )
-                  .keybindingCardRow(
-                    first: action.id == section.actions.first?.id,
-                    last: !sendsKeys && action.id == section.actions.last?.id,
-                    isOpen: lines.contains { $0.id == editor.openID }, isChanged: itsNote != nil)
-                }
-                if sendsKeys {
-                  let id = KeybindingsEditor.newSendID
-                  let isOpen = editor.openID == id
-                  let itsNote = isOpen || note?.rowID != id ? nil : note
-                  KeybindingAddSendKeyRow(
-                    editor: editor, leader: leader, note: itsNote, isBroken: isBroken,
-                    focus: $focusedRow
-                  )
-                  .keybindingCardRow(
-                    first: section.actions.isEmpty, last: true, isOpen: isOpen,
-                    isChanged: itsNote != nil
-                  )
-                  .id(id)
-                }
-              }
-              if sections.isEmpty {
-                Text(
-                  navigation.keybindingSearch.isEmpty
-                    ? "You haven't changed any keybindings." : "No action, place or keys match."
-                )
-                .foregroundStyle(IbudoTheme.secondaryText).padding(10)
-              }
+      ScrollViewReader { proxy in
+        ScrollView {
+          VStack(spacing: 0) {
+            StaticSettingsForm { settings }
+            // Not a pinned section header of the list: a lazy one is made anew, and loses the
+            // keyboard, when a search shortens a list that is scrolled far down.
+            header(note: note, edits: edits) {
+              if isSearchBelowTop { withAnimation { proxy.scrollTo(Self.listID, anchor: .top) } }
             }
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { headerHeight = $0 }
+            .visualEffect { header, geometry in
+              header.offset(y: max(0, -Self.belowTop(geometry)))
+            }
+            .onGeometryChange(for: Bool.self) {
+              Self.belowTop($0) > 0
+            } action: {
+              isSearchBelowTop = $0
+            }
+            .zIndex(1)
+            LazyVStack(alignment: .leading, spacing: 0) {
+              if let sections { rows(sections, edits: edits, note: note) }
+            }
+            .padding(.horizontal, 20)
+            // A short list still leaves the search room to reach the top.
+            .frame(minHeight: max(0, page.size.height - headerHeight), alignment: .top)
+            .id(Self.listID)
           }
-          .padding(.horizontal, 20)
-          if navigation.keybindingSearch.isEmpty {
-            StaticSettingsForm { settings }.id(Self.settingsAnchor)
-          }
+          .padding(.top, -headerHeight)
+          // A scroll bar that is always shown narrows the content. The form lets it cover the margin
+          // instead, so the cards keep their edge.
+          .frame(width: page.size.width)
+          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
-        // A scroll bar that is always shown narrows the content. The form lets it cover the margin
-        // instead, so the cards keep their edge.
-        .frame(width: page.size.width)
-        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        // Scrolling to a row stops below the search. The padding above takes the margin back.
+        .contentMargins(.top, headerHeight, for: .scrollContent)
+        .onChange(of: "\(navigation.keybindingFilter) \(navigation.keybindingSearch)") { _, _ in
+          proxy.scrollTo(Self.listID, anchor: .top)
+        }
+        // Without an anchor, a row that already shows stays where it is.
+        .onChange(of: editor.openID) { _, _ in
+          // A lazy list only finds what is not drawn yet by the ID of its own items, the actions.
+          if let id = editor.openActionID { proxy.scrollTo(id) }
+        }
       }
     }
     .onChange(of: routing.shortcutRevision.value) { _, _ in editor.keymapChanged() }
-    .onChange(of: isBroken) { _, isBroken in if isBroken { editor.cancel() } }
+    .onChange(of: editor.isBroken) { _, isBroken in if isBroken { editor.cancel() } }
     .onChange(of: editor.focusRequest) { _, id in
       guard let id, id != KeybindingsEditor.leaderID else { return }
       focusedRow = id
       editor.focusRequest = nil
+    }
+  }
+
+  /// How far the search's own place is below the top of the page. The margin for it is not part of
+  /// the scroll view's space.
+  nonisolated private static func belowTop(_ header: GeometryProxy) -> CGFloat {
+    header.frame(in: .scrollView).minY + header.size.height
+  }
+
+  private func header(
+    note: KeybindingsEditor.Note?, edits: KeybindingEdits?, focused: @escaping () -> Void
+  ) -> some View {
+    VStack(alignment: .leading, spacing: IbudoTheme.scaled(6)) {
+      KeybindingSearchBar(navigation: navigation, focused: focused)
+      // Rows change a moment before a save is done, and its note comes after that.
+      if let note, !editor.isSaving, !hasRow(note, edits: edits) {
+        KeybindingNoteLine(note: note) { editor.undo() }.padding(.horizontal, 10)
+      }
+    }
+    .padding(.horizontal, 20).padding(.vertical, IbudoTheme.scaled(8))
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background { SettingsPageBackground() }
+  }
+
+  /// Whether the page has the row that `note` belongs to.
+  private func hasRow(_ note: KeybindingsEditor.Note, edits: KeybindingEdits?) -> Bool {
+    switch note.rowID {
+    case nil: false
+    case KeybindingsEditor.leaderID, KeybindingsEditor.newSendID: true
+    case let id?: edits?.row(id) != nil
+    }
+  }
+
+  @ViewBuilder private func rows(
+    _ sections: [KeybindingSection], edits: KeybindingEdits?, note: KeybindingsEditor.Note?
+  ) -> some View {
+    let leader = routing.shortcutMap.configuredLeader
+    let resets = edits?.resets() ?? [:]
+    let isBroken = editor.isBroken
+    ForEach(sections) { section in
+      let sendsKeys = section.topic == .sendKeys
+      // Matches the grouped form on the other pages, with shorter rows because there are many.
+      SettingsSectionHeader(section.topic.rawValue)
+        .padding(.horizontal, 10).padding(.bottom, sendsKeys ? 3 : 10)
+        .padding(.top, section.id == sections.first?.id ? 8 : 29)
+      if sendsKeys {
+        SettingsHelpText("You press one key and the terminal gets another.")
+          .padding(.horizontal, 10).padding(.bottom, 10)
+      }
+      ForEach(section.actions) { action in
+        let lines = lines(of: action)
+        let itsNote = note.flatMap { note in
+          lines.contains { $0.id == note.rowID } && note.rowID != editor.openID ? note : nil
+        }
+        KeybindingActionView(
+          action: action, lines: lines, leader: leader, editor: editor, resets: resets,
+          note: itsNote, isBroken: isBroken, focus: $focusedRow
+        )
+        .keybindingCardRow(
+          first: action.id == section.actions.first?.id,
+          last: !sendsKeys && action.id == section.actions.last?.id,
+          isOpen: lines.contains { $0.id == editor.openID }, isChanged: itsNote != nil)
+      }
+      if sendsKeys {
+        let id = KeybindingsEditor.newSendID
+        let isOpen = editor.openID == id
+        let itsNote = isOpen || note?.rowID != id ? nil : note
+        KeybindingAddSendKeyRow(
+          editor: editor, leader: leader, note: itsNote, isBroken: isBroken, focus: $focusedRow
+        )
+        .keybindingCardRow(
+          first: section.actions.isEmpty, last: true, isOpen: isOpen, isChanged: itsNote != nil
+        )
+        .id(id)
+      }
+    }
+    if sections.isEmpty {
+      Text(
+        navigation.keybindingSearch.isEmpty
+          ? "You haven't changed any keybindings." : "No action, place or keys match."
+      )
+      .foregroundStyle(IbudoTheme.secondaryText).padding(10)
     }
   }
 

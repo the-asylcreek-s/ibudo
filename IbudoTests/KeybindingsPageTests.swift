@@ -52,7 +52,7 @@ final class KeybindingsPageTests: SettingsViewTestCase {
     defer { page.window.close() }
     let scrollView = try XCTUnwrap(listScrollView(in: try XCTUnwrap(page.window.contentView)))
     // A scroll bar moves the clip view itself, without a scroll event.
-    scrollView.contentView.scroll(to: NSPoint(x: 0, y: 1500))
+    scrollView.contentView.scroll(to: NSPoint(x: 0, y: 2500))
     scrollView.reflectScrolledClipView(scrollView.contentView)
     try await waitUntil { page.elements()[Self.newTab] == nil }
 

@@ -33,33 +33,17 @@ struct SettingsRootView: View {
       VStack(spacing: 0) {
         if let listRouting { keybindingList(listRouting) } else { pageForm }
       }
-      // An empty form gives the list the same page color as the other pages.
-      .background {
-        if listRouting != nil {
-          Form {}.formStyle(.grouped).accessibilityHidden(true).ignoresSafeArea()
-        }
-      }
+      .background { if listRouting != nil { SettingsPageBackground().ignoresSafeArea() } }
       .font(IbudoTheme.swiftUIFont(size: 13))
       .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
       .sheet(isPresented: $navigation.showsAddServer) {
         if let remoteServers { AddRemoteServerSheet(runtime: remoteServers) }
       }
       .onChange(of: navigation.revealedSetting) { _, setting in
-        guard let setting else { return }
-        if setting.category == .keybindings && routing != nil {
-          // Its rows sit in a form of their own below the list, which only scrolls as a whole.
-          proxy.scrollTo(KeybindingsSettingsView<EmptyView>.settingsAnchor, anchor: .top)
-        } else {
-          proxy.scrollTo(setting, anchor: .center)
-        }
+        if let setting { proxy.scrollTo(setting, anchor: .center) }
       }
       .onChange(of: navigation.revealsThemes) { _, reveals in
         if reveals { proxy.scrollTo(SettingsNavigationModel.themesAnchor, anchor: .top) }
-      }
-      // Without an anchor, a row that already shows stays where it is.
-      .onChange(of: editor.openID) { _, _ in
-        // A lazy list only finds what is not drawn yet by the ID of its own items, the actions.
-        if let id = editor.openActionID, listRouting != nil { proxy.scrollTo(id) }
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
   }
@@ -84,28 +68,8 @@ struct SettingsRootView: View {
 
   @ViewBuilder private func keybindingList(_ routing: CommandRoutingRuntime) -> some View {
     if needsAttention { StaticSettingsForm { attentionSection } }
-    KeybindingSearchBar(navigation: navigation)
-    // Rows change a moment before a save is done, and its note comes after that.
-    if let note = editor.note, !editor.isSaving, !hasRow(note) {
-      KeybindingNoteLine(note: note) { editor.undo() }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 30).padding(.top, 10)
-    }
     KeybindingsSettingsView(routing: routing, navigation: navigation, editor: editor) {
       keymapSettings
-    }
-    // A new scroll view starts at the top. Moving the old one there can leave the lazy rows blank
-    // once the scroll bar has been dragged.
-    .id("\(navigation.keybindingFilter) \(navigation.keybindingSearch)")
-  }
-
-  /// Whether the page draws the row that `note` belongs to.
-  private func hasRow(_ note: KeybindingsEditor.Note) -> Bool {
-    switch note.rowID {
-    case nil: false
-    case KeybindingsEditor.leaderID: navigation.keybindingSearch.isEmpty
-    case KeybindingsEditor.newSendID: true
-    case let id?: editor.edits?.row(id) != nil
     }
   }
 
@@ -114,7 +78,7 @@ struct SettingsRootView: View {
       || keymapProblem != nil
   }
 
-  /// Why the Keybindings page's controls are off. The file's own row is at the end of a long page.
+  /// Why the Keybindings page's controls are off.
   private var keymapProblem: String? {
     listRouting != nil && configuration.isNotLoaded(.keymap)
       ? "The keymap file has a mistake. Fix it to change keybindings here." : nil

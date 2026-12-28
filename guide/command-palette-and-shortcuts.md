@@ -97,7 +97,7 @@ Open **Settings → Keybindings**. The page lists every action with its keys and
 - **Go back to the default:** click ↶ beside the action's name. It shows only on actions you changed.
 - **Undo:** a note on the changed row says what changed and offers **Undo** for a few seconds. `⌘Z` still undoes the last change after that, until you leave the page.
 
-If another action already uses the keys, ibùdó names it and asks before replacing it. The exception is a place inside another one, such as **Browser** inside **Panes** or **SSH terminals** inside **Terminals**: both stay, the narrower one wins there, and the note on the row says so. The leader key and its hint delay are at the end of the page.
+If another action already uses the keys, ibùdó names it and asks before replacing it. The exception is a place inside another one, such as **Browser** inside **Panes** or **SSH terminals** inside **Terminals**: both stay, the narrower one wins there, and the note on the row says so. The leader key and its hint delay are at the top of the page.
 
 ### In the file (`keymap.jsonc`)
 

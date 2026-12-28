@@ -32,11 +32,12 @@ class KeybindingsEditingTestCase: SettingsViewTestCase {
     self.routing = routing
     controller = SettingsWindowController(configuration: owner, routing: routing)
     model.select("Keybindings")
-    model.keybindingSearch = search
-    model.keybindingFilter = filter
     window.makeKeyAndOrderFront(nil)
     window.layoutIfNeeded()
     try await waitUntil { self.model.keybindingsEditor != nil }
+    // On an open page, these bring the list up.
+    model.keybindingSearch = search
+    model.keybindingFilter = filter
   }
 
   func send(
@@ -60,6 +61,10 @@ class KeybindingsEditingTestCase: SettingsViewTestCase {
     // The page ignores clicks until a save is done, a moment after its rows show the change.
     try await waitUntil(line: line) { !self.editor.isSaving && self.element(identifier) != nil }
     _ = element(identifier)?.accessibilityPerformPress?()
+  }
+
+  func frame(_ identifier: String) -> NSRect? {
+    element(identifier)?.accessibilityFrame?()
   }
 
   func isEnabled(_ identifier: String) -> Bool? {

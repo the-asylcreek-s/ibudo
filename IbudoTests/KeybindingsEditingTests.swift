@@ -10,6 +10,8 @@ import XCTest
 final class KeybindingsEditingTests: KeybindingsEditingTestCase {
   private static let splitDown = "pane.split_down|Pane|cmd-shift-d"
   private static let newTab = "workspace_tab.create|Workspace|cmd-t"
+  private static let firstRow = "command_palette.open|Workspace|cmd-k"
+  private static let search = "settings.keybindings.search"
 
   func testRecordedKeysRunAtOnceAndUndoByButtonAndEditUndo() async throws {
     try await open(search: "split down")
@@ -256,6 +258,49 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     XCTAssertEqual(model.keybindingSearch, "split down")
   }
 
+  func testTheSearchComesAfterTheSettingsAndStaysWithTheList() async throws {
+    try await open(search: "")
+    let leader = try XCTUnwrap(frame("keymap.leader"))
+    let below = try XCTUnwrap(frame(Self.search))
+    XCTAssertGreaterThan(leader.minY, below.maxY)
+    XCTAssertGreaterThan(below.minY, try XCTUnwrap(frame("keybinding.\(Self.firstRow)")).maxY)
+
+    let scrollView = try XCTUnwrap(listScrollView(in: try XCTUnwrap(window.contentView)))
+    try await scroll(scrollView, to: 2500)
+    let top = try XCTUnwrap(frame(Self.search)).minY
+    XCTAssertGreaterThan(top, below.maxY)
+    try await scroll(scrollView, to: 3000)
+    XCTAssertEqual(try XCTUnwrap(frame(Self.search)).minY, top)
+
+    let field = try XCTUnwrap(
+      textField(placeholder: "Search by action, place or keys", in: window.contentView))
+    XCTAssertTrue(window.makeFirstResponder(field))
+    // The list gets much shorter while typing, and the settings stay above it.
+    for letter in "new tab" {
+      let text = try XCTUnwrap(window.firstResponder as? NSTextView)
+      text.insertText(String(letter), replacementRange: text.selectedRange())
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    try await waitUntil { self.element("keybinding.\(Self.newTab)") != nil }
+    XCTAssertEqual(model.keybindingSearch, "new tab")
+    XCTAssertEqual(try XCTUnwrap(frame(Self.search)).minY, top)
+    XCTAssertNotNil(element("keymap.leader"))
+  }
+
+  func testClickingTheSearchBringsTheListUp() async throws {
+    try await open(search: "")
+    let below = try XCTUnwrap(frame(Self.search))
+    let field = try XCTUnwrap(
+      textField(placeholder: "Search by action, place or keys", in: window.contentView))
+
+    XCTAssertTrue(window.makeFirstResponder(field))
+
+    let visible = window.convertToScreen(window.contentLayoutRect)
+    try await waitUntil {
+      self.frame(Self.search).map { visible.maxY - $0.maxY < 30 && $0.minY > below.maxY } == true
+    }
+  }
+
   func testARefusalStaysWhileTheKeysAreLetGo() async throws {
     try await open(search: "split down")
     try await press("keybinding.keys.\(Self.splitDown)")
@@ -371,8 +416,7 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     try await waitUntil { self.editor.open == nil }
     try await waitUntil { self.isEnabled("keybinding.keys.\(moved)") == false }
     XCTAssertEqual(isEnabled("keybinding.place.\(moved)"), false)
-    model.keybindingSearch = ""
-    try await waitUntil { self.isEnabled("keymap.leader") == true }
+    XCTAssertEqual(isEnabled("keymap.leader"), true)
   }
 
   func testTheLeaderKeyIsRecordedRefusedAndUndone() async throws {
@@ -398,13 +442,10 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     XCTAssertEqual(owner.current.config.keymap.leader, Shortcut("ctrl-y"))
     XCTAssertTrue(owner.isChanged(.leader))
 
-    model.keybindingSearch = "zzz"
-    try await waitUntil { self.element("keymap.leader") == nil }
     try await press("keybinding.note.undo")
     try await waitUntil { self.note == nil }
     XCTAssertEqual(owner.current.config.keymap.leader, before)
     XCTAssertEqual(try String(contentsOf: config, encoding: .utf8), written)
-    model.keybindingSearch = ""
 
     try FileManager.default.removeItem(at: config)
     try await press("keymap.leader")
@@ -441,22 +482,37 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
 
   private func assertComesIntoView(_ open: (KeybindingsEditor) -> Void) async throws {
     try await self.open(
-      search: "", filter: .withKeybinding,
+      search: "",
       keymap: #"[{"context": "Workspace", "bindings": {"cmd-e": "workspace_tab.create"}}]"#)
     let scrollView = try XCTUnwrap(listScrollView(in: try XCTUnwrap(window.contentView)))
-    // A scroll bar moves the clip view itself, without a scroll event.
-    scrollView.contentView.scroll(to: NSPoint(x: 0, y: 1500))
-    scrollView.reflectScrolledClipView(scrollView.contentView)
-    try await waitUntil { self.element("keybinding.\(Self.newTab)") == nil }
+    try await scroll(scrollView, to: 2500)
 
     open(editor)
 
     try await waitUntil { self.isInView("keybinding.strip.cancel", of: scrollView) }
     XCTAssertNotNil(element("keybinding.\(try XCTUnwrap(editor.openID))"))
+    // Nor is the action's name under the search.
+    try await waitUntil {
+      guard let name = self.frame("keybinding.\(Self.newTab)"),
+        let search = self.frame(Self.search)
+      else { return false }
+      return name.maxY < search.minY
+    }
+  }
+
+  /// Scrolls the page, far enough that the first rows are no longer drawn.
+  private func scroll(_ scrollView: NSScrollView, to offset: CGFloat) async throws {
+    // A scroll bar moves the clip view itself, without a scroll event.
+    scrollView.contentView.scroll(to: NSPoint(x: 0, y: offset))
+    scrollView.reflectScrolledClipView(scrollView.contentView)
+    try await waitUntil {
+      self.element("keybinding.\(Self.firstRow)") == nil
+        && self.element("keybinding.\(Self.newTab)") == nil
+    }
   }
 
   private func isInView(_ identifier: String, of scrollView: NSScrollView) -> Bool {
-    guard let frame = element(identifier)?.accessibilityFrame?() else { return false }
+    guard let frame = frame(identifier) else { return false }
     let visible = window.convertToScreen(scrollView.convert(scrollView.bounds, to: nil))
     return visible.insetBy(dx: -1, dy: -1).contains(frame)
   }
