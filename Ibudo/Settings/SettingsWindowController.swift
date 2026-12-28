@@ -40,6 +40,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     window.identifier = NSUserInterfaceItemIdentifier("ibudo.settings")
     window.minSize = NSSize(width: 680, height: Self.minimumHeight)
     window.isReleasedWhenClosed = false
+    // Tab reaches fields that appear after the window opens, such as those of a program's row.
+    window.autorecalculatesKeyViewLoop = true
     super.init(window: window)
     applyTitleFont()
     // The toolbar title sits outside the window content that native refreshes walk.

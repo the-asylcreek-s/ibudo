@@ -104,16 +104,20 @@ final class ProgramDraft {
   }
 
   private func write() async -> Bool {
-    guard program != saved, !isIncomplete else { return true }
+    guard program != saved, !isIncomplete else {
+      error = nil
+      return true
+    }
     beginEditing()
     guard let expected else { return false }
     let edited = program
     let writing = saved == nil ? withNewID(edited, in: expected) : edited
-    guard await configuration.saveProgram(writing, replacing: saved, expected: expected) else {
-      error = configuration.saveFailureMessage
+    let applied = await configuration.saveProgram(writing, replacing: saved, expected: expected)
+    error = applied ? nil : configuration.saveFailureMessage
+    // A new program can reach the file without being applied. Saving it again would add another.
+    guard applied || configuration.current.config.terminal.programs.contains(writing) else {
       return false
     }
-    error = nil
     saved = writing
     if program == edited {
       let programs = configuration.current.config.terminal.programs
@@ -127,7 +131,7 @@ final class ProgramDraft {
       self.expected = nil
       beginEditing()
     }
-    return true
+    return applied
   }
 
   private func delete() async -> Bool {
@@ -193,7 +197,9 @@ struct ProgramsSettingsView: View {
         if let draft = row.draft {
           ProgramEditorRow(
             draft: draft, done: { navigation.closeProgram() },
-            remove: { navigation.removeProgram() })
+            remove: { navigation.removeProgram() }
+          )
+          .id(ObjectIdentifier(draft))
         } else {
           programRow(row.program)
         }
@@ -264,7 +270,9 @@ private struct ProgramEditorRow: View {
         HStack(alignment: .firstTextBaseline) {
           SettingsHelpText(error, color: IbudoTheme.error).textSelection(.enabled)
           Spacer()
-          Button("Reload and retry") { draft.reloadAndRetry() }
+          if draft.program != draft.saved {
+            Button("Reload and retry") { draft.reloadAndRetry() }
+          }
         }
       }
       HStack {

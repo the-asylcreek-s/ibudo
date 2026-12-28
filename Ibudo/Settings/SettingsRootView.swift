@@ -60,6 +60,9 @@ struct SettingsRootView: View {
       .onChange(of: navigation.revealsThemes) { _, reveals in
         if reveals { proxy.scrollTo(SettingsNavigationModel.themesAnchor, anchor: .top) }
       }
+      .onChange(of: navigation.programDraft.map(ObjectIdentifier.init)) { _, openRow in
+        if let openRow { proxy.scrollTo(openRow) }
+      }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 

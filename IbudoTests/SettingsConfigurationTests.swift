@@ -381,12 +381,31 @@ final class SettingsConfigurationTests: SettingsViewTestCase {
     XCTAssertEqual(draft.error, "Enter a name.")
     XCTAssertTrue(navigation.programDraft === draft)
     XCTAssertEqual(owner.current.config.terminal.programs.map(\.name), ["Lazygit"])
+    draft.edit { $0.name = "Lazygit" }
+    try await assertAsync(true, await draft.commit().value)
+    XCTAssertNil(draft.error)
 
     draft.edit { $0.name = "Git" }
     try await assertAsync(true, await navigation.closeProgram().value)
     XCTAssertNil(navigation.programDraft)
     XCTAssertEqual(owner.current.config.terminal.programs.map(\.name), ["Git"])
     XCTAssertEqual(owner.current.config.terminal.programs.map(\.id), ["lazygit"])
+  }
+
+  func testAProgramSavedButNotAppliedIsNotAddedAgain() async throws {
+    try Data("not JSON".utf8).write(to: owner.current.paths.keymapURL)
+    owner.applyTerminals = { _ in TerminalConfigReloadSummary(failedCount: 1) }
+    owner.reloadTerminalsForTheme()
+    let navigation = SettingsNavigationModel()
+    await navigation.openProgram(nil, configuration: owner).value
+    let draft = try XCTUnwrap(navigation.programDraft)
+    draft.edit { $0.name = "Top" }
+    draft.edit { $0.command = "top" }
+
+    try await assertAsync(false, await draft.commit().value)
+    XCTAssertNotNil(draft.error)
+    try await assertAsync(true, await navigation.closeProgram().value)
+    XCTAssertEqual(owner.current.config.terminal.programs.map(\.id), ["top"])
   }
 
   func testProgramRowSavesWhenLeftAndStaysRemoved() async throws {

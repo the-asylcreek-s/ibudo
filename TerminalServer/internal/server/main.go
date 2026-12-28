@@ -708,6 +708,7 @@ func (s *server) read(t *terminal) {
 	t.master.Close()
 	t.exitCode = &code
 	t.exited = true
+	t.endProgramLocked()
 	for v := range t.viewers {
 		v.send(t.event("exited", nil))
 	}

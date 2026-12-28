@@ -367,3 +367,11 @@ func TestProgramOverSSHKeepsItsPaneAfterANestedPrompt(t *testing.T) {
 		t.Fatal("the program's run did not end")
 	}
 }
+
+func TestProgramEndsWithItsTerminal(t *testing.T) {
+	t.Parallel()
+	s, id := programPane(t, "true", true)
+	term, c, _ := sshProgramShell(t, s, id, "exit 1")
+	drain(c)
+	waitForProgramEnd(t, term)
+}

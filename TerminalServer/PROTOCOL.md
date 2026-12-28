@@ -1262,7 +1262,8 @@ one: the pane's profile as saved now, in the folder its session last reported.
 It can also refuse with `ssh_unavailable`, `profile_not_found` or
 `invalid_profile`.
 Codes: `program_not_found`, and `program_folder_missing` when the folder is not
-there.
+there. The folder is checked as `cwd` is: `cwd_unavailable` when its disk does not
+answer in 10 s, and the reply may arrive after those of later commands.
 
 The server remembers the program in memory until the pane's terminal first
 starts, so a restarted server or a restored pane gives an ordinary shell. It

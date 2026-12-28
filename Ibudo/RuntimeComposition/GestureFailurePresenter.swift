@@ -168,7 +168,9 @@ final class GestureFailurePresenter {
   /// created".
   static func creationReason(_ code: String) -> String? {
     switch code {
-    case "folder_missing", "program_not_found", "program_folder_missing": sentence(for: code)
+    case "folder_missing", "program_not_found", "program_folder_missing", "ssh_unavailable",
+      "profile_not_found", "invalid_profile":
+      sentence(for: code)
     default: unconfirmed(code)
     }
   }
