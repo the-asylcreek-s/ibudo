@@ -621,7 +621,7 @@ final class GitHubModalCoordinator: NSObject {
     case .merge:
       return "\(message) Close this dialog and Sync before trying again."
     case .confirmation:
-      return "\(message) Close this dialog and reopen the action before trying again."
+      return "\(message)\nClose this dialog and reopen the action before trying again."
     case nil:
       return message
     }
