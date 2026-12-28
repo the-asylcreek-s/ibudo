@@ -31,9 +31,20 @@ extension ForwardedWorkspaceGraph {
   }
 
   func observeComposerSelection() {
+    // The composer keeps its comments and the keyboard until the server is reachable again.
+    guard servicesAvailable else {
+      composerCommentObserver?.pause()
+      return
+    }
     let tabID = workspaceStore.selectedTabStore.selectedTabID
     if let focus = composerFocus, !observesComposerTab(focus.tabID) { composerFocus = nil }
     composerCommentObserver?.observe(observesComposerTab(tabID) ? [tabID] : [])
+  }
+
+  /// Removing a comment writes to the owner.
+  func removeComposerSourceComments(_ ids: [ComposerSourceCommentID], tabID: WorkspaceTabID) {
+    guard servicesAvailable else { return }
+    composerCommentObserver?.remove(ids, tabID: tabID)
   }
 
   func restoreComposerFocus(in tabID: WorkspaceTabID) {

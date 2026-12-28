@@ -5,6 +5,7 @@ import SwiftUI
 struct GitPanelNativeDiffList: View {
   let model: GitPanelModel
   let preview: GitSidebarDiffState
+  let captured: GitSidebarCapturedDiffState
   @Binding var showsFileTree: Bool
   let context: GitFocusedRepoContext?
   let provider: GitSidebarDiffProvider
@@ -17,7 +18,7 @@ struct GitPanelNativeDiffList: View {
   @State private var revertFailure: String?
   @State private var fileFilter = ""
   @State private var fitsFileTree = true
-  @State private var captured = GitSidebarCapturedDiffState()
+  @State private var viewer = UUID()
 
   /// Below this width the tree column truncates every filename, so it stays hidden.
   private static let fileTreeMinimumWidth: CGFloat = 480
@@ -27,6 +28,11 @@ struct GitPanelNativeDiffList: View {
     /// A refresh keeps the revision's generation; the log is what tells an open diff to re-read.
     let contentVersion: Int?
     let isActive: Bool
+  }
+
+  private struct Expansion: Equatable {
+    let preview: GitSidebarDiffState
+    let paths: Set<String>
   }
 
   private var isActive: Bool { model.selectedTab == .diff }
@@ -91,20 +97,27 @@ struct GitPanelNativeDiffList: View {
       guard isActive else { return }
       await preview.reload(context: listedContext, provider: provider,
         selectedPath: rows.count > GitSidebarDiffState.multiFileLimit ? displayedRows.first?.path : nil,
-        restoredExpansion: model.expandedNodeIDs)
+        restoredExpansion: model.expandedNodeIDs, viewer: viewer)
       guard !Task.isCancelled else { return }
       await preview.prepare(paths: displayedRows.map(\.path), provider: provider)
     }
-    .onChange(of: preview.expanded) { _, expanded in
-      // Without a file list (resolving, refresh failed) `reload` clears `expanded`; keep the stored set.
-      guard listedContext != nil else { return }
-      updateInteraction(.setExpandedNodeIDs(expanded))
+    .onChange(of: Expansion(preview: preview, paths: preview.expanded)) { old, new in
+      // Another repository's set is not a change to this one's. Without a file list (resolving,
+      // refresh failed) `reload` clears `expanded`; keep the stored set.
+      guard old.preview == new.preview, listedContext != nil else { return }
+      updateInteraction(.setExpandedNodeIDs(new.paths))
     }
     .onChange(of: displayedRows.map(\.path)) { selectDisplayedFile() }
     .onChange(of: isActive) { _, active in
-      if !active { suspend() }
+      guard !active else { return }
+      preview.suspend()
+      dismissTransientState()
     }
-    .onDisappear { suspend() }
+    .onChange(of: preview) { previous, _ in previous.leave(viewer) }
+    .onDisappear {
+      preview.leave(viewer)
+      dismissTransientState()
+    }
     .confirmationDialog(revertSelection?.title ?? "Revert changes?", isPresented: Binding(
       get: { revertSelection != nil }, set: { if !$0 { revertSelection = nil } }),
       titleVisibility: .visible, presenting: revertSelection) { selection in
@@ -119,8 +132,7 @@ struct GitPanelNativeDiffList: View {
     } message: { Text(revertFailure ?? "") }
   }
 
-  private func suspend() {
-    preview.suspend()
+  private func dismissTransientState() {
     pendingScrollPath = nil
     revertSelection = nil
     revertFailure = nil
