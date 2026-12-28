@@ -22,6 +22,7 @@ extension CommandPaletteRowIcon {
   /// Actions whose verb reads better than their category icon.
   static let actionSymbols: [ActionID: String] = [
     "ssh.upload_files": "arrow.up.doc",
+    "ssh.reconnect_pane": "arrow.clockwise",
     "ssh.retry_remote_helper": "arrow.clockwise",
     "ssh.open_create_profile_modal": "plus.circle",
     "ssh.import_openssh_config": "square.and.arrow.down",

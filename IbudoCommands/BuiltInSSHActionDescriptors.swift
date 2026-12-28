@@ -68,6 +68,16 @@ extension BuiltInActions {
         handler: actions.uploadFiles
       ),
       descriptor(
+        id: "ssh.reconnect_pane",
+        title: "Reconnect SSH Pane",
+        category: .ssh,
+        context: .sshPane,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.reconnectPaneAvailability,
+        asyncHandler: actions.reconnectPane
+      ),
+      descriptor(
         id: "ssh.retry_remote_helper",
         title: "Retry Remote Helper",
         category: .ssh,

@@ -75,7 +75,8 @@ extension KeymapContext {
     case "file_preview": [.filePreviewPane]
     case "file_tree": [.fileTreePanel]
     case "ssh_profile": [.sshPane]
-    case "ssh" where actionID == "ssh.retry_remote_helper": [.sshPane]
+    case "ssh" where ["ssh.reconnect_pane", "ssh.retry_remote_helper"].contains(actionID):
+      [.sshPane]
     case "composer": everyPane + [.composer]
     case "git", "github": everyPane + [.gitPanel]
     case "snippet", "snippets": everyPane + [.snippetsPanel]

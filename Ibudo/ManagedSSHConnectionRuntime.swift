@@ -92,9 +92,10 @@ final class ManagedSSHConnectionRuntime {
 
   func reconnect(_ paneID: PaneContentID) async -> Bool {
     guard canReconnect(paneID), let commands = sessionCommands(),
-      let context = currentPane(paneID)?.sshTerminalContext,
-      reconnecting.insert(paneID).inserted
+      let context = currentPane(paneID)?.sshTerminalContext
     else { return false }
+    // A second press joins the attempt under way, which reports its own failure.
+    guard reconnecting.insert(paneID).inserted else { return true }
     defer { reconnecting.remove(paneID) }
     do {
       try await commands.reconnectSSH(

@@ -569,3 +569,43 @@ public final class TerminalRuntimeBootstrap {
     )
   }
 }
+
+/// Reconnect SSH Pane, for this Mac's panes and for a forwarded workspace's.
+extension TerminalRuntimeBootstrap {
+  private nonisolated static let sshPaneIsUp = ActionUnavailable(
+    reason: "Select an SSH pane whose connection has dropped.",
+    diagnosticCode: "ssh_reconnect_unavailable")
+
+  var reconnectSSHPaneAvailability: ActionAvailabilityEvaluator {
+    { [weak self] _, context in
+      guard Thread.isMainThread else { return .unavailable(Self.sshPaneIsUp) }
+      return MainActor.assumeIsolated {
+        self?.droppedSSHPane(context) == nil ? .unavailable(Self.sshPaneIsUp) : .available
+      }
+    }
+  }
+
+  var reconnectSSHPaneAction: AsyncActionHandler {
+    { [weak self] request, context, _, _ in
+      guard let self, let paneID = droppedSSHPane(context) else {
+        return .unavailable(Self.sshPaneIsUp)
+      }
+      if await reconnectSSHPane(paneID) {
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      }
+      let message = SSHReconnectFailure.message
+      return .failed(
+        ActionDispatchFailure(
+          message: message,
+          diagnostic: ActionDispatchDiagnostic(
+            actionID: request.id, domain: .ssh, severity: .error, recovery: .retryable,
+            message: message, diagnosticCode: "ssh_reconnect_failed")))
+    }
+  }
+
+  private func droppedSSHPane(_ context: ActionContextSnapshot) -> PaneContentID? {
+    guard let pane = context.selectedPane, pane.kind == .sshTerminal, canReconnectSSHPane(pane.id)
+    else { return nil }
+    return pane.id
+  }
+}

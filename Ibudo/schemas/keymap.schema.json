@@ -366,6 +366,10 @@
                       "description" : "Create SSH Profile"
                     },
                     {
+                      "const" : "ssh.reconnect_pane",
+                      "description" : "Reconnect SSH Pane"
+                    },
+                    {
                       "const" : "ssh.retry_remote_helper",
                       "description" : "Retry Remote Helper"
                     },
@@ -5177,6 +5181,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "ssh.reconnect_pane"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "ssh.recover_profile"
                           }
                         ],
@@ -7144,6 +7175,10 @@
                         {
                           "const" : "ssh.open_create_profile_modal",
                           "description" : "Create SSH Profile"
+                        },
+                        {
+                          "const" : "ssh.reconnect_pane",
+                          "description" : "Reconnect SSH Pane"
                         },
                         {
                           "const" : "ssh.recover_profile",

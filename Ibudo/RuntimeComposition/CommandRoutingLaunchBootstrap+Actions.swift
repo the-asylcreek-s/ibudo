@@ -97,6 +97,8 @@ extension CommandRoutingLaunchBootstrap {
       transferStatus: transfers.status,
       previewOpenSSHImport: inputs.presentation.sshImportCoordinator?.previewAction,
       applyOpenSSHImport: inputs.presentation.sshImportCoordinator?.applyAction,
+      reconnectPaneAvailability: terminal.bootstrap.reconnectSSHPaneAvailability,
+      reconnectPane: terminal.bootstrap.reconnectSSHPaneAction,
       retryRemoteHelperAvailability: { _, context in
         guard Thread.isMainThread else { return .unavailable(remoteHelperRetryUnavailable) }
         return MainActor.assumeIsolated {

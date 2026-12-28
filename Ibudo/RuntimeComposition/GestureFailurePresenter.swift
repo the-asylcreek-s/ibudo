@@ -42,7 +42,7 @@ final class GestureFailurePresenter {
     "pane.reorder_in_slot", "pane.move_to_slot", "pane.split_with_pane", "pane.rename",
     "pane.clear_title", "file_preview.open",
     "file_preview.open_remote_sibling", "browser.open_url", "git.open_diff_pane", "git.open_commit_diff", "git.open_stash_diff",
-    "ssh.connect_profile",
+    "ssh.connect_profile", "ssh.reconnect_pane",
   ]
 
   /// Menus and buttons show a failed close themselves, so only one from a key is reported here.
@@ -215,6 +215,8 @@ final class GestureFailurePresenter {
       "The browser address is invalid or too long."
     case "profile_not_found", "invalid_profile", "stale_revision":
       "The profile is unavailable or has changed."
+    case "ssh_reconnect_failed":
+      SSHReconnectFailure.message
     case "relay_unavailable":
       "This page's port could not be reached from this Mac."
     case "ssh_pane_closed":

@@ -2,6 +2,8 @@ import Foundation
 import IbudoCore
 
 public struct SSHActionHandlers: Sendable {
+  public let reconnectPaneAvailability: ActionAvailabilityEvaluator
+  public let reconnectPane: AsyncActionHandler
   public let retryRemoteHelperAvailability: ActionAvailabilityEvaluator
   public let retryRemoteHelper: ActionHandler
   public let uploadFilesAvailability: ActionAvailabilityEvaluator
@@ -39,6 +41,16 @@ public struct SSHActionHandlers: Sendable {
     transferStatus: AsyncActionHandler? = nil,
     previewOpenSSHImport: AsyncActionHandler? = nil,
     applyOpenSSHImport: AsyncActionHandler? = nil,
+    reconnectPaneAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
+    },
+    reconnectPane: @escaping AsyncActionHandler = { _, _, _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
+    },
     retryRemoteHelperAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
       .unavailable(
         ActionUnavailable(
@@ -69,6 +81,8 @@ public struct SSHActionHandlers: Sendable {
             reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
       }
   ) {
+    self.reconnectPaneAvailability = reconnectPaneAvailability
+    self.reconnectPane = reconnectPane
     self.retryRemoteHelperAvailability = retryRemoteHelperAvailability
     self.retryRemoteHelper = retryRemoteHelper
     self.uploadFilesAvailability = uploadFilesAvailability

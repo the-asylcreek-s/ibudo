@@ -1,3 +1,4 @@
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoServices
@@ -139,6 +140,19 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
       }
     }
     XCTAssertEqual(messages, ["Later, from command_palette."])
+  }
+
+  func testOnlyAFailedReconnectFromAKeyIsReported() {
+    var messages: [String] = []
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
+    GestureFailurePresenter.$override.withValue(presenter) {
+      for code in ["ssh_reconnect_unavailable", "ssh_reconnect_failed"] {
+        GestureFailurePresenter.reportDispatch(
+          .unavailable(ActionUnavailable(reason: "", diagnosticCode: code)),
+          action: "ssh.reconnect_pane", source: "shortcut", reportsRemoteRefusal: false)
+      }
+    }
+    XCTAssertEqual(messages, [SSHReconnectFailure.message])
   }
 
   func testARefusalTheWorkspaceReportsIsNotReportedAgain() {
