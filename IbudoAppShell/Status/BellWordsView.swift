@@ -2,19 +2,19 @@ import IbudoCore
 import SwiftUI
 
 /// "Fetching origin…", then "✓ Fetched origin", beside the bell in both bottom bars.
-struct GitRunCaptionView: View {
-  static let identifier = "status-git-run-caption"
+struct BellWordsView: View {
+  static let identifier = "status-bell-words"
 
-  let caption: GitRunStore.Caption
+  let words: BellStore.Words
   /// The docked bar has no ring around the bell, so the words carry the spinner.
   var showsSpinner = false
 
   var body: some View {
     HStack(spacing: 6) {
-      if showsSpinner || caption.level != .working {
-        PaneStatusGlyph(indicator: caption.level.indicator, size: 10)
+      if showsSpinner || words.level != .working {
+        PaneStatusGlyph(indicator: words.level.indicator, size: 10)
       }
-      Text(caption.text)
+      Text(words.text)
         .lineLimit(1)
         .truncationMode(.middle)
         .contentTransition(.opacity)
@@ -26,8 +26,8 @@ struct GitRunCaptionView: View {
   }
 }
 
-/// The ring that turns around the floating bell while a Git run is going.
-struct GitRunRing: View {
+/// The ring that turns around the floating bell while something is running.
+struct BellRing: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {

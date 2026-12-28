@@ -149,22 +149,25 @@ public enum PaneAttentionLevel: Sendable, Equatable {
 /// What one pane asks of the user, taken from its top-ranked source. OSC 9;4 contributes none:
 /// it expires after seconds and cannot be acknowledged, so it only drives the glyph and the bar.
 public struct PaneAttentionItem: Sendable, Equatable {
-  public var paneID: PaneContentID
+  /// Nil for a notice that belongs to no pane.
+  public var paneID: PaneContentID?
   public var level: PaneAttentionLevel
   public var app: String?
   public var message: String?
   public var updatedAt: Int64
   /// For a finished record: what to acknowledge so the server drops it. Nil otherwise.
   public var ackThrough: Int64?
-  /// Set for a Git run, which sits beside whatever else its pane reports.
-  public var gitRunID: String?
+  /// Set for ibùdó's own notice, which sits beside whatever else its pane reports.
+  public var noticeID: String?
+  /// What a notice's row names when it has no pane.
+  public var place: String?
 
-  /// One pane can have its own row and a Git run's.
-  public var id: String { gitRunID ?? paneID.rawValue }
+  public var id: String { noticeID ?? paneID?.rawValue ?? "" }
 
   public init(
-    paneID: PaneContentID, level: PaneAttentionLevel, app: String? = nil, message: String? = nil,
-    updatedAt: Int64, ackThrough: Int64? = nil, gitRunID: String? = nil
+    paneID: PaneContentID? = nil, level: PaneAttentionLevel, app: String? = nil,
+    message: String? = nil, updatedAt: Int64, ackThrough: Int64? = nil, noticeID: String? = nil,
+    place: String? = nil
   ) {
     self.paneID = paneID
     self.level = level
@@ -172,7 +175,8 @@ public struct PaneAttentionItem: Sendable, Equatable {
     self.message = message
     self.updatedAt = updatedAt
     self.ackThrough = ackThrough
-    self.gitRunID = gitRunID
+    self.noticeID = noticeID
+    self.place = place
   }
 
   /// Nil when nothing in `sources` needs attention or reports work.
@@ -272,14 +276,20 @@ public struct PaneAttentionInbox: Sendable, Equatable {
   /// What the bell counts: panes that need the user or have finished.
   public var count: Int { needsYou.count + finished.count }
   public var needsYouCount: Int { needsYou.count }
-  public var hasFailure: Bool { finished.contains { $0.item.level == .finished(.failed) } }
+  public var keepsBellBright: Bool {
+    !needsYou.isEmpty || finished.contains { $0.item.level == .finished(.failed) }
+  }
   /// True when no pane needs the user, has finished or is working.
   public var isEmpty: Bool { needsYou.isEmpty && finished.isEmpty && working.isEmpty }
 
-  /// Items whose pane `locate` cannot find are dropped: the pane is gone.
+  /// Items whose pane `locate` cannot find are dropped: the pane is gone. A notice outlives it.
   public init(items: [PaneAttentionItem], locate: (PaneContentID) -> PaneAttentionLocation?) {
-    let rows = items.compactMap { item in
-      locate(item.paneID).map { Row(item: item, location: $0) }
+    let rows = items.compactMap { item -> Row? in
+      if let location = item.paneID.flatMap(locate) { return Row(item: item, location: location) }
+      guard item.noticeID != nil else { return nil }
+      let place = PaneAttentionLocation(
+        workspaceName: item.place ?? "", tabTitle: "", paneTitle: "")
+      return Row(item: item, location: place)
     }.sorted { $0.item.updatedAt > $1.item.updatedAt }
     for row in rows {
       switch row.item.level {

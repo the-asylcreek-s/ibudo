@@ -5,29 +5,45 @@ import UserNotifications
 extension ImagePasteNotificationService: GitRemoteSyncNotifying {
   nonisolated static let gitRemoteSyncCategory = "git-remote-sync"
 
-  /// Silent: the user started the operation and is watching for the result. Asks for permission the first time.
+  public func began(
+    _ title: String, repositoryID: GitRepositoryID, operationID: GitOperationID,
+    paneID: PaneContentID
+  ) {
+    var notice = redacted(
+      Self.gitNotice(title, repositoryID: repositoryID, operationID: operationID))
+    notice.paneID = paneID
+    bell.begin(notice)
+  }
+
+  public func dropped(operationID: GitOperationID) { bell.drop(Self.gitNoticeID(operationID)) }
+
+  /// Silent: the user started the operation and is watching for the result.
   public func notify(
     _ notice: GitRemoteSyncNotice, repositoryID: GitRepositoryID, operationID: GitOperationID
   ) async {
-    preparePermission(eventID: nil, record: { _, _ in })
-    _ = await permission?.value
     let redaction = SensitiveDataRedaction()
-    let title = redaction.sanitizeNotificationText(notice.title)
-    let subtitle = redaction.sanitizeNotificationText(notice.subtitle)
-    let body = redaction.sanitizeNotificationText(notice.body)
-    if notice.isFailure {
-      await alertIfBannersAreOff(
-        title: title, message: [subtitle, body].filter { !$0.isEmpty }.joined(separator: "\n"))
-    }
-    guard [.authorized, .provisional].contains(await client.authorization()) else { return }
     let content = UNMutableNotificationContent()
     content.categoryIdentifier = Self.gitRemoteSyncCategory
     content.threadIdentifier = "\(Self.gitRemoteSyncCategory)-\(repositoryID.root)"
-    content.title = title
-    content.subtitle = subtitle
-    content.body = body
-    try? await client.add(
-      UNNotificationRequest(
-        identifier: "git-remote-\(operationID.rawValue)", content: content, trigger: nil))
+    content.title = redaction.sanitizeNotificationText(notice.title)
+    content.subtitle = redaction.sanitizeNotificationText(notice.subtitle)
+    content.body = redaction.sanitizeNotificationText(notice.body)
+    let detail = notice.body.isEmpty && notice.isFailure ? notice.subtitle : notice.body
+    var finished = Self.gitNotice(
+      notice.title, repositoryID: repositoryID, operationID: operationID)
+    finished.detail = detail.isEmpty ? nil : detail
+    await deliver(finished, notice.isFailure ? .failed : .done, content: content)
+  }
+
+  private static func gitNoticeID(_ operationID: GitOperationID) -> String {
+    "git-remote-\(operationID.rawValue)"
+  }
+
+  private static func gitNotice(
+    _ title: String, repositoryID: GitRepositoryID, operationID: GitOperationID
+  ) -> BellNotice {
+    BellNotice(
+      id: gitNoticeID(operationID), subject: repositoryID.root, title: title,
+      place: (repositoryID.root as NSString).lastPathComponent)
   }
 }

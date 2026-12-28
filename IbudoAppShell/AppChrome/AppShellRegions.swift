@@ -412,15 +412,15 @@ struct StatusBarView: View {
       Spacer(minLength: 0)
 
       if let paneAttention {
-        let caption = GitRunStore.shared.caption
+        let words = BellStore.shared.words
         HStack(spacing: 6) {
-          if let caption {
-            GitRunCaptionView(caption: caption, showsSpinner: true)
+          if let words {
+            BellWordsView(words: words, showsSpinner: true)
               .transition(ChromeMotion.fade)
           }
           PaneAttentionBellButton(inbox: paneAttention.inbox(), reveal: paneAttention.reveal)
         }
-        .chromeAnimation(value: caption)
+        .chromeAnimation(value: words)
       }
 
       if let toggleComposer {

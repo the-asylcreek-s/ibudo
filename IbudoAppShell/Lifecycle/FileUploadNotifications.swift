@@ -8,25 +8,10 @@ public struct FileUploadNotificationResponse: Sendable, Equatable {
 }
 
 extension ImagePasteNotificationService {
-  public func prepareUploadPermission(eventID: String) {
-    if let permission {
-      Task { [weak self] in
-        _ = await permission.value
-        guard let self else { return }
-        let allowed = [.authorized, .provisional].contains(await client.authorization())
-        recordUploadOutcome(allowed ? "permission_allowed" : "permission_denied", eventID)
-      }
-    } else {
-      preparePermission(eventID: eventID, record: recordUploadOutcome)
-    }
-  }
-
   public func notifyUpload(
-    eventID: String, outcome: String, basename: String? = nil,
-    folder: UploadPickerCounts? = nil, alertsIfBannersAreOff: Bool = false
+    eventID: String, batchID: UUID, outcome: String, basename: String? = nil,
+    folder: UploadPickerCounts? = nil, paneID: PaneContentID? = nil
   ) async {
-    prepareUploadPermission(eventID: eventID)
-    _ = await permission?.value
     let content = UNMutableNotificationContent()
     content.categoryIdentifier = "file-upload"
     switch outcome {
@@ -53,17 +38,17 @@ extension ImagePasteNotificationService {
       if !name.isEmpty { content.body = "\(name)\n\(content.body)" }
     }
     content.userInfo = ["file_upload_event_id": eventID]
-    if alertsIfBannersAreOff {
-      await alertIfBannersAreOff(title: content.title, message: content.body)
-    }
-    guard [.authorized, .provisional].contains(await client.authorization()) else {
-      recordUploadOutcome("notification_denied", eventID)
-      return
-    }
-    do {
-      try await client.add(UNNotificationRequest(identifier: "file-upload-\(eventID)", content: content, trigger: nil))
-      recordUploadOutcome("notification_sent", eventID)
-    } catch { recordUploadOutcome("notification_failed", eventID) }
+    let bellOutcome: BellOutcome =
+      outcome == "uploaded" ? .done : outcome == "skipped" ? .refused : .failed
+    let notice = BellNotice(
+      // One row per batch for each outcome, not one per file.
+      id: "file-upload-\(eventID)", subject: "file-upload-\(batchID)-\(bellOutcome)",
+      title: content.title,
+      // The words beside the bell show a single line.
+      detail: content.body.replacingOccurrences(of: "\n", with: ": "), paneID: paneID,
+      open: { [weak self] in self?.receiveUpload(.init(eventID: eventID)) })
+    await deliver(
+      notice, bellOutcome, content: content, eventID: eventID, record: recordUploadOutcome)
   }
 
   public func bindUploadResponseHandler(_ handler: @escaping (FileUploadNotificationResponse) -> Void) {

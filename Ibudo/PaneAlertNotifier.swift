@@ -62,7 +62,8 @@ final class PaneAlertNotifier {
     store.observe(self) { [weak self] paneID, status in self?.statusChanged(paneID, status) }
     // Status applied before the notifier started must count, or its clearing would never refresh.
     counted = Set(
-      store.attentionItems.map(\.paneID).filter { Self.asksSomething(store.status(for: $0)) })
+      store.attentionItems.compactMap(\.paneID)
+        .filter { Self.asksSomething(store.status(for: $0)) })
     if !counted.isEmpty { scheduleBadgeRefresh() }
   }
 
@@ -163,6 +164,12 @@ final class PaneAlertNotifier {
 }
 
 extension IbudoRuntime {
+  /// ibùdó is the active app and its main window is on screen.
+  var isInFront: Bool {
+    guard NSApp.isActive, let window = terminalRuntimeRegistry.mainWindow else { return false }
+    return window.isVisible && !window.isMiniaturized
+  }
+
   /// Starts banners and the Dock badge for this app run. A click on a banner reveals its pane.
   func startPaneAlertNotifier() {
     let service = ImagePasteNotificationService.shared
@@ -172,10 +179,8 @@ extension IbudoRuntime {
           ?? IbudoConfig.defaults.notifications
       },
       isPaneOnScreen: { [weak self] in
-        guard let self, NSApp.isActive, let window = terminalRuntimeRegistry.mainWindow else {
-          return false
-        }
-        return window.isVisible && !window.isMiniaturized && isPaneDisplayed($0)
+        guard let self else { return false }
+        return isInFront && isPaneDisplayed($0)
       },
       locate: { [weak self] in self?.paneAttentionLocator().locate($0) },
       inboxCount: { [weak self] in self?.paneAttentionInbox().count ?? 0 },
@@ -189,8 +194,9 @@ extension IbudoRuntime {
       },
       withdraw: { ImagePasteNotificationService.removePaneStatusNotification(for: $0) })
     paneAlertNotifier = notifier
-    GitRunStore.shared.onCountChanged = { [weak notifier] in notifier?.refreshBadge() }
+    BellStore.shared.onCountChanged = { [weak notifier] in notifier?.refreshBadge() }
     remoteServers.onGraphsChanged = { [weak notifier] in notifier?.withdrawUnreachable() }
+    service.isInFront = { [weak self] in self?.isInFront == true }
     service.bindPaneStatusResponseHandler { [weak self] response in
       self?.revealPane(response.paneID)
     }

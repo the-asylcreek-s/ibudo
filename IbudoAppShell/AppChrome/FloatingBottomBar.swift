@@ -333,18 +333,18 @@ enum FloatingActionItem: Hashable {
   case bell
 
   /// Top to bottom; the last item sits next to the button. Collapsed, at most three break out:
-  /// the bell while panes need attention or a Git run is going, the composer while comments wait and
-  /// it is closed, and the open sidebar (or the pinned one when none is open). Expanded, every control
-  /// shows and the collapsed ones keep their order, with the other sidebars opening between them and
-  /// the button.
+  /// the bell while panes need attention or it has words to show, the composer while comments wait
+  /// and it is closed, and the open sidebar (or the pinned one when none is open). Expanded, every
+  /// control shows and the collapsed ones keep their order, with the other sidebars opening between
+  /// them and the button.
   static func items(
     isExpanded: Bool, sidebars: [PanelModeID], pinnedSidebar: PanelModeID?,
-    attentionCount: Int?, isGitRunning: Bool = false, hasComposer: Bool, commentCount: Int,
+    attentionCount: Int?, hasBellWords: Bool = false, hasComposer: Bool, commentCount: Int,
     isComposerVisible: Bool
   ) -> [FloatingActionItem] {
     let pinned = pinnedSidebar.flatMap { sidebars.contains($0) ? $0 : nil }
     var items: [FloatingActionItem] = []
-    if let attentionCount, isExpanded || attentionCount > 0 || isGitRunning { items.append(.bell) }
+    if let attentionCount, isExpanded || attentionCount > 0 || hasBellWords { items.append(.bell) }
     if hasComposer, isExpanded || (commentCount > 0 && !isComposerVisible) {
       items.append(.composer)
     }
@@ -375,16 +375,16 @@ private struct FloatingActionCluster: View {
 
   var body: some View {
     let inbox = content.paneAttention?.inbox()
-    let caption = inbox == nil ? nil : GitRunStore.shared.caption
+    let words = inbox == nil ? nil : BellStore.shared.words
     let shown = FloatingActionItem.items(
       isExpanded: isExpanded, sidebars: content.modes.map(\.id),
       pinnedSidebar: content.activeMode?.id ?? BottomBarPreferences.shared.pinnedSidebar,
-      attentionCount: inbox?.count, isGitRunning: caption != nil,
+      attentionCount: inbox?.count, hasBellWords: words != nil,
       hasComposer: content.toggleComposer != nil,
       commentCount: content.sourceCommentCount, isComposerVisible: content.isComposerVisible)
-    let isFaded = !isNear && caption == nil
-    // A failure keeps the bell bright until it has been seen.
-    let keepsBellBright = inbox?.hasFailure == true
+    let isFaded = !isNear && words == nil
+    // A failure or a question keeps the bell bright until it has been seen.
+    let keepsBellBright = inbox?.keepsBellBright == true
     GlassEffectContainer(spacing: IbudoTheme.scaled(10)) {
       VStack(spacing: IbudoTheme.scaled(8)) {
         ForEach(shown, id: \.self) { item in
@@ -436,12 +436,12 @@ private struct FloatingActionCluster: View {
               .transition(.identity)
           }
         }
-        if let caption, let bell = anchors[FloatingActionItem.bell.glassID] {
-          FloatingGitRunCaption(caption: caption, bell: proxy[bell.bounds])
+        if let words, let bell = anchors[FloatingActionItem.bell.glassID] {
+          FloatingBellWords(words: words, bell: proxy[bell.bounds])
             .transition(ChromeMotion.fade)
         }
       }
-      .chromeAnimation(value: caption)
+      .chromeAnimation(value: words)
     }
     .onHover(perform: clusterHover)
     .chromeAnimation(FloatingMetrics.spring, value: shown)
@@ -497,8 +497,9 @@ private struct FloatingActionCluster: View {
   }
 }
 
-/// Fades the action buttons, except the bell when it has a failure to show. A mask, because glass in a
-/// container ignores the opacity of a single button. The bell is always the top one.
+/// Fades the action buttons, except the bell when it has a failure or a question to show. A mask,
+/// because glass in a container ignores the opacity of a single button. The bell is always the top
+/// one.
 private struct FloatingFadeMask: View {
   let isFaded: Bool
   let keepsBellBright: Bool
@@ -518,8 +519,8 @@ private struct FloatingFadeMask: View {
 
 /// The ring around the bell and the words to its left. It sits above the glass like the badges, and
 /// takes no space, so the buttons never move for it.
-private struct FloatingGitRunCaption: View {
-  let caption: GitRunStore.Caption
+private struct FloatingBellWords: View {
+  let words: BellStore.Words
   let bell: CGRect
   @State private var hasBellArrived = false
 
@@ -527,12 +528,12 @@ private struct FloatingGitRunCaption: View {
     Color.clear
       .frame(width: bell.width, height: bell.height)
       .overlay {
-        if caption.level == .working {
-          GitRunRing().padding(-2).opacity(hasBellArrived ? 1 : 0)
+        if words.level == .working {
+          BellRing().padding(-2).opacity(hasBellArrived ? 1 : 0)
         }
       }
       .overlay(alignment: .trailing) {
-        GitRunCaptionView(caption: caption)
+        BellWordsView(words: words)
           .padding(.horizontal, 10)
           .frame(height: IbudoTheme.scaled(24))
           .glassEffect(.regular, in: Capsule())

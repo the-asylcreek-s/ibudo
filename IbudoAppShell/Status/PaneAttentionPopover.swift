@@ -9,7 +9,7 @@ struct PaneAttentionPopover: View {
 
   let inbox: PaneAttentionInbox
   let store: PaneStatusStore
-  let open: (PaneContentID) -> Void
+  let open: (PaneAttentionItem) -> Void
   let pointerEntered: () -> Void
   let pointerExited: () -> Void
   @State private var contentHeight: CGFloat = 0
@@ -38,8 +38,8 @@ struct PaneAttentionPopover: View {
         Divider()
         Button {
           store.requestAcknowledgement(
-            of: inbox.finished.filter { $0.item.gitRunID == nil }.map(\.item.paneID))
-          GitRunStore.shared.markSeen()
+            of: inbox.finished.filter { $0.item.noticeID == nil }.compactMap(\.item.paneID))
+          BellStore.shared.markSeen()
         } label: {
           Text("Mark finished as seen")
             .font(AppChromeStyle.labelFont(size: 11))
@@ -72,12 +72,7 @@ struct PaneAttentionPopover: View {
         .padding(.top, 6)
         .padding(.bottom, 2)
       ForEach(rows, id: \.item.id) { row in
-        PaneAttentionRowView(
-          row: row, now: now,
-          open: {
-            open(row.item.paneID)
-            if let run = row.item.gitRunID { GitRunStore.shared.markSeen(run) }
-          })
+        PaneAttentionRowView(row: row, now: now, open: { open(row.item) })
       }
     }
   }
@@ -115,8 +110,8 @@ private struct PaneAttentionRowView: View {
             Text(message)
               .font(AppChromeStyle.bodyFont(size: 11))
               .foregroundStyle(AppChromeStyle.secondaryText)
-              // A failed Git run's reason is only useful whole.
-              .lineLimit(row.item.gitRunID == nil ? 1 : 3)
+              // The reason in ibùdó's own notice is only useful whole.
+              .lineLimit(row.item.noticeID == nil ? 1 : 3)
               .multilineTextAlignment(.leading)
               .truncationMode(.tail)
           }

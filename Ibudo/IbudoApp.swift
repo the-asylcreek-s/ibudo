@@ -562,13 +562,11 @@ struct IbudoApp: App {
       LocalServerStartupView(startup: launch.localServerStartup) {
         MainWindowView(
           commandPaletteController: runtime?.commandPaletteController,
-          paneAttention: remoteWorkspaceUnavailable
-            ? nil
-            : PaneAttentionInputs(
-              inbox: {
-                runtime?.paneAttentionInbox() ?? PaneAttentionInbox(items: [], locate: { _ in nil })
-              },
-              reveal: { _ = runtime?.revealPane($0) }),
+          paneAttention: PaneAttentionInputs(
+            inbox: {
+              runtime?.paneAttentionInbox() ?? PaneAttentionInbox(items: [], locate: { _ in nil })
+            },
+            reveal: { _ = runtime?.revealPane($0) }),
           serverNotice: {
             launch.localServerStartup.map {
               LocalServerOutdatedToastOverlay(

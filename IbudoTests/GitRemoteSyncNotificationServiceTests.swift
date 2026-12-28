@@ -11,19 +11,18 @@ final class GitRemoteSyncNotificationServiceTests: XCTestCase {
     isFailure: false)
 
   private func service(
-    status: UNAuthorizationStatus = .authorized, canPresentBanner: Bool = true,
-    alerts: @escaping @MainActor (String, String) -> Void = { _, _ in }, requests: @escaping @MainActor (UNNotificationRequest) -> Void
+    status: UNAuthorizationStatus = .authorized, bell: BellStore,
+    requests: @escaping @MainActor (UNNotificationRequest) -> Void
   ) -> ImagePasteNotificationService {
     ImagePasteNotificationService(
       client: .init(
-        authorization: { status }, requestAuthorization: { false }, add: { requests($0) },
-        canPresentBanner: { canPresentBanner }),
-      presentAlert: alerts)
+        authorization: { status }, requestAuthorization: { false }, add: { requests($0) }),
+      bell: bell)
   }
 
   func testBannerIsKeyedByOperationAndGroupedByRepository() async throws {
     var requests: [UNNotificationRequest] = []
-    let service = service { requests.append($0) }
+    let service = service(bell: BellStore()) { requests.append($0) }
 
     await service.notify(notice, repositoryID: GitRepositoryID(root: "/repo"), operationID: GitOperationID("op1"))
 
@@ -39,32 +38,70 @@ final class GitRemoteSyncNotificationServiceTests: XCTestCase {
     XCTAssertNil(request.trigger)
   }
 
-  func testAFailureAlertsOnlyWhenBannersAreOff() async {
-    let failure = GitRemoteSyncNotice(
-      title: "Push failed", subtitle: "Remote operation was rejected.", body: "Pull first.",
-      isFailure: true)
-    for (status, banners, expected) in [
-      (UNAuthorizationStatus.denied, true, 1), (.authorized, false, 1), (.authorized, true, 0),
-    ] {
-      var alerts: [String] = []
-      let service = service(
-        status: status, canPresentBanner: banners, alerts: { alerts.append("\($0): \($1)") }) { _ in }
-      await service.notify(
-        failure, repositoryID: GitRepositoryID(root: "/repo"), operationID: GitOperationID("op1"))
-      XCTAssertEqual(
-        alerts,
-        Array(repeating: "Push failed: Remote operation was rejected.\nPull first.", count: expected))
-    }
-  }
-
-  func testASuccessWithoutPermissionStaysSilent() async {
+  func testASuccessWithoutPermissionPostsNothingAndKeepsARow() async {
+    let bell = BellStore()
     var requests: [UNNotificationRequest] = []
-    var alerts = 0
-    let service = service(status: .denied, alerts: { _, _ in alerts += 1 }) { requests.append($0) }
+    let service = service(status: .denied, bell: bell) { requests.append($0) }
 
     await service.notify(notice, repositoryID: GitRepositoryID(root: "/repo"), operationID: GitOperationID("op1"))
 
     XCTAssertTrue(requests.isEmpty)
-    XCTAssertEqual(alerts, 0)
+    XCTAssertEqual(bell.items.map(\.app), ["Pushed main"])
+  }
+
+  func testInFrontNothingIsAskedOrPostedAndOnlyAFailureLeavesARow() async {
+    let bell = BellStore()
+    let service = ImagePasteNotificationService(
+      client: .init(
+        authorization: {
+          XCTFail("Read the permission while in front")
+          return .notDetermined
+        },
+        requestAuthorization: {
+          XCTFail("Asked for permission while in front")
+          return false
+        },
+        add: { _ in XCTFail("Posted while in front") }),
+      bell: bell)
+    service.isInFront = { true }
+
+    await service.announce(BellNotice(id: "done", title: "Copied"), .done)
+    await service.announce(BellNotice(id: "refused", title: "Action unavailable"), .refused)
+    await service.announce(BellNotice(id: "failed", title: "Pull failed"), .failed)
+
+    XCTAssertEqual(bell.items.map(\.noticeID), ["failed"])
+  }
+
+  func testAGitResultKeepsItsPaneUntilTheNextRunOfThatRepository() async {
+    let bell = BellStore()
+    let service = service(bell: bell) { _ in }
+    let repository = GitRepositoryID(root: "/work/repo")
+
+    service.began(
+      "Pushing main…", repositoryID: repository, operationID: GitOperationID("op1"), paneID: "p1")
+    await service.notify(notice, repositoryID: repository, operationID: GitOperationID("op1"))
+
+    XCTAssertEqual(bell.items.map(\.paneID), ["p1"])
+    XCTAssertEqual(bell.items.map(\.place), ["repo"])
+    XCTAssertEqual(bell.items.map(\.level), [.finished(.done)])
+
+    service.began(
+      "Fetching origin…", repositoryID: repository, operationID: GitOperationID("op2"), paneID: "p2")
+
+    XCTAssertEqual(bell.items.map(\.noticeID), ["git-remote-op2"])
+  }
+
+  func testANotificationClickRunsTheRowsActionAndRemovesIt() async throws {
+    let bell = BellStore()
+    var requests: [UNNotificationRequest] = []
+    var opened = 0
+    let service = service(bell: bell) { requests.append($0) }
+    await service.announce(
+      BellNotice(id: "n1", title: "Download failed", open: { opened += 1 }), .failed)
+
+    service.receiveClick(try XCTUnwrap(requests.first).identifier, handled: false)
+
+    XCTAssertEqual(opened, 1)
+    XCTAssertTrue(bell.items.isEmpty)
   }
 }

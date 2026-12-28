@@ -7,7 +7,11 @@ import IbudoCore
 final class GestureFailurePresenter {
   private static let shared = GestureFailurePresenter { title, message in
     guard !LocalTerminalServer.isRunningUnderXCTest else { return }
-    Task { await ImagePasteNotificationService.shared.notifyGestureFailure(title: title, message: message) }
+    let keepsRow = title == GestureFailurePresenter.unconfirmedTitle
+    Task {
+      await ImagePasteNotificationService.shared.notifyGestureFailure(
+        title: title, message: message, keepsRow: keepsRow)
+    }
   }
 
   @TaskLocal static var override: GestureFailurePresenter?
@@ -151,8 +155,10 @@ final class GestureFailurePresenter {
     code == "cancelled" || code.hasSuffix("_cancelled") && code != "github_checkout_cancelled"
   }
 
+  private static let unconfirmedTitle = "Action not confirmed"
+
   private static func title(for code: String) -> String {
-    unconfirmed(code) == nil && code != "close_not_applied" ? "Action failed" : "Action not confirmed"
+    unconfirmed(code) == nil && code != "close_not_applied" ? "Action failed" : unconfirmedTitle
   }
 
   /// The server may still have done these, so they are not called failures.
