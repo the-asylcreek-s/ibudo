@@ -169,8 +169,7 @@ final class ForwardedWorkspacePanels {
       let result = try await Self.$actionOrigin.withValue(origin) {
         try await handler(request, context, confirmation, execute)
       }
-      // A finished action keeps its own result; only a prompt needs the panel that asked for it.
-      guard case .requiresConfirmation = result else { return result }
+      if case .succeeded = result { return result }
       return self.presentationOrigin == origin ? result : .unavailable(Self.unavailable)
     }
   }
@@ -231,7 +230,7 @@ final class ForwardedWorkspacePanels {
       let isCurrent = { @MainActor in
         self.generation == generation && self.graph?.workspaceStore.selectedWorkspaceID == workspaceID
       }
-      return await snippets.dispatch(
+      let result = await snippets.dispatch(
         request, context: context, confirmation: confirmation,
         currentTerminalTarget: { [weak self] id in
           guard isCurrent(), let graph = self?.graph,
@@ -282,6 +281,8 @@ final class ForwardedWorkspacePanels {
             }
           })
       }
+      if case .succeeded = result { return result }
+      return isCurrent() ? result : .unavailable(Self.unavailable)
     }
     return handlers
   }

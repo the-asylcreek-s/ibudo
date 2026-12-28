@@ -154,4 +154,26 @@ extension ForwardedFilesOwnershipTests {
       }
     }
   }
+
+  /// A shortcut reports only this refusal for another Mac, so the failure's own code would be silent.
+  func testAnSSHProfileActionThatFailsAfterItsServerIsLeftIsARemoteRefusal() async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))
+    ])
+    let (viewer, graph) = try await makeRuntime(owner: owner)
+    let handler = try XCTUnwrap(graph.panels.scopedHandler({ [self] request, _, _, _ in
+      try leave(.linkDrops, viewer, owner)
+      return .failed(
+        ActionDispatchFailure(
+          message: "Not confirmed.",
+          diagnostic: ActionDispatchDiagnostic(
+            actionID: request.id, domain: .ssh, severity: .error, recovery: .retryable,
+            message: "Not confirmed.", diagnosticCode: "ssh_profile_action_failed")))
+    }, for: "ssh.delete_profile"))
+
+    let result = try await handler(
+      ActionRequest(id: "ssh.delete_profile"), graph.actionContext(), .none, { $0() })
+
+    XCTAssertEqual(result, .unavailable(ForwardedWorkspacePanels.unavailable))
+  }
 }
