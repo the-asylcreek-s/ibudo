@@ -36,7 +36,8 @@ struct KeybindingRecorderSwiftPMTests {
   func aNumberedRowWantsOneOfItsNumbers() {
     var recorder = recorder(.numbered)
 
-    #expect(recorder.press(Shortcut("cmd-0"), digit: 0) == .refused("End with a number, such as ⌃1."))
+    #expect(
+      recorder.press(Shortcut("cmd-0"), digit: 0) == .refused("End with a number, such as ⌃1."))
     #expect(
       recorder.press(Shortcut("cmd-shift-!"), digit: 1)
         == .finished(.shortcut(Shortcut("cmd-shift-!"))))

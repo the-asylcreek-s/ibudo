@@ -192,10 +192,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
 
   /// A toolbar moves what does not fit into an overflow menu, so the note takes only the room left.
   @objc private func fitNote() {
-    guard let window, let sidebar = splitController?.splitView.arrangedSubviews.first else { return }
+    guard let window, let sidebar = splitController?.splitView.arrangedSubviews.first
+    else { return }
     let buttons: CGFloat = 160  // Back, Forward, Reload Files and the space around them.
-    let taken = sidebar.frame.width + buttons + titleField.frame.width
-      + undoButton.fittingSize.width + 20
+    let taken =
+      sidebar.frame.width + buttons + titleField.frame.width + undoButton.fittingSize.width + 20
     noteWidth.constant = max(0, window.frame.width - taken)
   }
 

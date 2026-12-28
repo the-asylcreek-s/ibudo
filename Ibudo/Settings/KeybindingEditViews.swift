@@ -132,7 +132,8 @@ struct KeybindingStrip: View {
       } else {
         ViewThatFits(in: .horizontal) {
           HStack(spacing: IbudoTheme.scaled(8)) {
-            message.frame(idealWidth: IbudoTheme.scaled(240), maxWidth: .infinity, alignment: .leading)
+            message.frame(
+              idealWidth: IbudoTheme.scaled(240), maxWidth: .infinity, alignment: .leading)
             answerButtons.fixedSize()
           }
           VStack(alignment: .leading, spacing: IbudoTheme.scaled(6)) {
