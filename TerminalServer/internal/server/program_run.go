@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"math"
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
@@ -33,6 +34,8 @@ type programRun struct {
 	command     string
 	closeOnQuit bool
 	state       programState
+	// signingIn is true while an SSH terminal signs in.
+	signingIn bool
 	// timer types the command when no input start mark does; never after deadline.
 	timer    *time.Timer
 	deadline time.Time
@@ -49,11 +52,20 @@ func (s *server) addPendingProgramLocked(paneID string, program hostapi.Program)
 // startPendingProgramLocked starts the run a new terminal was created for, if any.
 // Requires s.mu, before anything reads the terminal.
 func (s *server) startPendingProgramLocked(t *terminal) {
-	program, ok := s.pendingPrograms[t.id]
+	paneID := t.id
+	// A managed SSH terminal has an id of its own; its connection names the pane.
+	if t.managed != nil {
+		c := s.sshConnections[t.managed.ConnectionID]
+		if c == nil {
+			return
+		}
+		paneID = c.snapshot.PaneID
+	}
+	program, ok := s.pendingPrograms[paneID]
 	if !ok {
 		return
 	}
-	delete(s.pendingPrograms, t.id)
+	delete(s.pendingPrograms, paneID)
 	wait := programPromptWait
 	if policy, _ := loadTerminalPolicy(s.host.terminalPolicyPath); policy.ShellIntegration != nil && !*policy.ShellIntegration {
 		wait = programPlainWait
@@ -61,9 +73,14 @@ func (s *server) startPendingProgramLocked(t *terminal) {
 	if s.programWait > 0 {
 		wait = s.programWait
 	}
+	// Over SSH only a prompt mark types the command: after any wait it could land in a
+	// password or host key question.
+	if t.managed != nil {
+		wait = math.MaxInt64
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	run := &programRun{command: program.Command, closeOnQuit: program.CloseOnQuit, deadline: time.Now().Add(wait)}
+	run := &programRun{command: program.Command, closeOnQuit: program.CloseOnQuit, signingIn: t.managed != nil, deadline: time.Now().Add(wait)}
 	run.timer = time.AfterFunc(wait, func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
@@ -148,8 +165,8 @@ func (t *terminal) endProgramLocked() {
 	}
 }
 
-// noteClientInput drops a program the user typed ahead of. Once its command runs,
-// input is the command's own.
+// noteClientInput drops a program the user typed ahead of. Input that signs an SSH
+// session in does not count, and once the command runs, input is the command's own.
 func (t *terminal) noteClientInput(data []byte) {
 	// A terminal with focus reporting on sends these by itself.
 	if !t.programUnstarted.Load() || len(data) == 0 || bytes.Equal(data, []byte("\x1b[I")) || bytes.Equal(data, []byte("\x1b[O")) {
@@ -158,7 +175,7 @@ func (t *terminal) noteClientInput(data []byte) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	// The command can have started since the check above.
-	if t.program != nil && t.program.state != programRunning {
+	if t.program != nil && t.program.state != programRunning && !t.program.signingIn {
 		t.endProgramLocked()
 	}
 }

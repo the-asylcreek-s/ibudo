@@ -272,6 +272,13 @@ func (s *server) observeSSHAuthentication(ctx context.Context, c *sshConnection,
 			s.mu.Lock()
 			if c.snapshot.State == sshAuthenticating {
 				c.snapshot.State = sshConnected
+				if t := s.terminals[c.snapshot.Resource.TerminalID]; t != nil {
+					t.mu.Lock()
+					if t.program != nil {
+						t.program.signingIn = false
+					}
+					t.mu.Unlock()
+				}
 				s.sshChangedLocked(c)
 				c.startHelpers = func() { s.startSSHHelpers(ctx, c, directory) }
 				go c.startHelpers()

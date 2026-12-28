@@ -1,8 +1,10 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -60,9 +62,9 @@ func waitForProgramEnd(t *testing.T, term *terminal) {
 }
 
 // requireClosedCleanly waits for the pane to go, with its terminal reported as exited with 0.
-func requireClosedCleanly(t *testing.T, s *server, term *terminal) {
+func requireClosedCleanly(t *testing.T, s *server, paneID string, term *terminal) {
 	t.Helper()
-	waitForSession(t, s.host, "the program's pane to close", func(snapshot sessionSnapshot) bool { return exitPane(snapshot, term.id) == nil })
+	waitForSession(t, s.host, "the program's pane to close", func(snapshot sessionSnapshot) bool { return exitPane(snapshot, paneID) == nil })
 	term.mu.Lock()
 	defer term.mu.Unlock()
 	if term.exitCode == nil || *term.exitCode != 0 {
@@ -70,13 +72,13 @@ func requireClosedCleanly(t *testing.T, s *server, term *terminal) {
 	}
 }
 
-func requireStays(t *testing.T, s *server, term *terminal) {
+func requireStays(t *testing.T, s *server, paneID string, term *terminal) {
 	t.Helper()
 	term.mu.Lock()
 	// The close itself lands later, so the decision to close counts too.
 	closed := term.exited || term.closedByProgram
 	term.mu.Unlock()
-	if closed || exitPane(sessionRead(t, s.host).Snapshot, term.id) == nil {
+	if closed || exitPane(sessionRead(t, s.host).Snapshot, paneID) == nil {
 		t.Fatal("the pane closed")
 	}
 }
@@ -97,7 +99,7 @@ func waitForLine(t *testing.T, path string) string {
 func TestProgramThatExitsZeroClosesItsPane(t *testing.T) {
 	t.Parallel()
 	s, id := programPane(t, "true", true)
-	requireClosedCleanly(t, s, startProgramShell(t, s, id, fakeShell))
+	requireClosedCleanly(t, s, id, startProgramShell(t, s, id, fakeShell))
 }
 
 func TestProgramKeepsItsShell(t *testing.T) {
@@ -117,7 +119,7 @@ func TestProgramKeepsItsShell(t *testing.T) {
 			s, id := programPane(t, tc.command, tc.closeOnQuit)
 			term := startProgramShell(t, s, id, tc.script)
 			waitForProgramEnd(t, term)
-			requireStays(t, s, term)
+			requireStays(t, s, id, term)
 		})
 	}
 }
@@ -138,7 +140,7 @@ func TestProgramWithAMissedCommandEndKeepsItsPane(t *testing.T) {
 	c.send(t, request{Op: "input", Data: []byte("\r")})
 	c.output(t, "AFTER")
 	drain(c)
-	requireStays(t, s, term)
+	requireStays(t, s, id, term)
 	if !programEnded(term) {
 		t.Fatal("the program's run did not end")
 	}
@@ -174,7 +176,7 @@ func TestProgramSurvivesAFailedStart(t *testing.T) {
 		Command: &launchCommand{Kind: "direct", Arguments: []string{filepath.Join(t.TempDir(), "gone")}}}, 80, 24); err == nil {
 		t.Fatal("started a missing shell")
 	}
-	requireClosedCleanly(t, s, startProgramShell(t, s, id, fakeShell))
+	requireClosedCleanly(t, s, id, startProgramShell(t, s, id, fakeShell))
 }
 
 // What the client sends before the first prompt decides whether the program is still typed.
@@ -248,7 +250,7 @@ func TestProgramInZsh(t *testing.T) {
 	t.Parallel()
 	s, c, term := zshProgramPane(t, "true")
 	drain(c)
-	requireClosedCleanly(t, s, term)
+	requireClosedCleanly(t, s, term.id, term)
 }
 
 // A shell the command starts, here or on another host, marks its own commands.
@@ -260,8 +262,107 @@ func TestProgramIgnoresANestedShellsCommandEnd(t *testing.T) {
 	if programEnded(term) {
 		t.Fatal("a nested command end ended the program's run")
 	}
-	requireStays(t, s, term)
+	requireStays(t, s, term.id, term)
 	c.send(t, request{Op: "input", Data: []byte("\r")})
 	drain(c)
-	requireClosedCleanly(t, s, term)
+	requireClosedCleanly(t, s, term.id, term)
+}
+
+// sshProgramShell runs script as the program pane's managed SSH terminal, still signing in. The
+// script starts once a client is attached, so the client reads all of its output. signIn connects it the way the owner script reports it.
+func sshProgramShell(t *testing.T, s *server, paneID, script string) (term *terminal, c *wireClient, signIn func()) {
+	t.Helper()
+	snapshot := testSSHConnectionSnapshot()
+	snapshot.PaneID = paneID
+	ref := managedTerminalReference{snapshot.Resource.ConnectionID, snapshot.Resource.Generation}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	// Without a cwd channel no SSH helper starts after sign-in.
+	connection := &sshConnection{snapshot: snapshot, cancel: cancel}
+	s.mu.Lock()
+	s.managedLedger = map[string]*sshConnectionSnapshot{snapshot.Resource.TerminalID: snapshot}
+	s.sshConnections = map[string]*sshConnection{ref.ConnectionID: connection}
+	attached := filepath.Join(t.TempDir(), "attached")
+	command := exec.Command("/bin/sh", "-c", fmt.Sprintf(`until [ -e '%s' ]; do sleep 0.01; done; `, attached)+script)
+	term, err := s.startTerminalLocked(request{TerminalID: snapshot.Resource.TerminalID}, 80, 24, command, &ref, nil)
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = connectTest(t, s)
+	c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: term.id, Managed: &ref})
+	c.kind(t, "snapshot")
+	if err := os.WriteFile(attached, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return term, c, func() {
+		t.Helper()
+		directory := t.TempDir()
+		if err := os.WriteFile(filepath.Join(directory, "authenticated"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		go s.observeSSHAuthentication(ctx, connection, directory)
+		waitSSHState(t, s.host, ref, sshConnected)
+	}
+}
+
+// Over SSH only a mark types the command, and what the user types to sign in keeps it.
+func TestProgramOverSSHWaitsForAMarkThroughSignIn(t *testing.T) {
+	t.Parallel()
+	for name, shell := range map[string]string{
+		"input mark":   fakeShell,
+		"prompt start": strings.ReplaceAll(fakeShell, `\033]133;B\007`, ""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, id := programPane(t, "true", true)
+			// A local shell without a mark gets the command after this long.
+			s.programWait = 20 * time.Millisecond
+			out := filepath.Join(t.TempDir(), "answer")
+			term, c, _ := sshProgramShell(t, s, id, fmt.Sprintf(`echo ASKED; IFS= read -r answer; echo "$answer" > '%s'; `, out)+shell)
+			c.output(t, "ASKED")
+			time.Sleep(5 * s.programWait)
+			c.send(t, request{Op: "input", Data: []byte("secret\r")})
+			drain(c)
+			if got := waitForLine(t, out); got != "secret" {
+				t.Fatalf("the sign-in question read %q", got)
+			}
+			requireClosedCleanly(t, s, id, term)
+		})
+	}
+}
+
+func TestProgramOverSSHIsDroppedByInputAfterSignIn(t *testing.T) {
+	t.Parallel()
+	s, id := programPane(t, "true", true)
+	dir := t.TempDir()
+	gate, out := filepath.Join(dir, "gate"), filepath.Join(dir, "line")
+	_, c, signIn := sshProgramShell(t, s, id, fmt.Sprintf(`until [ -e '%s' ]; do sleep 0.01; done; `, gate)+fakePrompt+
+		fmt.Sprintf(`; IFS= read -r line; IFS= read -r next; printf '%%s,%%s\n' "$line" "$next" > '%s'; read -r hold`, out))
+	signIn()
+	c.send(t, request{Op: "input", InputID: "early", Data: []byte("x\r")})
+	c.kind(t, "inputAck")
+	if err := os.WriteFile(gate, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c.output(t, "$ ")
+	c.send(t, request{Op: "input", Data: []byte("END\r")})
+	drain(c)
+	if got := waitForLine(t, out); got != "x,END" {
+		t.Fatalf("the shell read %q, want \"x,END\"", got)
+	}
+}
+
+// The foreground check cannot tell a shell on the host from the pane's own, so its prompt ends the run.
+func TestProgramOverSSHKeepsItsPaneAfterANestedPrompt(t *testing.T) {
+	t.Parallel()
+	s, id := programPane(t, "true", true)
+	term, c, _ := sshProgramShell(t, s, id, fakePrompt+`; IFS= read -r line; printf '\033]133;C\007'; `+fakePrompt+
+		`; printf '\033]133;D;0\007'; echo AFTER; read -r hold`)
+	c.output(t, "AFTER")
+	drain(c)
+	requireStays(t, s, id, term)
+	if !programEnded(term) {
+		t.Fatal("the program's run did not end")
+	}
 }

@@ -52,7 +52,7 @@ type sessionEffect struct {
 	reveal *sessionReveal
 	// afterCommit runs under sessionMu once the write is committed and before
 	// its batch is recorded, so what it starts exists before any Mac sees the
-	// rows. It takes owner.mu itself, so the operation must not set readsTerminals.
+	// rows. owner.mu is released by then, so it can take it itself.
 	afterCommit func()
 }
 
@@ -297,6 +297,7 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 				h.owner.addPendingProgramLocked(effect.created["paneID"], *effect.program)
 			}
 			for _, pane := range effect.removedPanes {
+				delete(h.owner.pendingPrograms, pane.ID)
 				if pane.Kind != "terminal" {
 					continue
 				}
