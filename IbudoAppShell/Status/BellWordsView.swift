@@ -46,24 +46,6 @@ struct BellWordsBubble: View {
   }
 }
 
-/// The content's own width up to `maximum`, or less where there is less room. `frame(maxWidth:)`
-/// would take all of it from the tab strip.
-struct BellWordsWidthCap: Layout {
-  let maximum: CGFloat
-
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    guard let content = subviews.first else { return .zero }
-    let width = min(content.sizeThatFits(.unspecified).width, maximum, proposal.width ?? maximum)
-    return content.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
-  }
-
-  func placeSubviews(
-    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-  ) {
-    subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
-  }
-}
-
 /// The ring that turns around the floating bell while something is running.
 struct BellRing: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion

@@ -415,7 +415,7 @@ struct StatusBarView: View {
       if let paneAttention {
         HStack(spacing: 6) {
           if let words, !words.wraps {
-            BellWordsWidthCap(maximum: BellWordsView.maxWidth) {
+            CappedWidth(maximum: BellWordsView.maxWidth, shrinks: true) {
               BellWordsView(words: words, showsSpinner: true)
             }
             .transition(ChromeMotion.fade)
