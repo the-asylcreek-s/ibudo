@@ -103,8 +103,20 @@ struct KeybindingSearchSwiftPMTests {
     let actions = edits.sections(filter: .withKeybinding, search: "").flatMap(\.actions)
 
     #expect(actions.map(\.rows.count) == [2, 1, 1, 1])
-    // A sent key is another row under Send keys, not another keybinding here.
-    #expect(actions.map(\.takesAnother) == [true, true, false, false])
+  }
+
+  @Test
+  func onlyAnActionThatWorksTakesAnotherKeybinding() throws {
+    let edits = try edits([
+      Self.reload, Self.send, Self.entry("cmd-e", "no.such"),
+      // Neither works, wherever they are.
+      Self.entry("cmd-j", "no.such_either", in: .settings),
+      Self.entry("cmd-k", "pane.split_down", in: .settings),
+    ])
+    let actions = edits.sections(filter: .all, search: "").flatMap(\.actions)
+
+    let taking = actions.filter(\.takesAnother).map { $0.rows[0].actionID }
+    #expect(taking == ["pane.split_down", "browser.reload"])
   }
 
   @Test
@@ -137,8 +149,12 @@ struct KeybindingSearchSwiftPMTests {
   {
     let registry = try ActionRegistry.builtIns()
     let keymap = IbudoKeymap(bindingEntries: entries)
+    let map = EffectiveShortcutMap.build(
+      keymap: keymap, configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("ctrl-.")),
+      registry: registry)
     return KeybindingEdits(
-      list: KeybindingList(keymap: keymap, registry: registry), keymap: keymap,
+      list: KeybindingList(keymap: keymap, registry: registry, diagnostics: map.diagnostics),
+      keymap: keymap,
       defaults: IbudoKeymap(bindingEntries: defaults), registry: registry,
       leader: Shortcut("ctrl-."))
   }

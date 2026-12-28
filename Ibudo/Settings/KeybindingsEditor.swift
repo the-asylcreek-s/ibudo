@@ -76,6 +76,11 @@ final class KeybindingsEditor {
       leader: leader ?? IbudoConfig.defaults.keymap.leader)
   }
 
+  /// The open row's action, or the open row itself when it has none.
+  var openActionID: String? {
+    (draft?.id ?? openID).flatMap { edits?.actionID(with: $0) } ?? openID
+  }
+
   var leaderKey: Shortcut { configuration.current.config.keymap.leader }
   var isBroken: Bool { configuration.isNotLoaded(.keymap) }
 

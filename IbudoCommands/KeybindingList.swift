@@ -278,10 +278,6 @@ public struct KeybindingList: Sendable {
       entries[slot].map { Self.title(of: $0, registry: registry) } ?? actionID.rawValue
     }
 
-    for entry in live
-    where entry.slot.context == .settings || entry.slot.context == .commandPalette {
-      mark(entry.slot, .deadPlace(entry.slot.context))
-    }
     for diagnostic in diagnostics {
       let found: (Slot, KeybindingProblem)? =
         switch diagnostic {
@@ -303,6 +299,10 @@ public struct KeybindingList: Sendable {
         entries[slot]?.actionID == registry.canonicalID(for: diagnostic.actionID)
       else { continue }
       mark(slot, problem)
+    }
+    for entry in live
+    where entry.slot.context == .settings || entry.slot.context == .commandPalette {
+      mark(entry.slot, .deadPlace(entry.slot.context))
     }
     for conflict in conflicts {
       switch conflict {

@@ -57,8 +57,9 @@ struct SettingsRootView: View {
         if reveals { proxy.scrollTo(SettingsNavigationModel.themesAnchor, anchor: .top) }
       }
       // Without an anchor, a row that already shows stays where it is.
-      .onChange(of: editor.openID) { _, id in
-        if let id, listRouting != nil { proxy.scrollTo(id) }
+      .onChange(of: editor.openID) { _, _ in
+        // A lazy list only finds what is not drawn yet by the ID of its own items, the actions.
+        if let id = editor.openActionID, listRouting != nil { proxy.scrollTo(id) }
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
   }

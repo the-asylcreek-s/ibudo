@@ -413,18 +413,16 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     XCTAssertEqual(editor.open?.message?.hasPrefix("The source file is missing."), true)
   }
 
-  func testARowOpenedOffScreenComesIntoViewAfterTheScrollBarWasDragged() async throws {
-    try await open(search: "", filter: .withKeybinding)
-    let scrollView = try XCTUnwrap(listScrollView(in: try XCTUnwrap(window.contentView)))
-    // A scroll bar moves the clip view itself, without a scroll event.
-    scrollView.contentView.scroll(to: NSPoint(x: 0, y: 1500))
-    scrollView.reflectScrolledClipView(scrollView.contentView)
-    try await waitUntil { self.element("keybinding.\(Self.newTab)") == nil }
+  func testAnActionsFirstLineOpenedOffScreenComesIntoView() async throws {
+    try await assertComesIntoView { $0.record(Self.newTab) }
+  }
 
-    editor.record(Self.newTab)
+  func testAnActionsSecondLineOpenedOffScreenComesIntoView() async throws {
+    try await assertComesIntoView { $0.record("workspace_tab.create|Workspace|cmd-e") }
+  }
 
-    try await waitUntil { self.isInView("keybinding.strip.cancel", of: scrollView) }
-    XCTAssertNotNil(element("keybinding.\(Self.newTab)"))
+  func testALineAddedOffScreenComesIntoView() async throws {
+    try await assertComesIntoView { $0.addAnother(Self.newTab, in: .pane) }
   }
 
   /// SwiftUI can redraw a row while `openID` is being set, so it has to hear about the change again.
@@ -440,6 +438,22 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
   }
 
   // MARK: - Helpers
+
+  private func assertComesIntoView(_ open: (KeybindingsEditor) -> Void) async throws {
+    try await self.open(
+      search: "", filter: .withKeybinding,
+      keymap: #"[{"context": "Workspace", "bindings": {"cmd-e": "workspace_tab.create"}}]"#)
+    let scrollView = try XCTUnwrap(listScrollView(in: try XCTUnwrap(window.contentView)))
+    // A scroll bar moves the clip view itself, without a scroll event.
+    scrollView.contentView.scroll(to: NSPoint(x: 0, y: 1500))
+    scrollView.reflectScrolledClipView(scrollView.contentView)
+    try await waitUntil { self.element("keybinding.\(Self.newTab)") == nil }
+
+    open(editor)
+
+    try await waitUntil { self.isInView("keybinding.strip.cancel", of: scrollView) }
+    XCTAssertNotNil(element("keybinding.\(try XCTUnwrap(editor.openID))"))
+  }
 
   private func isInView(_ identifier: String, of scrollView: NSScrollView) -> Bool {
     guard let frame = element(identifier)?.accessibilityFrame?() else { return false }

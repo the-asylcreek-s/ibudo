@@ -68,6 +68,11 @@ extension KeybindingEdits {
   /// The row that adds a send key. The page draws it under the ones there are.
   public static let addSendKeyRowID = "input.send_key|add"
 
+  /// The action that has the row.
+  public func actionID(with rowID: KeybindingRow.ID) -> KeybindingAction.ID? {
+    KeybindingAction.grouping(list.rows).first { $0.rows.contains { $0.id == rowID } }?.id
+  }
+
   /// What the page shows. An action shows with all its keybindings when one of them is asked for,
   /// or is in `kept`.
   public func sections(
