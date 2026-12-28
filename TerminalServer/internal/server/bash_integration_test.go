@@ -303,7 +303,7 @@ func TestBashIntegrationKeepsUserPromptHooks(t *testing.T) {
 		{"string that rebuilds PS1", `PROMPT_COMMAND='PS1="dyn> "'`, []string{"echo RUN"},
 			[]string{prompt, "\x1b]133;P;k=i\adyn> \x1b]133;B\a", "\x1b]133;A;redraw=1\a\x1b]133;C\aRUN\r\n"}, ""},
 		{"array", `PROMPT_COMMAND=('echo ONE' 'echo TWO')`, []string{"true"}, []string{"ONE\r\nTWO\r\n", prompt}, ""},
-		{"exit status", `PROMPT_COMMAND='echo "LAST=$?"'`, []string{"(exit 3)"}, []string{"LAST=3", "\x1b]133;D\a"}, ""},
+		{"exit status", `PROMPT_COMMAND='echo "LAST=$?"'`, []string{"(exit 3)"}, []string{"LAST=3", "\x1b]133;D;3\a"}, ""},
 		{"startup status", "false", []string{"echo FIRST=$?"}, []string{"FIRST=1"}, ""},
 		{"command timer", "trap 'count=$((count + 1))' DEBUG\nPROMPT_COMMAND='count=0'", []string{"echo COUNT=$count"},
 			[]string{"COUNT=1\r"}, ""},
