@@ -105,6 +105,11 @@ public final class BellStore {
     onCountChanged?()
   }
 
+  /// Words with no row, for what already has its own.
+  func say(_ text: String, level: PaneAttentionLevel) {
+    showResult(Words(level: level, text: text), for: .seconds(4))
+  }
+
   func drop(_ id: String) {
     entries.removeAll { $0.notice.id == id }
   }

@@ -137,7 +137,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .previewMarkdown: "Open Markdown as"
     case .showAuthorPhotos: "Show author photos"
     case .terminalLinkDestination: "Open terminal links in"
-    case .notificationsEnabled: "Show notifications"
+    case .notificationsEnabled: "macOS notifications"
     case .notificationSound: "Play a sound"
     case .dockBadge: "Count on the Dock icon"
     case .nvimDiscovery: "Detect Neovim"
@@ -198,9 +198,11 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .previewMarkdown: "How Markdown files look when a preview opens."
     case .showAuthorPhotos: "Show GitHub photos beside commits."
     case .terminalLinkDestination: "Where web links clicked in a terminal open."
-    case .notificationsEnabled: "Tell you when a pane you can't see needs attention or finishes."
-    case .notificationSound: "Play a sound with each pane notification."
-    case .dockBadge: "Show how many panes need attention or have finished."
+    case .notificationsEnabled:
+      "Send a macOS notification when a pane needs you or finishes while ibùdó isn't in front. In front, the bell shows it."
+    case .notificationSound:
+      "Play a sound when a pane you can't see needs you or finishes, whether the bell or macOS tells you."
+    case .dockBadge: "Show the bell's number on the Dock icon: what needs you or has finished."
     case .nvimDiscovery: "Find Neovim running in a pane without any setup."
     case .tmuxDiscovery: "Find tmux running in a pane. Also needed for Neovim inside tmux."
     }

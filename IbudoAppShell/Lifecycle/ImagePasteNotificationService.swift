@@ -153,6 +153,13 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     await deliver(notice, outcome)
   }
 
+  /// Words beside the bell with no row, for what already has its own.
+  public func say(_ text: String, level: PaneAttentionLevel) {
+    let text = SensitiveDataRedaction().sanitizeNotificationText(text)
+    bell.say(text, level: level)
+    AccessibilityNotification.Announcement(text).post()
+  }
+
   /// `content` replaces the plain banner made from the notice, and `keepsRow` keeps a row even
   /// for something seen as it happened.
   func deliver(
@@ -309,9 +316,9 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
   public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
     willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-    // Still reached while ibùdó is active with its window minimized.
-    // Only pane banners set a sound.
-    completionHandler([.banner, .list, .sound])
+    // Reached while ibùdó is active: with its window minimized, or for a pane's sound in front.
+    // Only pane notifications set a sound.
+    completionHandler(Self.paneStatusPresentation(notification.request.content))
   }
 
   public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
