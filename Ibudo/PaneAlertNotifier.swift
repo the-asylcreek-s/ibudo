@@ -227,6 +227,9 @@ extension IbudoRuntime {
     }
     remoteServers.onGraphsChanged = { [weak notifier] in notifier?.withdrawUnreachable() }
     service.isInFront = { [weak self] in self?.isInFront == true }
+    remoteServers.notices = service
+    remoteServers.showServerSettings = { [weak self] in self?.openSettings(showsServers: true) }
+    fileSearchRuntimeStore.notices = service
     service.bindPaneStatusResponseHandler { [weak self] response in
       self?.revealPane(response.paneID)
     }
