@@ -33,6 +33,16 @@ public struct WorkspaceTabRecord: Equatable, Sendable, Identifiable {
     }
   }
 
+  /// Maximize follows focus inside its slot and ends when focus leaves the slot, so the keyboard
+  /// never goes to a pane that is not on screen.
+  mutating func syncMaximizedPaneToFocus() {
+    guard let maximizedPaneContentID, let focusedPaneID = focusState.selectedPaneContentID else {
+      return
+    }
+    self.maximizedPaneContentID =
+      layoutState.sharesSlot(maximizedPaneContentID, focusedPaneID) ? focusedPaneID : nil
+  }
+
   public init(
     id: WorkspaceTabID,
     displayIndex: Int,

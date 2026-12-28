@@ -73,6 +73,57 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(graph.paneHasKeyboardFocus("other-terminal", in: "files-tab"))
   }
 
+  func testTheKeyboardStaysOnScreenWhenAForwardedPaneIsMaximized() async throws {
+    let (viewer, graph) = try await makeRuntime(owner: try twoPaneOwner())
+    let surface = try XCTUnwrap(graph.selectedSurface())
+    let maximize = ActionRequest(
+      id: "pane.toggle_maximize",
+      payload: ["workspace_tab_id": .string("files-tab"), "pane_id": .string("files-terminal")])
+    _ = graph.dispatch(maximize)
+    XCTAssertTrue(surface.controller.isSplitZoomed)
+    XCTAssertFalse(viewer.isPaneDisplayed("other-terminal"))
+
+    guard case .succeeded = viewer.revealPane("other-terminal") else {
+      return XCTFail("Expected the hidden pane to be revealed")
+    }
+
+    XCTAssertFalse(surface.controller.isSplitZoomed)
+    XCTAssertTrue(viewer.isPaneDisplayed("other-terminal"))
+    XCTAssertTrue(graph.paneHasKeyboardFocus("other-terminal", in: "files-tab"))
+
+    _ = graph.dispatch(maximize)
+    XCTAssertTrue(surface.controller.isSplitZoomed)
+    XCTAssertTrue(viewer.isPaneDisplayed("files-terminal"))
+    XCTAssertTrue(graph.paneHasKeyboardFocus("files-terminal", in: "files-tab"))
+  }
+
+  func testMaximizingALocalPaneSucceedsWhileAForwardedWorkspaceIsDisplayed() async throws {
+    let (viewer, graph) = try await makeRuntime(owner: try twoPaneOwner())
+    let tabs = viewer.workspaceTabStore
+    let first = try XCTUnwrap(tabs.selectedTab?.focusState.selectedPaneContentID)
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: tabs, bonsplitSurfaceRegistry: viewer.bonsplitWorkspaceTabSurfaceRegistry)
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let second = try XCTUnwrap(tabs.splitTestPane(from: first, surface: surface))
+    XCTAssertEqual(surface.performFocus(paneContentID: first), .succeeded)
+
+    let result = RemoteServersRuntime.$actionTarget.withValue(.local) {
+      viewer.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "pane.toggle_maximize",
+          payload: [
+            "workspace_tab_id": .string(tabs.selectedTabID.rawValue),
+            "pane_id": .string(second.rawValue),
+          ]),
+        context: tabs.actionContext(tabID: tabs.selectedTabID, focusedWindowID: "main-window"))
+    }
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.toggle_maximize")))
+    XCTAssertEqual(tabs.selectedTab?.maximizedPaneContentID, second)
+    XCTAssertEqual(tabs.selectedTab?.focusState.selectedPaneContentID, second)
+    XCTAssertTrue(viewer.remoteServers.activeGraph === graph)
+  }
+
   func testOnlyPanesOfTheDisplayedServerAndTabAreDisplayed() async throws {
     let (viewer, graph) = try await makeRuntime(owner: try twoPaneOwner())
     let localTabs = viewer.workspaceTabStore

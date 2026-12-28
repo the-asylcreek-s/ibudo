@@ -206,6 +206,7 @@ func (s *server) setSSHFallbackCWD(ref managedTerminalReference, helper *sshHelp
 	helperSnapshot := *c.snapshot.Helper
 	helperSnapshot.FallbackCWD = cwd
 	c.snapshot.Helper = &helperSnapshot
+	s.recordSSHFolderLocked(c)
 	if s.host != nil {
 		s.host.invalidate(hostapi.DomainSSHConnections)
 	}
