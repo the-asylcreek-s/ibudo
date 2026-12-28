@@ -58,7 +58,7 @@ final class GitPanelNativeDiffListExpansionTests: XCTestCase {
     try await waitUntil { second.expanded == ["a"] && second.files["a"]?.first != nil }
   }
 
-  func testExpansionSurvivesFocusRoundTripToOtherRepositoryAndFolder() async throws {
+  func testExpansionSurvivesFocusRoundTripToOtherRepository() async throws {
     let state = GitSidebarDiffState()
     let host = mount(view(state, root: "/repo", stored: nil))
     try await waitUntil { self.recorder.reloads.last == "/repo|/repo" }
@@ -72,13 +72,6 @@ final class GitPanelNativeDiffListExpansionTests: XCTestCase {
     host.rootView = view(state, root: "/repo", stored: ["a"])
     try await waitUntil { self.recorder.reloads.last == "/repo|/repo" && state.expanded == ["a"] }
 
-    host.rootView = view(state, root: "/repo", cwd: "/repo/sub", stored: ["a"])
-    try await waitUntil { self.recorder.reloads.last == "/repo|/repo/sub" }
-    XCTAssertEqual(state.expanded, ["a"])
-
-    host.rootView = view(state, root: "/repo", stored: ["a"])
-    try await waitUntil { self.recorder.reloads.last == "/repo|/repo" }
-    XCTAssertEqual(state.expanded, ["a"])
     let written = recorder.expansions.count
     host.rootView = view(state, root: "/repo", stored: ["a"], refreshFailed: true)
     try await waitUntil { state.expanded.isEmpty }
@@ -131,21 +124,41 @@ final class GitPanelNativeDiffListExpansionTests: XCTestCase {
     return host
   }
 
-  private func view(_ state: GitSidebarDiffState, root: String, cwd: String? = nil, stored: Set<String>?,
+  /// Each repository has its own state, so showing another one swaps the state under the same list.
+  func testAnotherRepositorysStateIsNotStoredAsThisOnesExpansion() async throws {
+    let first = GitSidebarDiffState()
+    let second = GitSidebarDiffState()
+    let host = mount(view(first, root: "/repo", stored: nil))
+    try await waitUntil { self.recorder.reloads.last == "/repo|/repo" }
+    first.toggle("a", fileCount: 2, provider: provider)
+    try await waitUntil { self.recorder.expansions.last == ["a"] }
+    let written = recorder.expansions.count
+
+    host.rootView = view(second, root: "/other", stored: nil)
+    try await waitUntil { self.recorder.reloads.last == "/other|/other" }
+    host.rootView = view(first, root: "/repo", stored: ["a"])
+    try await waitUntil { self.recorder.reloads.last == "/repo|/repo" }
+
+    XCTAssertEqual(first.expanded, ["a"])
+    XCTAssertEqual(recorder.expansions.count, written)
+  }
+
+  private func view(_ state: GitSidebarDiffState, root: String, stored: Set<String>?,
     refreshFailed: Bool = false, hasFileList: Bool = true, log: GitContentChangeLog? = nil) -> GitPanelNativeDiffList {
-    var context = context(root: root, cwd: cwd ?? root, hasFileList: hasFileList)
+    var context = context(root: root, hasFileList: hasFileList)
     context.contentChanges = log
     let model = GitPanelModel(
       state: refreshFailed ? .refreshFailed(context: context, reason: .refreshFailed) : .resolved(context),
       transient: GitPanelTransientState(selectedTab: .diff, expandedNodeIDs: stored))
     let recorder = recorder
-    return GitPanelNativeDiffList(model: model, preview: state, showsFileTree: .constant(false),
+    return GitPanelNativeDiffList(model: model, preview: state, captured: GitSidebarCapturedDiffState(),
+      showsFileTree: .constant(false),
       context: refreshFailed ? nil : context, provider: provider,
       dispatch: { .succeeded(ActionDispatchReceipt(actionID: $0.id)) },
       updateInteraction: { recorder.interactions.append($0) })
   }
 
-  private func context(root: String, cwd: String, hasFileList: Bool) -> GitFocusedRepoContext {
+  private func context(root: String, hasFileList: Bool) -> GitFocusedRepoContext {
     let repositoryID = GitRepositoryID(root: root)
     let files = ["a", "b"].map {
       GitChangedFile(path: $0, status: .modified, unstagedState: .modified, bucket: .unstaged)
@@ -155,7 +168,7 @@ final class GitPanelNativeDiffListExpansionTests: XCTestCase {
       workingTree: GitWorkingTreeSnapshot(statusBuckets: [.unstaged], changedFiles: files),
       availability: GitRepositoryAvailability(state: .available))
     return GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab",
-      sourcePaneContentID: "pane", sourcePaneTitle: "Terminal", sourcePaneIndex: 0, localCWD: cwd,
+      sourcePaneContentID: "pane", sourcePaneTitle: "Terminal", sourcePaneIndex: 0, localCWD: root,
       cwdSource: .shellReported, repositoryID: repositoryID, repoRoot: root, pathKind: .directory,
       snapshot: hasFileList ? snapshot : nil, resolvedAt: Date(timeIntervalSince1970: 1), requestID: GitRequestID("request"),
       contextGeneration: 1)

@@ -129,8 +129,11 @@ extension ForwardedFilesOwnershipTests {
     viewer.remoteServers.apply(
       try makeListing(owner, id: row.id, socketPath: "/fixture/reconnected.sock"),
       identity: .init(serverID: "viewer", epoch: "viewer-run"))
-    try await waitForFiles { viewer.remoteServers.activeGraph.map { $0 !== graph } == true }
+    try await waitForFiles {
+      viewer.remoteServers.connectedGraph(for: owner.identity.serverID) != nil
+    }
     let reconnected = try XCTUnwrap(viewer.remoteServers.activeGraph)
+    XCTAssertTrue(reconnected === graph)
     XCTAssertEqual(composerDraft(reconnected.workspaceStore).bodyText, "next draft")
     XCTAssertTrue(reconnected.composerCommentObserver?.isRemoving(from: tabID) == true)
     try await owner.waitForComposer { $0.composerRemovals.count == 2 }
@@ -379,6 +382,31 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(AppShellComposerModel(projection: readyProjection).canSend)
     XCTAssertEqual(
       viewer.actionDispatcher.availability(request, context: graph.actionContext()), .available)
+  }
+
+  func testAnOfflineForwardedComposerKeepsItsCommentsAndTakesTheKeyboard() async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", .init(rows: try SessionRestoreFixture.validTwoTabRows()))
+    ])
+    let (_, graph) = try await makeRuntime(owner: owner, methods: ServerComposerService.methods)
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let comment = try composerComment(id: "shared", text: "Owner comment")
+    try await SharedComposerComments(service: composerService(owner)).add(comment, tabID: tabID)
+    try await waitForFiles { self.composerDraft(graph.workspaceStore).sourceComments == [comment] }
+
+    graph.suspend()
+
+    let projection = try XCTUnwrap(graph.composerProjection(for: tabID))
+    XCTAssertEqual(projection.composerDraft.sourceComments, [comment])
+    XCTAssertTrue(projection.commentsReady)
+    let model = AppShellComposerModel(projection: projection)
+    XCTAssertFalse(model.canSend)
+    XCTAssertEqual(model.targetDetail, "Remote server offline.")
+    graph.claimComposerFocus(in: tabID)
+    XCTAssertTrue(graph.actionContext().composerFocused)
+    XCTAssertTrue(graph.showsContent(for: "composer.toggle"))
+    graph.removeComposerSourceComments([comment.id], tabID: tabID)
+    XCTAssertEqual(graph.composerCommentObserver?.isRemoving(from: tabID), false)
   }
 
   func testForwardedComposerAppliesOwnerCommentEditKeepingIDAndPosition() async throws {

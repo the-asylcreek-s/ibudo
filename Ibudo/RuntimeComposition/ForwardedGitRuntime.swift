@@ -30,9 +30,12 @@ final class ForwardedGitRuntime {
   private var reconcileTask: Task<Void, Never>?
   private var needsReconcile = false
   private var active = true
-  private var isCurrent: Bool { active && graph?.ownsDisplayedGit() == true }
+  private var paused = false
+  /// Moves on with each pause, so work begun before one can tell.
+  private(set) var generation = 0
+  private var isCurrent: Bool { active && !paused && graph?.ownsDisplayedGit() == true }
 
-  private lazy var assembly = GitRuntimeComposition.makeWorkspaceAssembly(
+  lazy var assembly = GitRuntimeComposition.makeWorkspaceAssembly(
     server: server, gitCommandRunner: ServerGitCommandRunner(server: server),
     workspaceStore: { [workspaceStore] in workspaceStore },
     traceRecorder: trace, terminalRegistry: terminalRegistry,
@@ -84,7 +87,50 @@ final class ForwardedGitRuntime {
   }
 
   func reconcileDiffPanes() {
-    if diffCreated { diff.scheduleReconcile() }
+    if diffCreated, isCurrent { diff.scheduleReconcile() }
+  }
+
+  /// Stops polling, watching and GitHub and keeps the models. A second call changes nothing.
+  func pause() {
+    guard !paused else { return }
+    paused = true
+    generation += 1
+    needsReconcile = false
+    // Left to finish rather than cancelled: a cancelled read would put an error over the panel.
+    reconcileTask = nil
+    github?.invalidate()
+    github = nil
+    branchModal.invalidateIfNeeded()
+    coordinator.pause()
+  }
+
+  /// The server is gone. `pause()` alone lets queued writes finish, and these would reach it again.
+  func disconnect() {
+    pause()
+    for model in store.models.values { model.holdDisconnected(showsError: false) }
+    Task { await assembly.operationQueue.cancelAll() }
+  }
+
+  func resume() {
+    guard paused else { return }
+    paused = false
+    startGitHub()
+    scheduleReconcile()
+    // Changes that arrived while hidden reached no diff pane.
+    if diffCreated {
+      diff.rereadCapturedDiffs()
+      diff.scheduleReconcile()
+    }
+  }
+
+  private func startGitHub() {
+    guard let graph, ForwardedGitHubRuntime.supportsReads(graph.handshake) else { return }
+    github = ForwardedGitHubRuntime(
+      graph: graph, server: server, store: store, runner: assembly.commandRunner,
+      queue: assembly.operationQueue, trace: trace,
+      sshBackend: { [executions = assembly.executions] in
+        await executions.githubBackend(for: $0)
+      })
   }
 
   lazy var diff: DiffRuntimeCoordinator = {
@@ -132,6 +178,7 @@ final class ForwardedGitRuntime {
   private func dispatchFromDiffPane(_ request: ActionRequest) -> ActionDispatchResult {
     guard let graph, isCurrent else { return .unavailable(ForwardedWorkspaceGraph.gitUnavailable) }
     let context = graph.actionContext()
+    let generation = generation
     guard ActionDispatcher(registry: graph.actionRegistry).requiresAsyncDispatch(request) else {
       return graph.dispatch(request, context: context)
     }
@@ -141,7 +188,8 @@ final class ForwardedGitRuntime {
         var result = try await graph.dispatchAsync(request, context: context)
         guard self?.isCurrent == true else { return }
         if case .requiresConfirmation(let prompt) = result {
-          guard RuntimeLaunchBootstrap.confirmAction(prompt) else { return }
+          guard RuntimeLaunchBootstrap.confirmAction(prompt), self?.generation == generation
+          else { return }
           result = try await graph.dispatchAsync(
             request, context: context, confirmation: .confirmed(prompt.id))
         }
@@ -189,14 +237,7 @@ final class ForwardedGitRuntime {
           watchNoise: { @MainActor [weak graph] in graph?.filesSettings.noise ?? [] })
       }
     }
-    if ForwardedGitHubRuntime.supportsReads(graph.handshake) {
-      github = ForwardedGitHubRuntime(
-        graph: graph, server: server, store: store, runner: assembly.commandRunner,
-        queue: assembly.operationQueue, trace: trace,
-        sshBackend: { [executions = assembly.executions] in
-          await executions.githubBackend(for: $0)
-        })
-    }
+    startGitHub()
     coordinator.reconcileWhenRepositoryGone { [weak self] in
       if self?.isCurrent == true { self?.scheduleReconcile() }
     }
@@ -249,13 +290,15 @@ final class ForwardedGitRuntime {
   func scheduleReconcile() {
     needsReconcile = true
     guard reconcileTask == nil else { return }
+    let generation = generation
     reconcileTask = Task { [weak self] in
       guard let self else { return }
-      while active && needsReconcile {
+      // A pause hands the next reconcile to a new task.
+      while active && needsReconcile && generation == self.generation {
         needsReconcile = false
         await reconcile()
       }
-      reconcileTask = nil
+      if generation == self.generation { reconcileTask = nil }
     }
   }
 
@@ -272,6 +315,7 @@ final class ForwardedGitRuntime {
     guard let graph, isCurrent, !Task.isCancelled else { return }
     await coordinator.reconcileFocusedRepoRuntime(context: graph.actionContext())
     guard isCurrent, !Task.isCancelled else { return }
+    if diffCreated { diff.readMissedCapturedDiffs() }
     coordinator.scheduleRepositoryRecheck(context: graph.actionContext()) { [weak self] in
       await self?.reconcile()
     }

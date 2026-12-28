@@ -409,8 +409,9 @@ enum GitRuntimeComposition {
       },
       sharedRefreshBridge: diffRefreshBridge,
       reconcileSharedDemands: { demands, catchUp in
+        // A hidden pane may never have been told it disappeared.
         await coordinatorReference.coordinator?.reconcileDiffPaneDemands(
-          demands,
+          isCurrent() ? demands : [],
           catchUp: catchUp
         )
       },

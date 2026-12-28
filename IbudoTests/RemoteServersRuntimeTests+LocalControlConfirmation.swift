@@ -25,7 +25,7 @@ extension RemoteServersRuntimeTests {
     XCTAssertEqual(remote.workspaceStore.workspaces.map(\.id), ["base", "project"])
   }
 
-  func testLocalControlDeleteConfirmationIsRefusedAfterRemoteGraphReload() async throws {
+  func testLocalControlDeleteConfirmationIsRefusedAfterRemoteReconnect() async throws {
     let rows = ServerSessionSnapshot(rows: try twoWorkspaceRows())
     let transport = SessionPersistenceTransport(replies: [
       .layout("initial", rows), .layout("reloaded", rows), .mutation("deleted"),
@@ -47,7 +47,7 @@ extension RemoteServersRuntimeTests {
     servers.apply(try listing(savedID, owner: transport.identity), identity: viewer)
     try await waitUntil { servers.connectedGraph(for: originalGraph.serverID) != nil }
     let reloadedGraph = try XCTUnwrap(servers.connectedGraph(for: originalGraph.serverID))
-    XCTAssertNotEqual(reloadedGraph.id, originalGraph.id)
+    XCTAssertTrue(reloadedGraph === originalGraph)
     XCTAssertEqual(identity.contextGeneration, generation)
 
     let response = try await runProjectDeletion(

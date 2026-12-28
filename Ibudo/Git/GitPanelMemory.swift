@@ -1,3 +1,4 @@
+import IbudoAppShell
 import IbudoCore
 import Observation
 
@@ -6,6 +7,7 @@ import Observation
 @MainActor
 final class GitPanelMemory {
   private(set) var tabs: [WorkspaceTabID: GitPanelTabMemory] = [:]
+  let sidebarDiffs = GitSidebarDiffMemory()
 
   func tab(_ tabID: WorkspaceTabID) -> GitPanelTabMemory {
     if let memory = tabs[tabID] { return memory }
@@ -16,6 +18,7 @@ final class GitPanelMemory {
 
   func forgetTabs(except liveTabIDs: Set<WorkspaceTabID>) {
     tabs = tabs.filter { liveTabIDs.contains($0.key) }
+    sidebarDiffs.forgetTabs(except: liveTabIDs)
   }
 }
 
