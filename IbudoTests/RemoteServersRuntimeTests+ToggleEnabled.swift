@@ -203,7 +203,11 @@ extension RemoteServersRuntimeTests {
 
     try await runtime.setEnabled(true, id: savedID)
     XCTAssertEqual(bell.items.map(\.app), ["Connecting to Mini…"])
+    runtime.apply(
+      try listing(savedID, owner: owner, connected: false, reason: "ssh_failed"), identity: viewer)
+    try await waitUntil { bell.items.first?.app == "Could not connect to Mini" }
 
+    // The server keeps trying and gets through without another click.
     runtime.apply(try listing(savedID, owner: owner), identity: viewer)
     try await waitUntil { bell.words?.text == "Connected to Mini" }
     XCTAssertTrue(bell.items.isEmpty)

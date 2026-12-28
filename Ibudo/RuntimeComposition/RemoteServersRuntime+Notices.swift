@@ -19,9 +19,10 @@ extension RemoteServersRuntime {
       try await service.setEnabled(enabled, id: id, identity: identity)
       if enabled {
         // An earlier listing may predate the request. The server is connecting before it replies.
-        let listing = try await service.list()
-        connectingNotices[id] = notice
-        apply(listing.value, identity: listing.cursor.identity)
+        // Without this one, the next listing the app receives ends the notice.
+        let listing = try? await service.list()
+        connectingNotices[id] = (notice, false)
+        if let listing { apply(listing.value, identity: listing.cursor.identity) }
         return
       }
     } catch {
@@ -35,19 +36,23 @@ extension RemoteServersRuntime {
   /// Ends the notice of each server turned on, once its status says how that went.
   func settleConnectionNotices() {
     guard let notices else { return }
-    for (id, notice) in connectingNotices {
+    for (id, (notice, hasFailed)) in connectingNotices {
       let row = snapshot?.servers.first { $0.id == id }
       let status = workspaceSections.first { $0.id == row?.installationID }?.status
       if status == .connecting || status == .loading { continue }
-      connectingNotices[id] = nil
       guard let row, let status, status != .off else {
-        notices.drop(notice.id)
+        connectingNotices[id] = nil
+        if !hasFailed { notices.drop(notice.id) }
         continue
       }
       var ended = notice
       if status == .connected {
+        connectingNotices[id] = nil
         ended.title = "Connected to \(row.displayName)"
       } else {
+        // The server keeps trying. Once it gets through, "Connected" replaces this failure.
+        if hasFailed { continue }
+        connectingNotices[id] = (notice, true)
         ended.title = "Could not connect to \(row.displayName)"
         ended.detail = explanation(for: row).map { "\($0.message) \($0.fix)" }
       }

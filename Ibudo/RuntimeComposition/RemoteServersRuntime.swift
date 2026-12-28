@@ -84,8 +84,8 @@ final class RemoteServersRuntime {
   /// Nil until the app binds it at launch.
   @ObservationIgnored var notices: ImagePasteNotificationService?
   @ObservationIgnored var showServerSettings: (@MainActor () -> Void)?
-  /// Servers turned on whose connection has not ended yet, by row ID.
-  @ObservationIgnored var connectingNotices: [UUID: BellNotice] = [:]
+  /// Servers turned on that have not connected yet, by row ID.
+  @ObservationIgnored var connectingNotices: [UUID: (notice: BellNotice, hasFailed: Bool)] = [:]
   private var observer: Task<Void, Never>?
   private var retries: Set<UUID> = []
   private var isQuitting = false
