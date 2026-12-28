@@ -273,6 +273,10 @@ struct KeybindingEditsSwiftPMTests {
     #expect(one.rowID(replacing: second) == one.rowID(holding: tabs[2]))
     let none = try edits([tabs[0]])
     #expect(none.rowID(replacing: second) == (try row(none, "Go to Tab 2")).id)
+
+    // Only its own keybinding told the list about this one.
+    let far = try edits([goto("cmd-9", 12)])
+    #expect(try none.rowID(replacing: row(far, "Go to Tab 12")) == nil)
   }
 
   @Test

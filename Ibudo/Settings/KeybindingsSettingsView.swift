@@ -100,7 +100,7 @@ struct KeybindingsSettingsView<Settings: View>: View {
     let note = editor.note
     let sections = edits?.sections(
       filter: navigation.keybindingFilter, search: navigation.keybindingSearch,
-      keeping: note?.rowID)
+      keeping: [note?.rowID, editor.draft?.id ?? editor.openID].compactMap { $0 })
     let resets = edits?.resets() ?? [:]
     let isBroken = editor.isBroken
     GeometryReader { page in

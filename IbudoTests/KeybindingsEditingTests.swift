@@ -115,6 +115,40 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     XCTAssertNil(note)
   }
 
+  func testAnOpenRowStaysOnceItsNoteHasGone() async throws {
+    try await open(search: "cmd shift d")
+    editor.noteDuration = .milliseconds(30)
+    try await press("keybinding.keys.\(Self.splitDown)")
+    send("e", 14, .command)
+    let changed = "pane.split_down|Pane|cmd-e"
+    try await waitUntil { self.editor.note?.rowID == changed }
+
+    for another in [false, true] {
+      editor.record(changed)
+      if another { editor.addAnother() }
+      try await waitUntil { self.editor.note == nil }
+      try await waitUntil { self.element("keybinding.\(another ? "draft|" : "")\(changed)") != nil }
+      editor.cancel()
+    }
+    try await waitUntil { self.element("keybinding.\(changed)") == nil }
+  }
+
+  func testARemovedRowThatLeavesNothingSaysSoAboveTheList() async throws {
+    try await open(
+      search: "tab 12",
+      keymap:
+        #"[{"context": "Workspace", "bindings": {"cmd-e": ["workspace_tab.goto", {"index": 12}]}}]"#
+    )
+    let row = "workspace_tab.goto|Workspace|cmd-e"
+    try await press("keybinding.keys.\(row)")
+    try await press("keybinding.strip.remove")
+
+    try await waitUntil { self.note == "⌘e removed." }
+    XCTAssertNil(element("keybinding.\(row)"))
+    try await press("keybinding.note.undo")
+    try await waitUntil { self.element("keybinding.\(row)") != nil }
+  }
+
   func testOneNumberChangesAndResetsAlone() async throws {
     try await open(search: "go to tab 3")
     let row = "workspace_tab.goto|Workspace|cmd-3"

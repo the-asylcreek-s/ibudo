@@ -84,6 +84,11 @@ struct SettingsRootView: View {
   @ViewBuilder private func keybindingList(_ routing: CommandRoutingRuntime) -> some View {
     if needsAttention { StaticSettingsForm { attentionSection } }
     KeybindingSearchBar(navigation: navigation)
+    if let note = editor.note, note.rowID == nil {
+      KeybindingNoteLine(note: note) { editor.undo() }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 30).padding(.top, 10)
+    }
     KeybindingsSettingsView(routing: routing, navigation: navigation, editor: editor) {
       keymapSettings
     }

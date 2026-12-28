@@ -9,6 +9,10 @@ struct KeybindingSearchSwiftPMTests {
   private static let split = entry("cmd-shift-d", "pane.split_down", in: .pane)
   private static let next = entry("ctrl-tab", "workspace_tab.next")
   private static let left = entry("cmd-option-left", "pane.focus_left", in: .pane)
+  private static let send = KeymapBindingEntry.regular(
+    KeymapBinding(
+      context: .terminalPane, shortcut: Shortcut("shift-backspace"),
+      value: .action("input.send_key", payload: ["key": .string("escape")])))
   private static let files = KeymapBindingEntry.leader(
     LeaderKeymapBinding(
       context: .workspace, sequence: LeaderSequence(keys: ["f", "g"]),
@@ -27,6 +31,9 @@ struct KeybindingSearchSwiftPMTests {
     // Some of the modifiers are enough.
     ("opt left", ["pane.focus_left"]),
     ("shift d", ["pane.split_down"]),
+    // Keys as the page shows them, sent ones too.
+    ("esc", ["input.send_key"]),
+    ("⌫", ["input.send_key"]),
     ("control tab", ["workspace_tab.next"]),
     ("ctrl . f", ["palette.scope.files"]),
     ("ctrl d", []),
@@ -35,7 +42,7 @@ struct KeybindingSearchSwiftPMTests {
   ])
   func aSearchFindsWordsAndKeys(search: String, found: [String]) throws {
     let edits = try edits(
-      [Self.reload, Self.page, Self.split, Self.next, Self.left, Self.files])
+      [Self.reload, Self.page, Self.split, Self.next, Self.left, Self.files, Self.send])
     let rows = edits.sections(filter: .withKeybinding, search: search).flatMap(\.rows)
 
     #expect(rows.map(\.actionID.rawValue).sorted() == found)
@@ -73,12 +80,12 @@ struct KeybindingSearchSwiftPMTests {
   func aKeptRowStaysWhateverIsAskedFor() throws {
     let edits = try edits([Self.reload])
     let sections = edits.sections(
-      filter: .withKeybinding, search: "reload", keeping: "workspace_tab.create")
+      filter: .withKeybinding, search: "reload", keeping: ["workspace_tab.create"])
 
     #expect(sections.flatMap(\.rows).map(\.title) == ["New Tab", "Reload"])
 
     let added = edits.sections(
-      filter: .changed, search: "cmd l", keeping: KeybindingEdits.addSendKeyRowID)
+      filter: .changed, search: "cmd l", keeping: [KeybindingEdits.addSendKeyRowID])
     #expect(added.map(\.topic) == [.sendKeys])
   }
 

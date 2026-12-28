@@ -87,9 +87,9 @@ public struct KeybindingEdits: Sendable {
     list.rows.first { $0.entry.map { isSame($0, entry) } == true }?.id
   }
 
-  /// A row for what `row` ran, once `row` is gone.
+  /// Another row for what `row` ran, once `row` is gone. An action that needs details has none.
   public func rowID(replacing row: KeybindingRow) -> KeybindingRow.ID? {
-    list.rows.first { unit(of: $0) == unit(of: row) }?.id
+    list.rows.first { doesSame($0.value, row.value) }?.id
   }
 
   /// New keys, another place, another key to send, or several of these.

@@ -459,7 +459,7 @@ final class KeybindingsEditor {
     if let added = proposal.adding.first, let id = edits?.rowID(holding: added) { return id }
     guard case .row(let row) = target else { return nil }
     if let same = edits?.row(row.id) { return same.id }
-    return row.sentKey == nil ? edits?.rowID(replacing: row) : Self.newSendID
+    return row.topic == .sendKeys ? Self.newSendID : edits?.rowID(replacing: row)
   }
 
   /// Nil resets the leader key.

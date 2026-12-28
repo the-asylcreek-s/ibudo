@@ -25,14 +25,14 @@ extension KeybindingEdits {
   /// The row that adds a send key. The page draws it under the ones there are.
   public static let addSendKeyRowID = "input.send_key|add"
 
-  /// What the page shows. The row with the ID `kept` stays, whatever else is asked for.
+  /// What the page shows. The rows in `kept` stay, whatever else is asked for.
   public func sections(
-    filter: KeybindingFilter, search: String, keeping kept: KeybindingRow.ID? = nil
+    filter: KeybindingFilter, search: String, keeping kept: [KeybindingRow.ID] = []
   ) -> [KeybindingSection] {
     let query = KeybindingQuery(search)
     let changed = filter == .changed ? changedRows : []
     let shown = list.rows.filter { row in
-      if row.id == kept { return true }
+      if kept.contains(row.id) { return true }
       let passes =
         switch filter {
         case .all: true
@@ -43,7 +43,7 @@ extension KeybindingEdits {
     }
     var byTopic = Dictionary(grouping: shown, by: \.topic)
     // A key to send is added from its section, so the section shows with no rows too.
-    if kept == Self.addSendKeyRowID
+    if kept.contains(Self.addSendKeyRowID)
       || filter != .changed && query.matches(KeybindingTopic.sendKeys.rawValue)
     {
       byTopic[.sendKeys] = byTopic[.sendKeys] ?? []
@@ -76,7 +76,7 @@ private struct KeybindingQuery {
         strokes[strokes.count - 1].modifiers.append(modifier)
       } else {
         let key = ShortcutKeyName.canonicalKey(for: name)
-        namesKey = namesKey || ShortcutKeyName.controlKeys.contains(key)
+        namesKey = namesKey || Self.namedKeys.contains(key)
         strokes[strokes.count - 1].key = key
       }
     }
@@ -90,8 +90,8 @@ private struct KeybindingQuery {
   func matches(_ row: KeybindingRow, leader: ConfiguredLeaderShortcut) -> Bool {
     let text = [row.title, row.topic.rawValue, row.context?.placeName ?? ""] + row.keywords
     if matches(text.joined(separator: " ")) { return true }
-    guard let shown = row.display(leader: leader)?.strokes else { return false }
-    return matches(shown)
+    let shown = [row.display(leader: leader), row.sentKey.map { ShortcutDisplay(sending: $0) }]
+    return shown.contains { $0.map { matches($0.strokes) } == true }
   }
 
   /// Whether the presses follow each other in `shown`, each with at least the modifiers asked for.
@@ -105,6 +105,11 @@ private struct KeybindingQuery {
       }
     }
   }
+
+  /// Keys that are not a letter, by their names and as the page shows them.
+  private static let namedKeys = ShortcutKeyName.controlKeys.union(
+    ShortcutKeyName.controlKeys.flatMap { ShortcutDisplayLabel.keys(modifiers: [], key: $0) }
+      .map { $0.lowercased() })
 
   private static let modifiers = [
     "⌘": ShortcutModifierName.command, "⌃": ShortcutModifierName.control,
