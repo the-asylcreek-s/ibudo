@@ -145,6 +145,7 @@ enum RuntimeLaunchFoundationComposition {
           workspaceServicesIdentity: { runtimeReference.runtime?.workspaceServicesIdentity },
           openSettings: { runtimeReference.runtime?.openSettings() },
           addServer: { runtimeReference.runtime?.openSettings(addServer: true) },
+          editPrograms: { runtimeReference.runtime?.openProgramSettings($0) },
           showUsageReport: { context in
             runtimeReference.runtime?.showUsageReport(context: context)
               ?? .unavailable(

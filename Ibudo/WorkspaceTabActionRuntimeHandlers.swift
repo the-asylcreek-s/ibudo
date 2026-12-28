@@ -186,7 +186,7 @@ extension WorkspaceTabActionHandlers {
     creator: SessionCreator?,
     focusPaneKeyboardOwner: WorkspaceTabPaneFocusHandler?
   ) -> AsyncActionHandler {
-    { _, context, _, _ in
+    { request, context, _, _ in
       let store = resolvedStore(
         storeProvider, storeProviderForContext: storeProviderForContext, context: context)
       guard let creator,
@@ -195,7 +195,8 @@ extension WorkspaceTabActionHandlers {
           focusPaneKeyboardOwner: focusPaneKeyboardOwner)
       else { return creationUnavailable() }
       return await creator.createTab(
-        from: creation.source, in: creation.workspaceID, actionID: "workspace_tab.create",
+        from: creation.source, in: creation.workspaceID,
+        program: payloadString("program", in: request), actionID: request.id,
         select: creation.select)
     }
   }

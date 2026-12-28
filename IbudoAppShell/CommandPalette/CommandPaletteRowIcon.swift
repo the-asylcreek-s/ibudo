@@ -15,6 +15,7 @@ enum CommandPaletteRowIcon {
     case .gitRemote: "cloud"
     case .comment: "text.bubble"
     case .snippet: "text.alignleft"
+    case .program: "play.rectangle"
     case .pane: row.paneKind?.symbolName ?? "rectangle.split.2x1"
     case .recentLocation: "clock"
     case .diagnostic: "stethoscope"
@@ -44,7 +45,7 @@ enum CommandPaletteRowIcon {
     case .file: IbudoTheme.paletteColor(at: 12)
     case .gitBranch, .pullRequest, .gitStash, .gitCommit, .gitRemote: IbudoTheme.warning
     case .comment: IbudoTheme.paletteColor(at: 13)
-    case .action, .snippet, .pane, .recentLocation, .diagnostic, .scope: nil
+    case .action, .snippet, .program, .pane, .recentLocation, .diagnostic, .scope: nil
     }
   }
 

@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -290,4 +291,88 @@ func TestSSHConnectProfileRefusesAFolderThatIsNotAnAbsolutePath(t *testing.T) {
 		}
 	}
 	assertSSHConnectWroteNothing(t, h, counter, panes)
+}
+
+// A program without a folder of its own opens on the host of the SSH pane it was opened from.
+func TestProgramFromAnSSHPane(t *testing.T) {
+	t.Parallel()
+	for operation, arguments := range map[string]func(source, program string) string{
+		"pane.create": func(source, program string) string {
+			return fmt.Sprintf(`{"workspaceTabID":"t1","sourcePaneID":%q,"placement":"sameSlot","kind":"terminal","program":%q}`, source, program)
+		},
+		"tab.create": func(source, program string) string {
+			return fmt.Sprintf(`{"sourcePaneID":%q,"program":%q}`, source, program)
+		},
+	} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			h, profile := sshConnectHost(t)
+			folder := t.TempDir()
+			setTerminalPolicy(t, h, fmt.Sprintf(`{"version":1,"programs":[{"id":"here","name":"N","command":"run","openIn":"pane"},`+
+				`{"id":"local","name":"N","command":"run","folder":%q,"openIn":"pane"}]}`, folder))
+			create := func(id, operation, arguments string) sessionPaneTab {
+				t.Helper()
+				reply, code := runCommand(h, id, operation, arguments)
+				if code != "" {
+					t.Fatal(code)
+				}
+				return paneRowByID(t, h, reply.Created["paneID"])
+			}
+			source := create("c1", "ssh.connect_profile", sshConnectArguments(profile.ID, 0)).ID
+			changeSSHConnection(h, waitConnectionState(t, h, source, sshAuthenticating), func(s *sshConnectionSnapshot) { s.Folder = "/srv/app" })
+
+			local := create("c2", operation, arguments(source, "local"))
+			if got := requestedCWD(t, h, local.ID); local.Kind != "terminal" || got != folder || sshConnectionCount(h) != 1 {
+				t.Fatalf("a program with a folder: kind %q in %q, %d connections", local.Kind, got, sshConnectionCount(h))
+			}
+
+			remote := create("c3", operation, arguments(source, "here"))
+			resource := sshPaneResource(remote.Payload)
+			if remote.Kind != "sshTerminal" || resource == nil || resource.ProfileID != profile.ID ||
+				!strings.Contains(remote.Payload, `"generatedTitle":"ssh owned connection"`) {
+				t.Fatalf("row = %+v", remote)
+			}
+			waitFor(t, "the program to wait in the new session", func() bool {
+				h.owner.mu.Lock()
+				defer h.owner.mu.Unlock()
+				term := h.owner.terminals[resource.TerminalID]
+				if term == nil {
+					return false
+				}
+				term.mu.Lock()
+				defer term.mu.Unlock()
+				return term.program != nil && term.program.command == "run"
+			})
+			h.owner.mu.Lock()
+			connection := *h.owner.sshConnections[resource.ConnectionID].snapshot
+			h.owner.mu.Unlock()
+			if connection.PaneID != remote.ID || connection.Folder != "/srv/app" {
+				t.Fatalf("connection = %+v", connection)
+			}
+
+			// A connection that cannot be registered leaves the program waiting until its pane goes.
+			h.owner.mu.Lock()
+			h.owner.dir = filepath.Join(t.TempDir(), "missing")
+			h.owner.mu.Unlock()
+			unstarted := create("c4", operation, arguments(source, "here"))
+			if _, waiting := h.owner.pendingPrograms[unstarted.ID]; !waiting {
+				t.Fatal("the program is not waiting for its terminal")
+			}
+			if _, code := runCommand(h, "c5", "pane.close", fmt.Sprintf(`{"paneID":%q}`, unstarted.ID)); code != "" {
+				t.Fatal(code)
+			}
+			if _, waiting := h.owner.pendingPrograms[unstarted.ID]; waiting {
+				t.Fatal("the closed pane's program is still waiting")
+			}
+
+			sessionSQL(t, h, "DELETE FROM ssh_profiles WHERE id = ?", profile.ID)
+			before, connections, pending := sessionRead(t, h).Snapshot, sshConnectionCount(h), len(h.owner.pendingPrograms)
+			if _, code := runCommand(h, "c6", operation, arguments(source, "here")); code != "profile_not_found" {
+				t.Fatalf("deleted profile: %q", code)
+			}
+			if !reflect.DeepEqual(sessionRead(t, h).Snapshot, before) || sshConnectionCount(h) != connections || len(h.owner.pendingPrograms) != pending {
+				t.Fatal("a refusal wrote")
+			}
+		})
+	}
 }

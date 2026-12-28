@@ -7,10 +7,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"ibudo-remote/hosttools"
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const terminalPolicyLimit = 64 * 1024
@@ -45,8 +48,9 @@ type terminalPolicy struct {
 	ScrollbackLimitLines *uint64           `json:"scrollbackLimitLines,omitempty"`
 	// NvimDiscovery and TmuxDiscovery false turn off finding that unconfigured tool from a
 	// pane's foreground job; absent means on.
-	NvimDiscovery *bool `json:"nvimDiscovery,omitempty"`
-	TmuxDiscovery *bool `json:"tmuxDiscovery,omitempty"`
+	NvimDiscovery *bool             `json:"nvimDiscovery,omitempty"`
+	TmuxDiscovery *bool             `json:"tmuxDiscovery,omitempty"`
+	Programs      []hostapi.Program `json:"programs,omitempty"`
 }
 
 func (p terminalPolicy) lastPaneExit() string {
@@ -87,7 +91,61 @@ func decodeTerminalPolicy(data []byte) (terminalPolicy, error) {
 			return terminalPolicy{}, errInvalidTerminalPolicy
 		}
 	}
+	for _, program := range policy.Programs {
+		if !validProgram(program) {
+			return terminalPolicy{}, errInvalidTerminalPolicy
+		}
+	}
 	return policy, nil
+}
+
+func validProgram(p hostapi.Program) bool {
+	for _, value := range []string{p.ID, p.Name, p.Command, p.Folder} {
+		if strings.ContainsFunc(value, unicode.IsControl) {
+			return false
+		}
+	}
+	return strings.TrimSpace(p.ID) != "" && strings.TrimSpace(p.Command) != "" &&
+		slices.Contains([]string{"pane", "split_right", "split_down", "tab"}, p.OpenIn)
+}
+
+// program finds id in the owner's policy and the folder it starts in, "" for the
+// source pane's. A folder that cannot be a path on this Mac counts as missing.
+func (h *hostServices) program(id string) (hostapi.Program, string, error) {
+	// A missing or invalid policy has no programs.
+	policy, _ := loadTerminalPolicy(h.terminalPolicyPath)
+	i := slices.IndexFunc(policy.Programs, func(p hostapi.Program) bool { return p.ID == id })
+	if i < 0 {
+		return hostapi.Program{}, "", sessionRefusal("program_not_found")
+	}
+	program := policy.Programs[i]
+	folder := program.Folder
+	if folder == "" {
+		return program, "", nil
+	}
+	if folder == "~" || strings.HasPrefix(folder, "~/") {
+		home, err := h.userHomeDir()
+		if err != nil {
+			return program, "", sessionRefusal("program_folder_missing")
+		}
+		folder = home + folder[1:]
+	}
+	if !filepath.IsAbs(folder) {
+		return program, "", sessionRefusal("program_folder_missing")
+	}
+	return program, filepath.Clean(folder), nil
+}
+
+// requireProgramFolder is the part of a program's create that reads the disk.
+func (h *hostServices) requireProgramFolder(id string) error {
+	_, folder, err := h.program(id)
+	if err != nil || folder == "" {
+		return err
+	}
+	if !isAbsoluteDirectory(folder) {
+		return sessionRefusal("program_folder_missing")
+	}
+	return nil
 }
 
 // toolDiscovery reads the policy as published now, so it applies to terminals and SSH sessions
