@@ -17,6 +17,11 @@ extension BuiltInActions {
     "server": ActionPayloadField(.string, required: false),
   ])
 
+  private static let paneRevealPayloadSchema = ActionPayloadSchema(fields: [
+    "pane_id": ActionPayloadField(.string),
+    "server": ActionPayloadField(.string),
+  ])
+
   static func workspaceActionDescriptors(
     actions: WorkspaceActionHandlers
   ) -> [ActionDescriptor] {
@@ -92,6 +97,15 @@ extension BuiltInActions {
         sideEffects: [.mutatesSession],
         availability: actions.previousAvailability,
         handler: actions.previous
+      ),
+      descriptor(
+        id: "pane.reveal",
+        title: "Go to Pane",
+        category: .pane,
+        context: .workspace,
+        payloadSchema: paneRevealPayloadSchema,
+        availability: actions.revealPaneAvailability,
+        handler: actions.revealPane
       ),
     ]
   }

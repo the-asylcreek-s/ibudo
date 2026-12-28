@@ -4312,6 +4312,39 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "pane.reveal"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "server" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "pane_id",
+                              "server"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "pane.split_down"
                           }
                         ],
@@ -6827,6 +6860,10 @@
                         {
                           "const" : "pane.reorder_in_slot",
                           "description" : "Reorder Pane In Slot"
+                        },
+                        {
+                          "const" : "pane.reveal",
+                          "description" : "Go to Pane"
                         },
                         {
                           "const" : "pane.split_down",
