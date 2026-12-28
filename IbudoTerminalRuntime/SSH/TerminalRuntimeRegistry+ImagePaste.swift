@@ -126,6 +126,10 @@ extension TerminalRuntimeRegistry {
     imagePasteCoordinator.isLoading(pane)
   }
 
+  public func cancelImagePaste(for pane: PaneContentID) {
+    imagePasteCoordinator.cancel(pane)
+  }
+
   public func bindImagePasteObserver(_ observer: (@MainActor (SSHImagePasteEvent) -> Void)?) {
     imagePasteCoordinator.observer = observer
   }

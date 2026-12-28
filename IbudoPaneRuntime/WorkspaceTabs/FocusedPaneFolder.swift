@@ -50,6 +50,26 @@ public enum FocusedPaneFolder: Equatable, Sendable {
     }
   }
 
+  /// Whether content read at `root` through the SSH pane `source` stays on screen while its
+  /// connection is down: only with that pane, or a file or diff read through it, still focused.
+  public static func holdsRemoteContent(
+    focused: PaneContentRecord?, source: PaneContentRecord?,
+    launch: SSHPaneLaunchIdentity, root: String
+  ) -> Bool {
+    guard let focused, let source, let context = source.sshTerminalContext,
+      context.launchIdentity == launch, context.holdsRemoteContent
+    else { return false }
+    switch resolve(focused) {
+    case .sshTerminal:
+      return focused.id == source.id
+    case .remotePreview(let location), .remoteDiff(let location):
+      return location.sourcePaneContentID == source.id && location.launchIdentity == launch
+        && SSHRemoteFilesRequest.pathsEqual(location.rootPath, root)
+    case .terminal, .local, .none:
+      return false
+    }
+  }
+
   private static func parentFolder(of path: String) -> String {
     (path as NSString).deletingLastPathComponent
   }
