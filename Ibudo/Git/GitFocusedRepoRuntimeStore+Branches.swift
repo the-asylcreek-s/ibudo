@@ -326,7 +326,7 @@ extension GitFocusedRepoRuntimeStore {
       // Any tab on this repository draws the failure, so ask whichever is showing.
       let told = run.failed(
         error,
-        shownElsewhere: GitBellRun.sheetShowsFailure
+        shownElsewhere: GitBellRun.sheetShowsFailure()
           || models.values.contains { $0.panelShowsFailure(actionID, error.diagnosticCode) })
       if case .failed(var failure) = actionResult {
         failure.isAlreadyTold = told

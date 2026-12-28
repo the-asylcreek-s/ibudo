@@ -7,10 +7,10 @@ import IbudoServices
 /// One Git action on a repository, told in the bell from the moment it starts.
 @MainActor
 struct GitBellRun {
-  /// Set while the branch sheet waits for its action, because the sheet shows the failure itself.
-  @TaskLocal static var sheetShowsFailure = false
+  /// Asked when the action ends: true while the branch sheet that started it is open to show why.
+  @TaskLocal static var sheetShowsFailure: @MainActor () -> Bool = { false }
 
-  private let running: String
+  private let running: String?
   private let done: String?
   private let name: String
   private let id: String
@@ -21,7 +21,7 @@ struct GitBellRun {
 
   /// `name` completes "Couldn't …" and "… not confirmed".
   private init(
-    _ running: String, done: String?, name: String, actionID: ActionID,
+    _ running: String?, done: String?, name: String, actionID: ActionID,
     repositoryID: GitRepositoryID, operationID: GitOperationID, paneID: PaneContentID
   ) {
     self.running = running
@@ -38,7 +38,9 @@ struct GitBellRun {
   var unconfirmedTitle: String { "\(name) not confirmed" }
 
   /// The bell reads which Mac the pane is on here, while the pane is still there.
-  func began() { notices?.begin(notice(running)) }
+  func began() {
+    if let running { notices?.begin(notice(running)) }
+  }
 
   func succeeded() {
     if let done { post(notice(done), .done) } else { dropped() }
@@ -83,14 +85,13 @@ struct GitBellRun {
 
 extension GitBellRun {
   init(_ mutation: GitFocusedRepoMutation) {
-    let words: (running: String, done: String?) =
+    let words: (running: String?, done: String?) =
       switch mutation {
       case .commit(let commit):
         commit.amend ? ("Amending…", "Amended") : ("Committing…", "Committed")
       case .revert: ("Reverting…", "Reverted")
-      // The files moving is the confirmation.
-      case .file, .fileBatch, .bulk, .hunk:
-        (mutation.operationFamily == .stage ? "Staging…" : "Unstaging…", nil)
+      // The files move at once in the panel, so only a failure is worth words.
+      case .file, .fileBatch, .bulk, .hunk: (nil, nil)
       }
     self.init(
       words.running, done: words.done, name: mutation.name, actionID: mutation.actionID,
