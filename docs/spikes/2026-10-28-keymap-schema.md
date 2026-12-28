@@ -4,6 +4,8 @@ Date: 2026-10-28
 
 Status: research and recommendation; application changes are not implemented.
 
+> Update, December 2026: a Settings page that edits `keymap.jsonc` was built after all, next to the schema. See [the keymap decision](../architecture-decisions/12-keymaps-and-shortcut-routing-architecture.md).
+
 ## Recommendation
 
 Replace the proposed Settings keybinding editor with an IDE-assisted `keymap.jsonc` workflow. Generate a self-contained JSON Schema Draft-07 document from Ibudo's action metadata, bundle it with each app build, and document explicit editor associations. Keep the existing array-root file format.

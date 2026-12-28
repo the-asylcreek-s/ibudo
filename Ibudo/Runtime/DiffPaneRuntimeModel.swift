@@ -323,7 +323,9 @@ final class DiffPaneRuntimeModel: ObservableObject {
     switch kind {
     case .refresh, .toggleFileRail:
       return true
-    case .showUncommitted:
+    case .toggleAllFiles:
+      return lastSafeDocument?.files.isEmpty == false
+    case .showUncommitted, .showBranchChanges:
       if case .stash = context.capturedSource { return false }
       return true
     case .selectFile:

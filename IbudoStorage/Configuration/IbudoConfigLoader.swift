@@ -460,36 +460,3 @@ private struct ConfigValidationError: Error {
   let location: String
   let summary: String
 }
-
-enum RegularShortcutParser {
-  static func parse(_ rawShortcut: String) throws -> Shortcut {
-    guard let components = Shortcut.components(from: rawShortcut) else {
-      throw RegularShortcutValidationError(summary: "Invalid shortcut")
-    }
-
-    let modifiers = try components.modifiers.map { modifier in
-      guard let canonical = ShortcutModifierName.canonicalModifier(for: modifier) else {
-        throw RegularShortcutValidationError(summary: "Invalid shortcut modifier")
-      }
-      return canonical
-    }
-    guard Set(modifiers).count == modifiers.count else {
-      throw RegularShortcutValidationError(summary: "Duplicate shortcut modifier")
-    }
-
-    let canonicalKey = ShortcutKeyName.canonicalKey(for: components.key)
-    guard ShortcutKeyName.isSupportedShortcutKey(canonicalKey) else {
-      throw RegularShortcutValidationError(summary: "Invalid shortcut key")
-    }
-    guard !modifiers.isEmpty || !ShortcutKeyName.requiresModifier(canonicalKey) else {
-      throw RegularShortcutValidationError(summary: "Shortcut requires a modifier")
-    }
-
-    let sortedModifiers = ShortcutModifierName.sorted(modifiers)
-    return Shortcut((sortedModifiers + [canonicalKey]).joined(separator: "-"))
-  }
-}
-
-struct RegularShortcutValidationError: Error {
-  let summary: String
-}

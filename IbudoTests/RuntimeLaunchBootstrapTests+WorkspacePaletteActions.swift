@@ -45,6 +45,30 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertNil(runtime.workspaceRenameIntent.requested)
   }
 
+  func testOpenRenameModalWithoutAWorkspaceIsAboutTheOneBeingShown() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let rename = ActionRequest(id: "workspace.open_rename_modal")
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    XCTAssertNotEqual(
+      runtime.actionDispatcher.availability(rename, context: context), .available,
+      "The default workspace cannot be renamed")
+
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let feature = try XCTUnwrap(runtime.workspaceStore.workspaces.first { !$0.isDefault })
+    _ = runtime.workspaceStore.selectWorkspace(feature.id)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(rename, context: context),
+      .succeeded(ActionDispatchReceipt(actionID: rename.id)))
+    XCTAssertEqual(runtime.workspaceRenameIntent.requested?.resourceID, feature.id.rawValue)
+  }
+
   func testRenameAndDeleteAcceptTheLocalServerPayload() async throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,

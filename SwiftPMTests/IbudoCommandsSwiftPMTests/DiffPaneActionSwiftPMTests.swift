@@ -67,7 +67,9 @@ struct DiffPaneActionSwiftPMTests {
 
     let invocations: [(ActionRequest, (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult)] = [
       (ActionRequest(id: "git.diff_pane.scope_uncommitted"), handlers.showUncommitted),
+      (ActionRequest(id: "git.diff_pane.scope_branch"), handlers.showBranchChanges),
       (ActionRequest(id: "git.diff_pane.toggle_file_rail"), handlers.toggleFileRail),
+      (ActionRequest(id: "git.diff_pane.toggle_all_files"), handlers.toggleAllFiles),
       (ActionRequest(id: "git.diff_pane.stage_selected_file"), handlers.stageSelectedFile),
       (ActionRequest(id: "git.diff_pane.unstage_selected_file"), handlers.unstageSelectedFile),
       (ActionRequest(id: "git.diff_pane.stage_all"), handlers.stageAll),
@@ -80,7 +82,8 @@ struct DiffPaneActionSwiftPMTests {
     for (request, invoke) in invocations { _ = invoke(request, context) }
 
     #expect(recorder.actions.map(\.action) == [
-      .showUncommitted, .toggleFileRail, .stageSelectedFile, .unstageSelectedFile,
+      .showUncommitted, .showBranchChanges, .toggleFileRail, .toggleAllFiles, .stageSelectedFile,
+      .unstageSelectedFile,
       .stageAll, .unstageAll,
       .navigate(.previousFile), .navigate(.nextFile), .navigate(.previousHunk),
       .navigate(.nextHunk),

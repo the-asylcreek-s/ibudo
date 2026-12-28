@@ -421,6 +421,54 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(counter.count, 1)
   }
 
+  func testASavedKeymapRoutesTheNewKeysAndUndoRoutesTheOldOnes() async throws {
+    // The owner applies its fonts and appearance to shared state.
+    let fonts = FontState.shared.fonts
+    let opacity = AppAppearanceState.shared.opacity
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer {
+      try? FileManager.default.removeItem(at: root)
+      FontState.shared.apply(fonts)
+      AppAppearanceState.shared.apply(opacity: opacity, glass: "regular")
+    }
+    let bootstrapper = ConfigurationBootstrapper(pathResolver: .testing(configRootURL: root))
+    let owner = AppConfigurationOwner(configuration: try bootstrapper.bootstrap())
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: owner.current,
+      registry: try ActionRegistry.builtIns(workspaceTabActions: .storeBacked(store)))
+    owner.didReload = { CommandRoutingLaunchBootstrap.reloadKeymap(runtime, configuration: $0) }
+    let context = ShortcutRouteContext(
+      activeContexts: [.workspace], actionContext: ActionContextSnapshot())
+    var time: TimeInterval = 120
+    let newTabRequest = ActionRequest(id: "workspace_tab.create")
+    func creates(_ key: String, code: UInt16) -> Bool {
+      time += 1
+      return CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: keyEvent(characters: key, modifierFlags: [.command], keyCode: code, timestamp: time),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-\(key)"), isTextInput: false),
+        runtime: runtime, routeContext: context)
+        == .dispatch(newTabRequest, ActionContextSnapshot())
+    }
+    func newTab(on keys: String) -> KeymapBindingEntry {
+      .regular(
+        KeymapBinding(
+          context: .workspace, shortcut: Shortcut(keys),
+          value: .action("workspace_tab.create", payload: [:])))
+    }
+
+    let edit = KeymapEdit(removing: [newTab(on: "cmd-t")], adding: [newTab(on: "cmd-y")])
+    let saved = await owner.saveKeymap(edit)
+    let save = try XCTUnwrap(saved)
+    XCTAssertTrue(creates("y", code: 16))
+    XCTAssertFalse(creates("t", code: 17))
+
+    let undone = await owner.undoKeymap(save)
+    XCTAssertTrue(undone)
+    XCTAssertTrue(creates("t", code: 17))
+    XCTAssertFalse(creates("y", code: 16))
+  }
+
   func testKeymapReloadWithUnchangedInputsKeepsAPendingLeader() throws {
     let actionID = ActionID("pane.focus_right")
     let keymap = IbudoKeymap(bindingEntries: [

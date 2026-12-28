@@ -253,6 +253,8 @@ final class RuntimeLaunchBootstrapCapturedDiffPaneTests: XCTestCase {
 
     // A commit pane switches back to Uncommitted in place.
     XCTAssertTrue(model.isActionAvailable(.showUncommitted))
+    XCTAssertTrue(model.isActionAvailable(.showBranchChanges))
+    XCTAssertTrue(model.isActionAvailable(.toggleAllFiles))
     XCTAssertFalse(model.isActionAvailable(.stageSelectedFile))
     XCTAssertFalse(model.isActionAvailable(.unstageSelectedFile))
     XCTAssertEqual(
@@ -346,11 +348,14 @@ final class RuntimeLaunchBootstrapCapturedDiffPaneTests: XCTestCase {
       harness.cancelAll()
     }
 
+    XCTAssertFalse(model.isActionAvailable(.toggleAllFiles))
     model.load()
     try await harness.waitForCapturedAcquisitionCount(1)
     harness.completeNextCaptured(
       with: harness.capturedSnapshot(generation: 1, paths: ["Retained.swift"]))
     await harness.waitUntil { model.presentationState == .ready }
+    XCTAssertTrue(model.isActionAvailable(.toggleAllFiles))
+    XCTAssertFalse(model.isActionAvailable(.showBranchChanges))
     let retainedDocumentID = model.lastSafeDocument?.documentID
 
     model.refresh()

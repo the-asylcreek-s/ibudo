@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import IbudoCommands
 import IbudoCore
 import XCTest
@@ -59,5 +59,25 @@ final class GitPanelCommitBoxTests: XCTestCase {
         commitDraftProvider: GitCommitDraftProvider(owner: box) { box.text }, isCommitPending: true))
     XCTAssertFalse(committing.isLiveCommitEnabled)
     XCTAssertNotEqual(committing, model)
+  }
+
+  func testRestoringFocusKeepsAFieldsCursorAndSkipsARemovedField() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: .titled,
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let field = NSTextField(string: "hello world")
+    window.contentView?.addSubview(field)
+    window.makeFirstResponder(field)
+    let origin = GitPanelFocusOrigin(window: window, responder: field)
+    let cursor = NSRange(location: 8, length: 0)
+    try XCTUnwrap(field.currentEditor()).selectedRange = cursor
+
+    XCTAssertTrue(origin.restore())
+    XCTAssertEqual(field.currentEditor()?.selectedRange, cursor)
+
+    field.removeFromSuperview()
+    XCTAssertFalse(origin.restore())
   }
 }

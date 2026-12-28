@@ -11,6 +11,12 @@ extension BuiltInActions {
     "server": ActionPayloadField(.string, required: false),
   ])
 
+  /// Without a workspace ID the action is about the workspace being shown.
+  private static let optionalWorkspacePayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_id": ActionPayloadField(.string, required: false),
+    "server": ActionPayloadField(.string, required: false),
+  ])
+
   private static let workspaceRenamePayloadSchema = ActionPayloadSchema(fields: [
     "name": ActionPayloadField(.string),
     "workspace_id": ActionPayloadField(.string),
@@ -64,7 +70,7 @@ extension BuiltInActions {
         title: "Rename Workspace…",
         category: .workspace,
         context: .workspace,
-        payloadSchema: workspaceSelectionPayloadSchema,
+        payloadSchema: optionalWorkspacePayloadSchema,
         availability: actions.openRenameModalAvailability,
         handler: actions.openRenameModal
       ),
@@ -106,6 +112,14 @@ extension BuiltInActions {
         payloadSchema: paneRevealPayloadSchema,
         availability: actions.revealPaneAvailability,
         handler: actions.revealPane
+      ),
+      descriptor(
+        id: "workspace_tab.focus_sidebar",
+        title: "Focus Sidebar",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        availability: actions.focusSidebarAvailability,
+        handler: actions.focusSidebar
       ),
     ]
   }

@@ -8,7 +8,8 @@ extension IbudoRuntime {
       runtime: commandRoutingRuntime, because: .keyWindowChanged)
     if settingsWindowController == nil {
       settingsWindowController = SettingsWindowController(
-        configuration: settingsConfiguration, remoteServers: remoteServers)
+        configuration: settingsConfiguration, remoteServers: remoteServers,
+        routing: commandRoutingRuntime)
       // Opening Settings from the palette parks the palette's focus until Settings closes.
       settingsWindowController?.didClose = { [weak self] in
         guard let palette = self?.commandPaletteController,

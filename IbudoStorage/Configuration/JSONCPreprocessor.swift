@@ -40,11 +40,11 @@ struct JSONCPreprocessor {
         let next = source[nextIndex]
         if next == "/" {
           index = source.index(after: nextIndex)
-          while index < source.endIndex, source[index] != "\n" {
+          while index < source.endIndex, !Self.isLineEnd(source[index]) {
             index = source.index(after: index)
           }
           if index < source.endIndex {
-            output.append("\n")
+            output.append(source[index])
             index = source.index(after: index)
           }
           continue
@@ -61,8 +61,8 @@ struct JSONCPreprocessor {
               closed = true
               break
             }
-            if current == "\n" {
-              output.append("\n")
+            if Self.isLineEnd(current) {
+              output.append(current)
             }
             index = afterCurrent
           }
@@ -78,5 +78,10 @@ struct JSONCPreprocessor {
     }
 
     return output
+  }
+
+  /// `\r\n` is a single `Character`, so comparing with `\n` alone misses it.
+  private static func isLineEnd(_ character: Character) -> Bool {
+    character == "\n" || character == "\r\n"
   }
 }

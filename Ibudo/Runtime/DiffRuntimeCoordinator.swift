@@ -438,8 +438,18 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
       succeeded = model.selectFile(path, origin: .native)
     case .showUncommitted:
       succeeded = selectDiffScope(.uncommitted, for: paneID)
+    case .showBranchChanges:
+      // Already on Branch, it keeps the refs that were picked, as the scope menu does.
+      if case .branch = model.context.capturedSource {
+        succeeded = true
+      } else {
+        succeeded = selectDiffScope(.branch(GitBranchScopeRefs()), for: paneID)
+      }
     case .toggleFileRail:
       model.toggleFileRail()
+      succeeded = true
+    case .toggleAllFiles:
+      model.handle.toggleAllFiles()
       succeeded = true
     case .stageSelectedFile:
       succeeded = model.invokeSelectedFileAction(.stage)

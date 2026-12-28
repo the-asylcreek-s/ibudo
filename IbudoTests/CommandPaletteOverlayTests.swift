@@ -25,7 +25,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertEqual(model.bottomPrimaryActionTitle, "Run")
     XCTAssertTrue(model.showsActionsAffordance)
     XCTAssertEqual(model.actionsAffordanceLabel, "Actions")
-    XCTAssertEqual(model.actionsShortcutKeys, ["⌘", "K"])
+    XCTAssertEqual(model.actionsShortcutKeys, ["⌘", "k"])
   }
 
   func testPillsHideActionsAffordanceWithoutExecutableSecondaryActions() {

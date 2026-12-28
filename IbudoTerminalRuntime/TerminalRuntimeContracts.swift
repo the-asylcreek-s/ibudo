@@ -180,7 +180,7 @@ public struct TerminalKeyInputEvent: Equatable, Sendable {
 
 enum TerminalKeyInputResolver {
   static func event(for key: InputKeyStroke) -> TerminalKeyInputEvent? {
-    guard let keyCode = keyCode(for: key.key) else {
+    guard let keyCode = InputKeyName.keyCodes[key.key] else {
       return nil
     }
 
@@ -205,25 +205,6 @@ enum TerminalKeyInputResolver {
     }
     return terminalModifiers
   }
-
-  private static func keyCode(for key: String) -> UInt16? {
-    keyCodesByName[key]
-  }
-
-  private static let keyCodesByName: [String: UInt16] = {
-    var keyCodes: [String: UInt16] = [:]
-    for (keyCode, keyName) in ShortcutKeyName.baseKeyNamesByKeyCode {
-      keyCodes[keyName] = min(keyCode, keyCodes[keyName] ?? keyCode)
-    }
-    for (keyCode, keyName) in ShortcutKeyName.keyNamesByKeyCode {
-      keyCodes[keyName] = min(keyCode, keyCodes[keyName] ?? keyCode)
-    }
-    keyCodes[InputKeyName.home] = 0x73
-    keyCodes[InputKeyName.end] = 0x77
-    keyCodes[InputKeyName.pageUp] = 0x74
-    keyCodes[InputKeyName.pageDown] = 0x79
-    return keyCodes
-  }()
 }
 
 extension TerminalKeyInputEvent {

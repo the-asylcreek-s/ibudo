@@ -23,7 +23,7 @@
                     },
                     {
                       "const" : "browser.focus_webview",
-                      "description" : "Focus WebView"
+                      "description" : "Focus Web Page"
                     },
                     {
                       "const" : "browser.forward",
@@ -35,7 +35,7 @@
                     },
                     {
                       "const" : "browser.open_url",
-                      "description" : "New Browser Pane"
+                      "description" : "New Browser Pane in Current Slot"
                     },
                     {
                       "const" : "browser.reload",
@@ -63,7 +63,7 @@
                     },
                     {
                       "const" : "composer.send",
-                      "description" : "Send Composer"
+                      "description" : "Send Composer Contents to Terminal Pane"
                     },
                     {
                       "const" : "composer.toggle",
@@ -75,11 +75,11 @@
                     },
                     {
                       "const" : "diagnostics.rebuild_indexes",
-                      "description" : "Rebuild Indexes"
+                      "description" : "Rebuild File Search Index"
                     },
                     {
                       "const" : "diagnostics.reset_file_search_index",
-                      "description" : "Reset File Search Index"
+                      "description" : "Clear File Search Index"
                     },
                     {
                       "const" : "file_preview.choose_local_file",
@@ -115,11 +115,11 @@
                     },
                     {
                       "const" : "file_tree.toggle_dotfiles",
-                      "description" : "Toggle Dotfiles"
+                      "description" : "Toggle Dotfiles in Files Panel"
                     },
                     {
                       "const" : "file_tree.toggle_noise",
-                      "description" : "Toggle Noise"
+                      "description" : "Toggle Noise in Files Panel"
                     },
                     {
                       "const" : "git.amend",
@@ -135,7 +135,7 @@
                     },
                     {
                       "const" : "git.diff_pane.next_hunk",
-                      "description" : "Next Change Hunk"
+                      "description" : "Next Change"
                     },
                     {
                       "const" : "git.diff_pane.previous_file",
@@ -143,7 +143,7 @@
                     },
                     {
                       "const" : "git.diff_pane.previous_hunk",
-                      "description" : "Previous Change Hunk"
+                      "description" : "Previous Change"
                     },
                     {
                       "const" : "git.diff_pane.refresh",
@@ -152,6 +152,10 @@
                     {
                       "const" : "git.diff_pane.revert_all",
                       "description" : "Revert All in Diff"
+                    },
+                    {
+                      "const" : "git.diff_pane.scope_branch",
+                      "description" : "Show Branch Changes"
                     },
                     {
                       "const" : "git.diff_pane.scope_uncommitted",
@@ -166,8 +170,12 @@
                       "description" : "Stage Selected File"
                     },
                     {
+                      "const" : "git.diff_pane.toggle_all_files",
+                      "description" : "Expand or Collapse All Files"
+                    },
+                    {
                       "const" : "git.diff_pane.toggle_file_rail",
-                      "description" : "Toggle Changed Files"
+                      "description" : "Toggle File List in Diff"
                     },
                     {
                       "const" : "git.diff_pane.unstage_all",
@@ -191,11 +199,11 @@
                     },
                     {
                       "const" : "git.open_diff_pane",
-                      "description" : "Open Diff Pane"
+                      "description" : "Open Diff Pane in Current Slot"
                     },
                     {
                       "const" : "git.publish",
-                      "description" : "Publish"
+                      "description" : "Publish Branch"
                     },
                     {
                       "const" : "git.pull",
@@ -247,7 +255,7 @@
                     },
                     {
                       "const" : "palette.scope.history",
-                      "description" : "Search Git history"
+                      "description" : "Search Git History"
                     },
                     {
                       "const" : "palette.scope.panes",
@@ -259,7 +267,7 @@
                     },
                     {
                       "const" : "palette.scope.pull_requests",
-                      "description" : "Search Pull requests"
+                      "description" : "Search Pull Requests"
                     },
                     {
                       "const" : "palette.scope.remotes",
@@ -299,35 +307,39 @@
                     },
                     {
                       "const" : "pane.focus_down",
-                      "description" : "Focus Down Split"
+                      "description" : "Focus Slot Below"
                     },
                     {
                       "const" : "pane.focus_left",
-                      "description" : "Focus Left Split"
+                      "description" : "Focus Slot on the Left"
                     },
                     {
                       "const" : "pane.focus_right",
-                      "description" : "Focus Right Split"
+                      "description" : "Focus Slot on the Right"
                     },
                     {
                       "const" : "pane.focus_up",
-                      "description" : "Focus Up Split"
+                      "description" : "Focus Slot Above"
                     },
                     {
                       "const" : "pane.move_down",
-                      "description" : "Move Pane to Down Split"
+                      "description" : "Move Pane to Slot Below"
                     },
                     {
                       "const" : "pane.move_left",
-                      "description" : "Move Pane to Left Split"
+                      "description" : "Move Pane to Slot on the Left"
                     },
                     {
                       "const" : "pane.move_right",
-                      "description" : "Move Pane to Right Split"
+                      "description" : "Move Pane to Slot on the Right"
                     },
                     {
                       "const" : "pane.move_up",
-                      "description" : "Move Pane to Up Split"
+                      "description" : "Move Pane to Slot Above"
+                    },
+                    {
+                      "const" : "pane.open_rename_modal",
+                      "description" : "Rename Pane…"
                     },
                     {
                       "const" : "pane.split_down",
@@ -339,7 +351,7 @@
                     },
                     {
                       "const" : "pane.toggle_maximize",
-                      "description" : "Toggle Maximize"
+                      "description" : "Maximize or Restore Pane"
                     },
                     {
                       "const" : "program.edit",
@@ -366,12 +378,16 @@
                       "description" : "Create SSH Profile"
                     },
                     {
+                      "const" : "ssh.reconnect_pane",
+                      "description" : "Reconnect SSH Pane"
+                    },
+                    {
                       "const" : "ssh.retry_remote_helper",
                       "description" : "Retry Remote Helper"
                     },
                     {
                       "const" : "ssh.upload_files",
-                      "description" : "Copy files…"
+                      "description" : "Copy Files…"
                     },
                     {
                       "const" : "ssh_profile.insert_administrator_password",
@@ -387,7 +403,7 @@
                     },
                     {
                       "const" : "terminal.new_pane",
-                      "description" : "New Terminal Pane"
+                      "description" : "New Terminal Pane in Current Slot"
                     },
                     {
                       "const" : "terminal.reload_config",
@@ -406,20 +422,48 @@
                       "description" : "Next Workspace"
                     },
                     {
+                      "const" : "workspace.open_rename_modal",
+                      "description" : "Rename Workspace…"
+                    },
+                    {
                       "const" : "workspace.previous",
                       "description" : "Previous Workspace"
+                    },
+                    {
+                      "const" : "workspace_tab.clear_title",
+                      "description" : "Clear Tab Title"
+                    },
+                    {
+                      "const" : "workspace_tab.close",
+                      "description" : "Close Tab"
                     },
                     {
                       "const" : "workspace_tab.create",
                       "description" : "New Tab"
                     },
                     {
+                      "const" : "workspace_tab.focus_sidebar",
+                      "description" : "Focus Sidebar"
+                    },
+                    {
+                      "const" : "workspace_tab.move_left",
+                      "description" : "Move Tab Left"
+                    },
+                    {
+                      "const" : "workspace_tab.move_right",
+                      "description" : "Move Tab Right"
+                    },
+                    {
                       "const" : "workspace_tab.next",
-                      "description" : "Next Workspace Tab"
+                      "description" : "Next Tab"
+                    },
+                    {
+                      "const" : "workspace_tab.open_rename_modal",
+                      "description" : "Rename Tab…"
                     },
                     {
                       "const" : "workspace_tab.previous",
-                      "description" : "Previous Workspace Tab"
+                      "description" : "Previous Tab"
                     },
                     {
                       "const" : "workspace_tab.show_activity_sidebar",
@@ -2065,6 +2109,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "git.diff_pane.scope_branch"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "git.diff_pane.scope_uncommitted"
                           }
                         ],
@@ -2149,6 +2220,33 @@
                         "items" : [
                           {
                             "const" : "git.diff_pane.stage_selected_file"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.diff_pane.toggle_all_files"
                           }
                         ],
                         "minItems" : 1
@@ -4306,6 +4404,38 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "pane.open_rename_modal"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "pane.rename"
                           }
                         ],
@@ -5215,6 +5345,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "ssh.reconnect_pane"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "ssh.recover_profile"
                           }
                         ],
@@ -5919,7 +6076,7 @@
                               }
                             },
                             "required" : [
-                              "workspace_id"
+
                             ],
                             "type" : "object"
                           }
@@ -6043,7 +6200,7 @@
                               }
                             },
                             "required" : [
-                              "workspace_tab_id"
+
                             ],
                             "type" : "object"
                           }
@@ -6072,7 +6229,7 @@
                               }
                             },
                             "required" : [
-                              "workspace_tab_id"
+
                             ],
                             "type" : "object"
                           }
@@ -6084,6 +6241,33 @@
                         "items" : [
                           {
                             "const" : "workspace_tab.create"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "workspace_tab.focus_sidebar"
                           }
                         ],
                         "minItems" : 1
@@ -6139,6 +6323,64 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "workspace_tab.move_left"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "workspace_tab.move_right"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "workspace_tab.next"
                           }
                         ],
@@ -6153,6 +6395,35 @@
                             "additionalProperties" : false,
                             "properties" : {
 
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "workspace_tab.open_rename_modal"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
                             },
                             "required" : [
 
@@ -6490,7 +6761,7 @@
                         },
                         {
                           "const" : "browser.focus_webview",
-                          "description" : "Focus WebView"
+                          "description" : "Focus Web Page"
                         },
                         {
                           "const" : "browser.forward",
@@ -6502,7 +6773,7 @@
                         },
                         {
                           "const" : "browser.open_url",
-                          "description" : "New Browser Pane"
+                          "description" : "New Browser Pane in Current Slot"
                         },
                         {
                           "const" : "browser.reload",
@@ -6538,7 +6809,7 @@
                         },
                         {
                           "const" : "composer.send",
-                          "description" : "Send Composer"
+                          "description" : "Send Composer Contents to Terminal Pane"
                         },
                         {
                           "const" : "composer.set_draft",
@@ -6554,11 +6825,11 @@
                         },
                         {
                           "const" : "diagnostics.rebuild_indexes",
-                          "description" : "Rebuild Indexes"
+                          "description" : "Rebuild File Search Index"
                         },
                         {
                           "const" : "diagnostics.reset_file_search_index",
-                          "description" : "Reset File Search Index"
+                          "description" : "Clear File Search Index"
                         },
                         {
                           "const" : "file_preview.choose_local_file",
@@ -6622,11 +6893,11 @@
                         },
                         {
                           "const" : "file_tree.toggle_dotfiles",
-                          "description" : "Toggle Dotfiles"
+                          "description" : "Toggle Dotfiles in Files Panel"
                         },
                         {
                           "const" : "file_tree.toggle_noise",
-                          "description" : "Toggle Noise"
+                          "description" : "Toggle Noise in Files Panel"
                         },
                         {
                           "const" : "git.amend",
@@ -6670,7 +6941,7 @@
                         },
                         {
                           "const" : "git.diff_pane.next_hunk",
-                          "description" : "Next Change Hunk"
+                          "description" : "Next Change"
                         },
                         {
                           "const" : "git.diff_pane.previous_file",
@@ -6678,7 +6949,7 @@
                         },
                         {
                           "const" : "git.diff_pane.previous_hunk",
-                          "description" : "Previous Change Hunk"
+                          "description" : "Previous Change"
                         },
                         {
                           "const" : "git.diff_pane.refresh",
@@ -6687,6 +6958,10 @@
                         {
                           "const" : "git.diff_pane.revert_all",
                           "description" : "Revert All in Diff"
+                        },
+                        {
+                          "const" : "git.diff_pane.scope_branch",
+                          "description" : "Show Branch Changes"
                         },
                         {
                           "const" : "git.diff_pane.scope_uncommitted",
@@ -6705,8 +6980,12 @@
                           "description" : "Stage Selected File"
                         },
                         {
+                          "const" : "git.diff_pane.toggle_all_files",
+                          "description" : "Expand or Collapse All Files"
+                        },
+                        {
                           "const" : "git.diff_pane.toggle_file_rail",
-                          "description" : "Toggle Changed Files"
+                          "description" : "Toggle File List in Diff"
                         },
                         {
                           "const" : "git.diff_pane.unstage_all",
@@ -6746,7 +7025,7 @@
                         },
                         {
                           "const" : "git.open_diff_pane",
-                          "description" : "Open Diff Pane"
+                          "description" : "Open Diff Pane in Current Slot"
                         },
                         {
                           "const" : "git.open_rename_current_branch_modal",
@@ -6762,7 +7041,7 @@
                         },
                         {
                           "const" : "git.publish",
-                          "description" : "Publish"
+                          "description" : "Publish Branch"
                         },
                         {
                           "const" : "git.pull",
@@ -6894,7 +7173,7 @@
                         },
                         {
                           "const" : "palette.scope.history",
-                          "description" : "Search Git history"
+                          "description" : "Search Git History"
                         },
                         {
                           "const" : "palette.scope.panes",
@@ -6906,7 +7185,7 @@
                         },
                         {
                           "const" : "palette.scope.pull_requests",
-                          "description" : "Search Pull requests"
+                          "description" : "Search Pull Requests"
                         },
                         {
                           "const" : "palette.scope.remotes",
@@ -6950,35 +7229,35 @@
                         },
                         {
                           "const" : "pane.focus_down",
-                          "description" : "Focus Down Split"
+                          "description" : "Focus Slot Below"
                         },
                         {
                           "const" : "pane.focus_in_slot",
-                          "description" : "Focus Pane in Slot"
+                          "description" : "Go to Pane in Current Slot"
                         },
                         {
                           "const" : "pane.focus_left",
-                          "description" : "Focus Left Split"
+                          "description" : "Focus Slot on the Left"
                         },
                         {
                           "const" : "pane.focus_right",
-                          "description" : "Focus Right Split"
+                          "description" : "Focus Slot on the Right"
                         },
                         {
                           "const" : "pane.focus_up",
-                          "description" : "Focus Up Split"
+                          "description" : "Focus Slot Above"
                         },
                         {
                           "const" : "pane.move_down",
-                          "description" : "Move Pane to Down Split"
+                          "description" : "Move Pane to Slot Below"
                         },
                         {
                           "const" : "pane.move_left",
-                          "description" : "Move Pane to Left Split"
+                          "description" : "Move Pane to Slot on the Left"
                         },
                         {
                           "const" : "pane.move_right",
-                          "description" : "Move Pane to Right Split"
+                          "description" : "Move Pane to Slot on the Right"
                         },
                         {
                           "const" : "pane.move_to_slot",
@@ -6986,7 +7265,11 @@
                         },
                         {
                           "const" : "pane.move_up",
-                          "description" : "Move Pane to Up Split"
+                          "description" : "Move Pane to Slot Above"
+                        },
+                        {
+                          "const" : "pane.open_rename_modal",
+                          "description" : "Rename Pane…"
                         },
                         {
                           "const" : "pane.rename",
@@ -7014,7 +7297,7 @@
                         },
                         {
                           "const" : "pane.toggle_maximize",
-                          "description" : "Toggle Maximize"
+                          "description" : "Maximize or Restore Pane"
                         },
                         {
                           "const" : "program.edit",
@@ -7105,6 +7388,10 @@
                           "description" : "Create SSH Profile"
                         },
                         {
+                          "const" : "ssh.reconnect_pane",
+                          "description" : "Reconnect SSH Pane"
+                        },
+                        {
                           "const" : "ssh.recover_profile",
                           "description" : "Recover SSH Profile"
                         },
@@ -7122,7 +7409,7 @@
                         },
                         {
                           "const" : "ssh.upload_files",
-                          "description" : "Copy files…"
+                          "description" : "Copy Files…"
                         },
                         {
                           "const" : "ssh_profile.insert_administrator_password",
@@ -7138,7 +7425,7 @@
                         },
                         {
                           "const" : "terminal.new_pane",
-                          "description" : "New Terminal Pane"
+                          "description" : "New Terminal Pane in Current Slot"
                         },
                         {
                           "const" : "terminal.reload_config",
@@ -7217,16 +7504,32 @@
                           "description" : "New Tab"
                         },
                         {
+                          "const" : "workspace_tab.focus_sidebar",
+                          "description" : "Focus Sidebar"
+                        },
+                        {
                           "const" : "workspace_tab.goto",
-                          "description" : "Go to Workspace Tab"
+                          "description" : "Go to Tab"
+                        },
+                        {
+                          "const" : "workspace_tab.move_left",
+                          "description" : "Move Tab Left"
+                        },
+                        {
+                          "const" : "workspace_tab.move_right",
+                          "description" : "Move Tab Right"
                         },
                         {
                           "const" : "workspace_tab.next",
-                          "description" : "Next Workspace Tab"
+                          "description" : "Next Tab"
+                        },
+                        {
+                          "const" : "workspace_tab.open_rename_modal",
+                          "description" : "Rename Tab…"
                         },
                         {
                           "const" : "workspace_tab.previous",
-                          "description" : "Previous Workspace Tab"
+                          "description" : "Previous Tab"
                         },
                         {
                           "const" : "workspace_tab.rename",
@@ -7280,7 +7583,7 @@
                   "type" : "array"
                 },
                 {
-                  "description" : "Disable this shortcut in this context.",
+                  "description" : "Disable these keys in this context.",
                   "type" : "null"
                 },
                 {
@@ -7299,14 +7602,14 @@
                 }
               ]
             },
-            "description" : "Map a shortcut to an action, [action, payload], or null to disable it. Name a leader prefix with {\"group\": \"name\"}. Examples: cmd-p, ctrl-shift-t, <leader> w c. Shortcut syntax is validated by ibùdó.",
+            "description" : "Map keys to an action, [action, payload], or null to disable them. Name a leader prefix with {\"group\": \"name\"}. Examples: cmd-p, ctrl-shift-t, <leader> w c. ibùdó checks the key names.",
             "propertyNames" : {
               "minLength" : 1
             },
             "type" : "object"
           },
           "context" : {
-            "description" : "The shortcut routing context for this group.",
+            "description" : "Where the keybindings in this group work.",
             "enum" : [
               "Workspace",
               "WorkspaceTab",
@@ -7335,7 +7638,7 @@
       "type" : "array"
     }
   },
-  "description" : "The complete keymap. Groups contain a context and shortcut bindings. ibùdó validates shortcut syntax, conflicts, and action availability when applying bindings.",
+  "description" : "The complete keymap. Groups contain a context and its keybindings. ibùdó checks key names, conflicts and action availability when it applies them.",
   "oneOf" : [
     {
       "$ref" : "#/definitions/groups"

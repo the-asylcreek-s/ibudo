@@ -25,7 +25,7 @@ extension ForwardedPaneOwnershipTests {
     defer { graph.retire() }
     graph.isDisplayed = true
     _ = graph.selectedSurface()
-    graph.standInSSHServer(owner)
+    let server = graph.standInSSHServer(owner)
     XCTAssertSuccess(
       try await graph.dispatchAsync(
         ActionRequest(
@@ -48,14 +48,23 @@ extension ForwardedPaneOwnershipTests {
       return profiles.validProfiles.contains { $0.lastLaunchAttemptAt != nil }
     }
 
-    let refused = await graph.terminalBootstrap.reconnectSSHPane(pane.id)
-    XCTAssertFalse(refused)
+    let reconnect = ActionRequest(id: "ssh.reconnect_pane")
+    let refused = try await graph.dispatchAsync(reconnect)
+    guard case .unavailable(let refusal) = refused else { return XCTFail("\(refused)") }
+    XCTAssertEqual(refusal.diagnosticCode, "ssh_reconnect_unavailable")
     await owner.simulateClosedConnection()
     try await wait("owner says the pane is down") {
       sshPanes().first?.sshTerminalContext?.startupProgress?.canReconnect == true
     }
-    let reconnected = await graph.terminalBootstrap.reconnectSSHPane(pane.id)
-    XCTAssertTrue(reconnected)
+    let startReconnect = server.onSSHReconnect
+    server.onSSHReconnect = { pane, generation in
+      server.onSSHReconnect = startReconnect
+      // The first press still waits for this reply, so a second one joins it.
+      self.XCTAssertSuccess(try await graph.dispatchAsync(reconnect))
+      return try await startReconnect?(pane, generation)
+    }
+    XCTAssertSuccess(try await graph.dispatchAsync(reconnect))
+    XCTAssertEqual(server.sshReconnects.count, 1)
     try await wait("replacement pane ready on the owner") {
       let panes = sshPanes()
       return panes.count == 1 && panes[0].id == pane.id
@@ -319,8 +328,10 @@ extension ForwardedPaneOwnershipTests {
     if !coalesced {
       let before = contexts().map { $0.serverResource }
       await owner.setMissingReconnectProfile(true)
-      let accepted = await local.terminalRuntimeBootstrap.reconnectSSHPane(pane.id)
-      XCTAssertFalse(accepted)
+      let result = try await local.actionDispatcher.dispatchAsync(
+        ActionRequest(id: "ssh.reconnect_pane"), context: local.currentActionContext())
+      guard case .failed(let failure) = result else { return XCTFail("\(result)") }
+      XCTAssertEqual(failure.diagnostic.diagnosticCode, "ssh_reconnect_failed")
       XCTAssertEqual(contexts().map { $0.serverResource }, before)
       XCTAssertTrue(contexts().allSatisfy { $0.startupProgress?.canReconnect == true })
     }

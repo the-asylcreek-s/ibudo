@@ -63,7 +63,24 @@ extension WorkspaceActionHandlers {
       openRenameModalAvailability: openRenameModalAvailability(runtime),
       openRenameModal: openRenameModalHandler(runtime),
       revealPaneAvailability: runtimeAvailability(runtime),
-      revealPane: revealPaneHandler(runtime)
+      revealPane: revealPaneHandler(runtime),
+      focusSidebarAvailability: { _, context in
+        switch context.activePanelMode {
+        case .ports, .activity:
+          .unavailable(
+            ActionUnavailable(
+              reason: "This sidebar has nothing to type in.",
+              diagnosticCode: "sidebar_focus_unavailable"))
+        case .files, .git, .snippets, .ssh, nil: .available
+        }
+      },
+      focusSidebar: { request, _, _ in
+        MainActor.assumeIsolated {
+          guard let runtime = runtime.runtime() else { return missingRuntime(request) }
+          runtime.sidebarFocusRequest.send()
+          return succeeded(request.id)
+        }
+      }
     )
   }
 
@@ -327,6 +344,32 @@ extension WorkspaceActionHandlers {
     return .found(workspace: workspace, serverID: serverID)
   }
 
+  /// The workspace to rename: the one the request names, or else the one being shown.
+  private static func workspaceToRename(
+    _ request: ActionRequest, runtime: IbudoRuntime
+  ) -> WorkspaceLookup {
+    var payload = request.payload
+    if payload["workspace_id"] == nil {
+      switch runtime.remoteServers.workspaceServices {
+      case .local:
+        payload["workspace_id"] = .string(runtime.workspaceStore.selectedWorkspaceID.rawValue)
+      case .forwarded(let graph):
+        payload["workspace_id"] = .string(graph.workspaceStore.selectedWorkspaceID.rawValue)
+        payload["server"] = .string(graph.serverID)
+      case .unavailable: return .refused(ForwardedWorkspaceGraph.offlineAction)
+      }
+    }
+    let named = ActionRequest(id: request.id, payload: payload)
+    guard let workspaceID = payloadWorkspaceID(in: named) else {
+      return .refused(missingWorkspaceIDUnavailable())
+    }
+    let lookup = workspace(workspaceID, request: named, runtime: runtime)
+    if case .found(let workspace, _) = lookup, workspace.isDefault {
+      return .refused(protectedDefault("renamed"))
+    }
+    return lookup
+  }
+
   private static func openRenameModalAvailability(
     _ runtime: WorkspaceActionRuntimeContext
   ) -> ActionAvailabilityEvaluator {
@@ -335,13 +378,9 @@ extension WorkspaceActionHandlers {
         guard let runtime = runtime.runtime() else {
           return .unavailable(missingRuntimeUnavailable(request))
         }
-        guard let workspaceID = payloadWorkspaceID(in: request) else {
-          return .unavailable(missingWorkspaceIDUnavailable())
-        }
-        switch workspace(workspaceID, request: request, runtime: runtime) {
+        switch workspaceToRename(request, runtime: runtime) {
         case .refused(let reason): return .unavailable(reason)
-        case .found(let workspace, _):
-          return workspace.isDefault ? .unavailable(protectedDefault("renamed")) : .available
+        case .found: return .available
         }
       }
     }
@@ -354,15 +393,11 @@ extension WorkspaceActionHandlers {
     { request, _, _ in
       MainActor.assumeIsolated {
         guard let runtime = runtime.runtime() else { return missingRuntime(request) }
-        guard let workspaceID = payloadWorkspaceID(in: request) else {
-          return missingWorkspaceID(actionID: "workspace.open_rename_modal")
-        }
-        switch workspace(workspaceID, request: request, runtime: runtime) {
+        switch workspaceToRename(request, runtime: runtime) {
         case .refused(let reason): return .unavailable(reason)
         case .found(let workspace, let serverID):
-          if workspace.isDefault { return .unavailable(protectedDefault("renamed")) }
           runtime.workspaceRenameIntent.request(
-            ServerResourceReference(serverID: serverID, resourceID: workspaceID.rawValue))
+            ServerResourceReference(serverID: serverID, resourceID: workspace.id.rawValue))
           return succeeded("workspace.open_rename_modal")
         }
       }

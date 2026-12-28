@@ -280,6 +280,17 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertTrue(surface.isKeyboardFocusedPaneContentID("pane-b"))
   }
 
+  func testOnlyAnActionThatFocusesAPaneMovesFocusWhileThePaletteIsUsed() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+
+    stream.graph.yieldKeyboardToPalette()
+    XCTAssertTrue(stream.graph.keepsFocusFromBeforePalette)
+
+    _ = stream.graph.claimFocus("pane-b", in: "tab-a")
+    XCTAssertFalse(stream.graph.keepsFocusFromBeforePalette)
+  }
+
   func testATabFirstShownUnderAnOpenPaletteLeavesItTheKeyboard() async throws {
     let stream = try await startViewerStream()
     defer { stream.graph.retire() }
@@ -395,14 +406,15 @@ extension ForwardedPaneOwnershipTests {
   }
 
   /// Dispatches the tab close, waits for its command, and returns once the rows removed the tab.
-  private func closeTab(_ id: WorkspaceTabID, on stream: ViewerStream) async throws
-    -> RecordingCommandChannel
-  {
+  private func closeTab(
+    _ id: WorkspaceTabID, namingIt: Bool = true, on stream: ViewerStream
+  ) async throws -> RecordingCommandChannel {
     let channel = RecordingCommandChannel.attach(
       to: try XCTUnwrap(stream.graph.sessionWriter.sessionCommands))
     let before = paneShape(stream)
     let request = ActionRequest(
-      id: "workspace_tab.close", payload: ["workspace_tab_id": .string(id.rawValue)])
+      id: "workspace_tab.close",
+      payload: namingIt ? ["workspace_tab_id": .string(id.rawValue)] : [:])
     let closing = Task { @MainActor in try await stream.graph.dispatchAsync(request) }
     try await eventually { channel.sent.count == 1 }
     XCTAssertEqual(
@@ -435,7 +447,7 @@ extension ForwardedPaneOwnershipTests {
     defer { stream.graph.retire() }
     XCTAssertTrue(stream.holdsFocus("pane-a"))
 
-    _ = try await closeTab("tab-a", on: stream)
+    _ = try await closeTab("tab-a", namingIt: false, on: stream)
 
     let survivor = try XCTUnwrap(stream.tab("tab-b")?.paneContents.first?.id)
     XCTAssertEqual(stream.graph.workspaceStore.selectedTabStore.selectedTabID, "tab-b")

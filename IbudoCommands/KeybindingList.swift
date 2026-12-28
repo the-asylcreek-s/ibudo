@@ -1,0 +1,362 @@
+import IbudoCore
+
+/// The page's sections, in the order they show.
+public enum KeybindingTopic: String, CaseIterable, Sendable {
+  case palette = "Palette"
+  case workspaces = "Workspaces"
+  case tabs = "Tabs"
+  case panes = "Panes"
+  case terminal = "Terminal"
+  case sendKeys = "Send keys"
+  case browser = "Browser"
+  case composer = "Composer"
+  case files = "Files"
+  case filePreview = "File preview"
+  case git = "Git"
+  case snippets = "Snippets"
+  case ssh = "SSH"
+  case editor = "Editor"
+  case ibudo = "ibùdó"
+
+  init(_ actionID: ActionID) {
+    switch actionID.rawValue.prefix(while: { $0 != "." }) {
+    case "command_palette", "palette": self = .palette
+    case "workspace": self = .workspaces
+    case "workspace_tab": self = .tabs
+    case "pane": self = .panes
+    case "terminal", "program": self = .terminal
+    case "input": self = .sendKeys
+    case "browser": self = .browser
+    case "composer": self = .composer
+    case "file_tree": self = .files
+    case "file_preview": self = .filePreview
+    case "git", "github": self = .git
+    case "snippet", "snippets": self = .snippets
+    case "ssh", "ssh_profile", "transfer": self = .ssh
+    case "tool": self = .editor
+    default: self = .ibudo
+    }
+  }
+}
+
+extension KeymapContext {
+  /// What the Keybindings page calls this context.
+  public var placeName: String {
+    switch self {
+    case .workspace, .workspaceTab: "Everywhere"
+    case .pane: "Panes"
+    case .terminalPane: "Terminals"
+    case .sshPane: "SSH terminals"
+    case .browserPane: "Browser"
+    case .filePreviewPane: "File previews"
+    case .diffPane: "Diffs"
+    case .composer: "Composer"
+    case .gitPanel: "Git panel"
+    case .fileTreePanel: "Files panel"
+    case .snippetsPanel: "Snippets panel"
+    case .settings: "Settings"
+    case .commandPalette: "Command palette"
+    }
+  }
+
+  /// Where an action finds what it acts on.
+  static func places(for actionID: ActionID) -> [KeymapContext] {
+    let everyPane: [KeymapContext] = [
+      .workspace, .pane, .terminalPane, .sshPane, .browserPane, .filePreviewPane, .diffPane,
+    ]
+    // These two open a pane, so they need none.
+    if ["browser.open_url", "file_preview.choose_local_file"].contains(actionID) {
+      return everyPane
+    }
+    if actionID.rawValue.hasPrefix("git.diff_pane.") { return [.diffPane] }
+    return switch actionID.rawValue.prefix(while: { $0 != "." }) {
+    case "input": [.terminalPane, .sshPane]
+    case "browser": [.browserPane]
+    case "file_preview": [.filePreviewPane]
+    case "file_tree": [.fileTreePanel]
+    case "ssh_profile": [.sshPane]
+    case "ssh" where ["ssh.reconnect_pane", "ssh.retry_remote_helper"].contains(actionID):
+      [.sshPane]
+    case "composer": everyPane + [.composer]
+    case "git", "github": everyPane + [.gitPanel]
+    case "snippet", "snippets": everyPane + [.snippetsPanel]
+    default: everyPane
+    }
+  }
+}
+
+/// Why a keybinding in the file does nothing.
+public enum KeybindingProblem: Equatable, Sendable {
+  /// Settings or the command palette, which the file accepts but never look keys up in.
+  case deadPlace(KeymapContext)
+  case unknownAction(ActionID)
+  case wrongDetails
+  case ineligibleAction
+  case sameKeys(as: String)
+  case isLeaderKey(String)
+  case leaderKeyAlsoRuns(leader: String, title: String)
+
+  var message: String {
+    switch self {
+    case .deadPlace(.commandPalette): "keybindings don't work in the command palette"
+    case .deadPlace: "keybindings don't work in Settings"
+    case .unknownAction(let id): "ibùdó has no action called \(id.rawValue)"
+    case .wrongDetails: "its details are wrong"
+    case .ineligibleAction: "this action can't have a keybinding"
+    case .sameKeys(let title): "same keys as \(title)"
+    case .isLeaderKey(let leader): "\(leader) is the leader key"
+    case .leaderKeyAlsoRuns(let leader, let title): "\(leader) also runs \(title)"
+    }
+  }
+}
+
+public struct KeybindingRow: Identifiable, Equatable, Sendable {
+  public let id: String
+  /// The canonical ID, even when the entries use a deprecated one.
+  public let actionID: ActionID
+  public let title: String
+  public let topic: KeybindingTopic
+  /// The keybinding as it stands in the keymap. Nil for an action without one.
+  public let entry: KeymapBindingEntry?
+  /// What a new keybinding on this row runs.
+  let value: KeymapBindingValue
+  /// More words to find the action by.
+  let keywords: [String]
+  public let problem: KeybindingProblem?
+
+  public var context: KeymapContext? { entry?.context }
+
+  /// The places to offer, with the one the keybinding has when a file puts it somewhere else.
+  public func places(with current: KeymapContext) -> [KeymapContext] {
+    let places = KeymapContext.places(for: actionID)
+    return places.contains { $0.placeName == current.placeName } ? places : places + [current]
+  }
+
+  /// Where a new keybinding starts out.
+  public var defaultPlace: KeymapContext {
+    let places = KeymapContext.places(for: actionID)
+    return switch topic {
+    case .panes: .pane
+    case .composer: .composer
+    default: places[0]
+    }
+  }
+
+  public var problemText: String? { problem.map { "Not working: \($0.message)" } }
+
+  public func display(leader: ConfiguredLeaderShortcut?) -> ShortcutDisplay? {
+    entry.map { ShortcutDisplay(trigger: $0.trigger, leader: leader) }
+  }
+
+  /// The key an `input.send_key` row sends, unless its line has none that can be read.
+  public var sentKey: InputKeyStroke? {
+    keySent(by: actionID, value.payload)
+  }
+
+  /// The title, with a sent key in words.
+  public var spokenTitle: String {
+    sentKey.map { "Send \(ShortcutDisplay(sending: $0).spokenText)" } ?? title
+  }
+
+  public func accessibilityLabel(leader: ConfiguredLeaderShortcut?) -> String {
+    guard let context, let display = display(leader: leader) else {
+      return "\(spokenTitle), no keybinding"
+    }
+    return [spokenTitle, context.placeName, display.spokenText, problemText]
+      .compactMap { $0 }.joined(separator: ", ")
+  }
+}
+
+/// The Keybindings page's rows, made from the running keymap.
+public struct KeybindingList: Sendable {
+  /// Every row, whatever the page's filter and search show.
+  let rows: [KeybindingRow]
+
+  public init(
+    keymap: IbudoKeymap, registry: ActionRegistry,
+    diagnostics: [ShortcutResolutionDiagnostic] = [], conflicts: [ShortcutConflictDiagnostic] = []
+  ) {
+    let live = Self.liveEntries(in: keymap, registry: registry)
+    let problems = Self.problems(
+      in: live, registry: registry, diagnostics: diagnostics, conflicts: conflicts)
+
+    func row(
+      _ actionID: ActionID, id: String, title: String, entry: KeymapBindingEntry? = nil,
+      value: KeymapBindingValue, problem: KeybindingProblem? = nil
+    ) -> KeybindingRow {
+      KeybindingRow(
+        id: "\(actionID.rawValue)\(id)", actionID: actionID, title: title,
+        topic: registry.contains(id: actionID) ? KeybindingTopic(actionID) : .ibudo,
+        entry: entry, value: value,
+        keywords: registry.descriptor(for: actionID)?.keywords ?? [], problem: problem)
+    }
+
+    let bound = live.map { entry in
+      row(
+        entry.actionID, id: "|\(entry.slot.name)", title: Self.title(of: entry, registry: registry),
+        entry: entry.entry, value: entry.entry.value, problem: problems[entry.slot])
+    }
+    let boundIDs = Set(live.map(\.actionID))
+    let unbound = registry.allDescriptors().filter {
+      ShortcutKeymapEligibility.runsWithoutDetails($0) && !boundIDs.contains($0.id)
+    }.map { row($0.id, id: "", title: $0.title, value: .action($0.id, payload: [:])) }
+    let unboundNumbers = Self.numbers.filter { registry.contains(id: $0.key) }
+      .flatMap { actionID, numbers in
+        numbers.filter { number in
+          !live.contains {
+            $0.actionID == actionID && Self.number(actionID, $0.entry.value.payload) == number
+          }
+        }.map { number in
+          row(
+            actionID, id: "|\(number)", title: Self.title(actionID, number: number),
+            value: .action(actionID, payload: ["index": .number(Double(number))]))
+        }
+      }
+
+    // An action's keybindings keep the order of the file, or of their numbers.
+    func order(_ row: KeybindingRow) -> Int {
+      Self.number(row.actionID, row.value.payload).map { $0 == 0 ? .max : $0 } ?? 0
+    }
+    rows = (bound + unbound + unboundNumbers).enumerated().sorted {
+      ($0.element.actionID.rawValue, order($0.element), $0.offset)
+        < ($1.element.actionID.rawValue, order($1.element), $1.offset)
+    }.map(\.element)
+  }
+
+  /// The numbers an action takes. Each has a row of its own, and 0 is the last tab.
+  private static let numbers: [ActionID: [Int]] = [
+    "workspace_tab.goto": Array(0...9),
+    "pane.focus_in_slot": Array(1...9),
+  ]
+
+  static func number(_ actionID: ActionID, _ payload: [String: ActionPayload]) -> Int? {
+    guard numbers[actionID] != nil, case .number(let number) = payload["index"] else { return nil }
+    return Int(exactly: number)
+  }
+
+  private static func title(_ actionID: ActionID, number: Int) -> String {
+    if actionID == "pane.focus_in_slot" { return "Go to Pane \(number) in Current Slot" }
+    return number == 0 ? "Go to Last Tab" : "Go to Tab \(number)"
+  }
+
+  /// What the running map keeps: the last entry for each place and trigger, unless it is `null`.
+  static func liveEntries(in keymap: IbudoKeymap, registry: ActionRegistry) -> [LiveEntry] {
+    var last: [Slot: Int] = [:]
+    for (position, entry) in keymap.bindingEntries.enumerated() {
+      last[Slot(context: entry.context, trigger: entry.trigger)] = position
+    }
+    return keymap.bindingEntries.enumerated().compactMap { position, entry in
+      let slot = Slot(context: entry.context, trigger: entry.trigger)
+      guard last[slot] == position, let actionID = entry.value.actionID else { return nil }
+      return LiveEntry(
+        position: position, slot: slot, entry: entry,
+        actionID: registry.canonicalID(for: actionID))
+    }
+  }
+
+  static func title(of entry: LiveEntry, registry: ActionRegistry) -> String {
+    let payload = entry.entry.value.payload
+    if let number = number(entry.actionID, payload) {
+      return title(entry.actionID, number: number)
+    }
+    if let key = keySent(by: entry.actionID, payload) {
+      return "Send \(ShortcutDisplay(sending: key).keysText)"
+    }
+    let title = registry.descriptor(for: entry.actionID)?.title ?? entry.actionID.rawValue
+    if entry.actionID == "program.open", case .string(let program)? = payload["program"] {
+      return "\(title) \(program)"
+    }
+    return title
+  }
+
+  /// The first reason found for an entry wins.
+  private static func problems(
+    in live: [LiveEntry], registry: ActionRegistry,
+    diagnostics: [ShortcutResolutionDiagnostic], conflicts: [ShortcutConflictDiagnostic]
+  ) -> [Slot: KeybindingProblem] {
+    let entries = Dictionary(uniqueKeysWithValues: live.map { ($0.slot, $0) })
+    var problems: [Slot: KeybindingProblem] = [:]
+    func mark(_ slot: Slot, _ problem: KeybindingProblem) {
+      if problems[slot] == nil { problems[slot] = problem }
+    }
+    func title(_ slot: Slot, _ actionID: ActionID) -> String {
+      entries[slot].map { Self.title(of: $0, registry: registry) } ?? actionID.rawValue
+    }
+
+    for diagnostic in diagnostics {
+      let found: (Slot, KeybindingProblem)? =
+        switch diagnostic {
+        case .unknownActionID(let id, let context, let shortcut):
+          (Slot(context: context, trigger: .shortcut(shortcut)), .unknownAction(id))
+        case .unknownLeaderActionID(let id, let context, let sequence):
+          (Slot(context: context, trigger: .leaderSequence(sequence)), .unknownAction(id))
+        case .invalidPayload(_, let context, let shortcut, _):
+          (Slot(context: context, trigger: .shortcut(shortcut)), .wrongDetails)
+        case .invalidLeaderPayload(_, let context, let sequence, _):
+          (Slot(context: context, trigger: .leaderSequence(sequence)), .wrongDetails)
+        case .ineligibleActionID(_, let context, let shortcut):
+          (Slot(context: context, trigger: .shortcut(shortcut)), .ineligibleAction)
+        case .ineligibleLeaderActionID(_, let context, let sequence):
+          (Slot(context: context, trigger: .leaderSequence(sequence)), .ineligibleAction)
+        case .deprecatedAlias, .deprecatedLeaderAlias: nil
+        }
+      guard let (slot, problem) = found,
+        entries[slot]?.actionID == registry.canonicalID(for: diagnostic.actionID)
+      else { continue }
+      mark(slot, problem)
+    }
+    for entry in live
+    where entry.slot.context == .settings || entry.slot.context == .commandPalette {
+      mark(entry.slot, .deadPlace(entry.slot.context))
+    }
+    for conflict in conflicts {
+      switch conflict {
+      case .conflict(let shortcut, let leftContext, let rightContext, let leftID, let rightID):
+        let left = Slot(context: leftContext, trigger: .shortcut(shortcut))
+        let right = Slot(context: rightContext, trigger: .shortcut(shortcut))
+        mark(left, .sameKeys(as: title(right, rightID)))
+        mark(right, .sameKeys(as: title(left, leftID)))
+      case .leaderConflict(let sequence, let leftContext, let rightContext, let leftID, let rightID):
+        let left = Slot(context: leftContext, trigger: .leaderSequence(sequence))
+        let right = Slot(context: rightContext, trigger: .leaderSequence(sequence))
+        mark(left, .sameKeys(as: title(right, rightID)))
+        mark(right, .sameKeys(as: title(left, leftID)))
+      case .shortcutConflictWithConfiguredLeader(
+        let shortcut, let context, let leaderContext, let actionID, _, let sequence):
+        let keys = ShortcutDisplayLabel.keys(for: shortcut).joined()
+        let regular = Slot(context: context, trigger: .shortcut(shortcut))
+        mark(regular, .isLeaderKey(keys))
+        mark(
+          Slot(context: leaderContext, trigger: .leaderSequence(sequence)),
+          .leaderKeyAlsoRuns(leader: keys, title: title(regular, actionID)))
+      }
+    }
+    return problems
+  }
+}
+
+struct Slot: Hashable {
+  let context: KeymapContext
+  let trigger: KeymapBindingTrigger
+
+  var name: String {
+    switch trigger {
+    case .shortcut(let shortcut): "\(context.rawValue)|\(shortcut.normalized)"
+    case .leaderSequence(let sequence):
+      "\(context.rawValue)|\(ShortcutDisplayLabel.label(for: sequence))"
+    }
+  }
+}
+
+struct LiveEntry {
+  let position: Int
+  let slot: Slot
+  let entry: KeymapBindingEntry
+  let actionID: ActionID
+}
+
+/// The key an `input.send_key` entry sends.
+private func keySent(by actionID: ActionID, _ payload: [String: ActionPayload]) -> InputKeyStroke? {
+  guard actionID == "input.send_key", case .string(let raw) = payload["key"] else { return nil }
+  return InputKeyStroke(raw)
+}

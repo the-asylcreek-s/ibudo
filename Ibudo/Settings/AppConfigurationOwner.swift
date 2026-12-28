@@ -28,6 +28,7 @@ final class AppConfigurationOwner {
   private var controlRevision: (token: String, source: ConfigurationSourceSnapshot)?
   private let bootstrapper: ConfigurationBootstrapper
   private let editor: ConfigurationSourceEditor
+  private let keymapEditor = KeymapSourceEditor()
   private let activityEventStore: (any ActivityEventSink)?
   private let ghosttyFonts: @MainActor (ConfigurationBootstrapResult) -> GhosttyFontDefaults?
   private var ghosttyFontDefaults: GhosttyFontDefaults?
@@ -81,6 +82,17 @@ final class AppConfigurationOwner {
       ?? "Saved, not applied. Review Config & Diagnostics."
   }
 
+  /// The caller shows the message itself, so it is not shown a second time under Needs attention.
+  func takeSaveFailureMessage() -> String {
+    defer { operationError = nil }
+    return saveFailureMessage
+  }
+
+  /// The file did not load, so the values in use are the last valid ones or the defaults.
+  func isNotLoaded(_ domain: DiagnosticDomain) -> Bool {
+    current.diagnostics.contains { $0.domain == domain && $0.severity != .warning }
+  }
+
   var reloadFailureMessage: String? {
     operationError ?? terminalApplicationError
       ?? current.diagnostics.first(where: { $0.domain == .config || $0.domain == .keymap })?.summary
@@ -95,11 +107,13 @@ final class AppConfigurationOwner {
   func cancelPreview() { applyAppearance() }
 
   @discardableResult
+  /// Without `expected`, the change goes on top of whatever the file holds now.
   func save(
     _ setting: ConfigurationSetting, value: String?,
-    expected: ConfigurationSourceSnapshot
+    expected: ConfigurationSourceSnapshot? = nil
   ) async -> Bool {
     await saveAndReload {
+      let expected = try expected ?? source()
       if let value {
         _ = try editor.set(setting, value: value, expected: expected)
       } else {
@@ -116,6 +130,19 @@ final class AppConfigurationOwner {
     guard let warning = current.diagnostics.first(where: { $0.domain == .config }) else { return true }
     operationError = "Saved, not applied. \(warning.summary)"
     return false
+  }
+
+  /// nil: `saveFailureMessage` says why.
+  func saveKeymap(_ edit: KeymapEdit) async -> KeymapSave? {
+    var save: KeymapSave?
+    let accepted = await saveAndReload(domain: .keymap) {
+      save = try keymapEditor.apply(edit, at: current.paths.keymapURL)
+    }
+    return accepted ? save : nil
+  }
+
+  func undoKeymap(_ save: KeymapSave) async -> Bool {
+    await saveAndReload(domain: .keymap) { try keymapEditor.undo(save) }
   }
 
   /// `previous` is nil for a new program. A refusal is thrown, because the program's row shows it.
@@ -136,7 +163,9 @@ final class AppConfigurationOwner {
     return await applySaved()
   }
 
-  private func saveAndReload(_ write: () throws -> Void) async -> Bool {
+  private func saveAndReload(
+    domain: DiagnosticDomain = .config, _ write: () throws -> Void
+  ) async -> Bool {
     do {
       try write()
     } catch {
@@ -144,18 +173,18 @@ final class AppConfigurationOwner {
       applyAppearance()
       return false
     }
-    return await applySaved()
+    return await applySaved(domain)
   }
 
-  private func applySaved() async -> Bool {
+  private func applySaved(_ domain: DiagnosticDomain = .config) async -> Bool {
     let reloaded = await reloadFiles(retryPendingTerminals: false)
-    // Keymap problems and a missing theme show in the diagnostics but are independent of the
-    // saved setting.
-    let configError = current.diagnostics.first { $0.domain == .config && $0.severity == .error }
-    let accepted =
-      reloaded || (operationError == nil && !terminalApplicationPending && configError == nil)
+    // Problems in the other file and warnings show in the diagnostics but are independent of the
+    // saved change. So is an earlier terminal failure when only the keymap was saved.
+    let error = current.diagnostics.first { $0.domain == domain && $0.severity == .error }
+    let terminalsFailed = domain == .config && terminalApplicationPending
+    let accepted = reloaded || (operationError == nil && !terminalsFailed && error == nil)
     // A failed terminal reload has its own message in terminalApplicationError.
-    let reason = operationError ?? configError?.summary
+    let reason = operationError ?? error?.summary
     if !accepted, let reason { operationError = "Saved, not applied. \(reason)" }
     return accepted
   }

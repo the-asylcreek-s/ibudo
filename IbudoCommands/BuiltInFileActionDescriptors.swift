@@ -192,7 +192,7 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "file_tree.toggle_dotfiles",
-        title: "Toggle Dotfiles",
+        title: "Toggle Dotfiles in Files Panel",
         category: .fileTree,
         context: .fileTreePanel,
         availability: actions.toggleDotfilesAvailability,
@@ -200,7 +200,7 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "file_tree.toggle_noise",
-        title: "Toggle Noise",
+        title: "Toggle Noise in Files Panel",
         category: .fileTree,
         context: .fileTreePanel,
         availability: actions.toggleNoiseAvailability,
@@ -215,7 +215,8 @@ extension BuiltInActions {
     [
       descriptor(
         id: "diagnostics.rebuild_indexes",
-        title: "Rebuild Indexes",
+        title: "Rebuild File Search Index",
+        keywords: ["indexes"],
         category: .diagnostics,
         context: .workspaceTab,
         recordsActivity: true,
@@ -224,7 +225,8 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "diagnostics.reset_file_search_index",
-        title: "Reset File Search Index",
+        title: "Clear File Search Index",
+        keywords: ["reset"],
         category: .diagnostics,
         context: .workspaceTab,
         recordsActivity: true,

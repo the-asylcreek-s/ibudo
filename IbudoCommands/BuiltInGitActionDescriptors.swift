@@ -9,7 +9,7 @@ extension BuiltInActions {
     [
       descriptor(
         id: "git.open_diff_pane",
-        title: "Open Diff Pane",
+        title: "Open Diff Pane in Current Slot",
         category: .git,
         context: .workspaceTab,
         payloadSchema: ActionPayloadSchema(fields: [

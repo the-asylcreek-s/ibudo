@@ -7,7 +7,7 @@ public enum ConfigurationSettingCategory: String, CaseIterable, Sendable {
   case browser = "Browser"
   case filesAndGit = "Files & Git"
   case notifications = "Notifications"
-  case shortcuts = "Shortcuts"
+  case keybindings = "Keybindings"
   case startupAndStorage = "Startup & Storage"
 }
 
@@ -92,7 +92,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .showDotfiles, .showNoise, .noise, .previewWrapLines, .previewMarkdown, .showAuthorPhotos:
       .filesAndGit
     case .notificationsEnabled, .notificationSound, .dockBadge: .notifications
-    case .leader, .leaderTimeout, .paletteNumberHintDelay: .shortcuts
+    case .leader, .leaderTimeout, .paletteNumberHintDelay: .keybindings
     case .restoreOnStartup, .githubCacheTTL, .runtimeLogRetention, .downloadsDirectory:
       .startupAndStorage
     }
@@ -122,7 +122,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .newTabPosition: "New workspace tab opens"
     case .searchEngine: "Default search engine"
     case .pullRequestDestination: "Open pull requests in"
-    case .leader: "Leader shortcut"
+    case .leader: "Leader key"
     case .leaderTimeout: "Leader hint delay (milliseconds)"
     case .paletteNumberHintDelay: "Palette number hint delay (milliseconds)"
     case .restoreOnStartup: "Restore on startup"
@@ -177,7 +177,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .newTabPosition: "Right after the current workspace tab, or at the end."
     case .searchEngine: "Search provider used for browser search input."
     case .pullRequestDestination: "Choose the browser used to open GitHub pull requests."
-    case .leader: "A shortcut prefix for leader bindings in keymap.jsonc."
+    case .leader: "Starts a leader keybinding, which is this key and then one or two more."
     case .leaderTimeout:
       "Pause after the leader before next-key hints appear. The sequence waits for a key or Esc."
     case .paletteNumberHintDelay:

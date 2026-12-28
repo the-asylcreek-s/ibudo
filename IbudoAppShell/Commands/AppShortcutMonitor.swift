@@ -62,10 +62,10 @@ public final class AppShortcutMonitor {
   }
 }
 
-private final class LocalEventMonitor {
+public final class LocalEventMonitor {
   private var token: Any?
 
-  init(
+  public init(
     matching mask: NSEvent.EventTypeMask,
     handler: @escaping (NSEvent) -> NSEvent?
   ) {
@@ -76,7 +76,7 @@ private final class LocalEventMonitor {
     invalidate()
   }
 
-  func invalidate() {
+  public func invalidate() {
     guard let token else {
       return
     }

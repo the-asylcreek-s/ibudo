@@ -165,15 +165,20 @@ extension AppShellBonsplitLayoutAdapterTests {
     let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
     let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
 
-    for action in [TabContextAction.clearName, .moveToLeftPane, .moveToRightPane, .toggleZoom, .togglePin] {
+    for action in [
+      TabContextAction.rename, .clearName, .moveToLeftPane, .moveToRightPane, .toggleZoom, .togglePin,
+    ] {
       surface.controller.requestTabContextAction(action, for: tabID, inPane: paneID)
     }
 
     XCTAssertEqual(
       recorder.requests.map(\.id),
-      ["pane.clear_title", "pane.move_left", "pane.move_right", "pane.toggle_maximize"])
+      [
+        "pane.open_rename_modal", "pane.clear_title", "pane.move_left", "pane.move_right",
+        "pane.toggle_maximize",
+      ])
     XCTAssertEqual(
-      recorder.requests.map { $0.payload["pane_id"] }, Array(repeating: .string("pane-1"), count: 4))
+      recorder.requests.map { $0.payload["pane_id"] }, Array(repeating: .string("pane-1"), count: 5))
   }
 
   func testPaneReferenceIsScopedToTheOwningServer() {

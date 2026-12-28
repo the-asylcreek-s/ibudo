@@ -316,6 +316,7 @@ public final class FocusTransitionCoordinator {
       actionContext: actionContext,
       firstResponderIsComposer: firstResponderIsComposer,
       firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
+      firstResponderIsInPanel: FocusResponderAdapter.isInPanel(firstResponder),
       modalActive: modalActive
     )
     let capturedActionContext = actionContext.clearingKeyboardOwner(unless: capturedOwner)
@@ -371,7 +372,7 @@ public final class FocusTransitionCoordinator {
     updateFocusPresentation(
       paneID: applied.restoredPaneID,
       owner: applied.restoredOwner,
-      actionContext: snapshot.actionContext
+      actionContext: applied.replacementContext ?? snapshot.actionContext
     )
     if recordsDiagnostics {
       diagnostics.traceRecorder?.recordRestoreApplied(
@@ -403,6 +404,7 @@ public final class FocusTransitionCoordinator {
       actionContext: actionContext,
       firstResponderIsComposer: firstResponderIsComposer,
       firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
+      firstResponderIsInPanel: FocusResponderAdapter.isInPanel(firstResponder),
       modalActive: actionContext.modalState != nil
         || FocusResponderAdapter.windowHasModalSurface(window)
     )
@@ -603,6 +605,8 @@ public final class FocusTransitionCoordinator {
     actionContext.focusedWindowID = focusedWindowID
     let firstResponderIsNativeTextInput = FocusResponderAdapter.isNativeTextInput(firstResponder)
     let firstResponderIsComposer = FocusResponderAdapter.isComposerTextInput(firstResponder)
+    let firstResponderIsInPanel = FocusResponderAdapter.isInPanel(firstResponder)
+    actionContext.panelHasKeyboard = firstResponderIsInPanel
     let modalState: ShortcutModalState =
       actionContext.modalState == nil && !windowHasModalSurface ? .inactive : .active
     let paletteOpen = CommandPaletteKeyboardInput.owns(event.window)
@@ -610,6 +614,7 @@ public final class FocusTransitionCoordinator {
       actionContext: actionContext,
       firstResponderIsComposer: firstResponderIsComposer,
       firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
+      firstResponderIsInPanel: firstResponderIsInPanel,
       modalActive: modalState == .active,
       paletteOpen: paletteOpen
     )
@@ -643,6 +648,13 @@ extension FocusTransitionCoordinator {
     switch snapshot.capturedOwner {
     case .nativeTextInput:
       return restoreNativeTextInput(snapshot)
+    case .panel:
+      return restoreCapturedResponder(
+        snapshot,
+        owner: .panel,
+        staleDiagnosticCode: "panel_restore_stale_responder",
+        rejectedDiagnosticCode: "panel_restore_rejected"
+      )
     case .composer:
       return restoreCapturedResponder(
         snapshot,
@@ -764,9 +776,11 @@ extension FocusTransitionCoordinator {
     if !result.succeeded, let current = currentActionContext(actionContext),
       let replacement = current.selectedPane?.id, replacement != paneID
     {
-      return restorePane(
+      var restored = restorePane(
         replacement, owner: paneOwner(for: replacement, in: current), actionContext: current,
         dispatcher: dispatcher, realizedDiagnosticCode: realizedDiagnosticCode)
+      restored.replacementContext = restored.replacementContext ?? current
+      return restored
     }
     let realized = result.succeeded && isPaneFocusRealized(paneID, actionContext)
     if result.succeeded && !realized {
@@ -815,7 +829,7 @@ extension FocusTransitionCoordinator {
         ?? context.deliveryTargetPane?.id
         ?? context.selectedPane?.id
         ?? (owner == .terminal ? context.lastTerminalLikePane?.id : nil)
-    case .commandPalette, .composer, .nativeTextInput, .modal, .none:
+    case .commandPalette, .composer, .nativeTextInput, .panel, .modal, .none:
       return nil
     }
   }
@@ -861,7 +875,7 @@ extension FocusTransitionCoordinator {
     switch owner {
     case .terminal, .pane:
       presentedPaneID = paneID
-    case .commandPalette, .composer, .nativeTextInput, .modal, .none:
+    case .commandPalette, .composer, .nativeTextInput, .panel, .modal, .none:
       presentedPaneID = nil
     }
     // Typing re-derives the same owner on every key; presenting it again would only repeat the
@@ -877,6 +891,7 @@ extension FocusTransitionCoordinator {
     actionContext: ActionContextSnapshot,
     firstResponderIsComposer: Bool,
     firstResponderIsNativeTextInput: Bool,
+    firstResponderIsInPanel: Bool,
     modalActive: Bool,
     paletteOpen: Bool? = nil
   ) -> FocusTransitionOwner {
@@ -891,6 +906,9 @@ extension FocusTransitionCoordinator {
     }
     if firstResponderIsNativeTextInput {
       return .nativeTextInput
+    }
+    if firstResponderIsInPanel {
+      return .panel
     }
     return focusOwner(for: actionContext, modalActive: modalActive)
   }
@@ -938,7 +956,7 @@ extension ActionContextSnapshot {
     switch owner {
     case .terminal, .pane:
       return self
-    case .commandPalette, .composer, .nativeTextInput, .modal, .none:
+    case .commandPalette, .composer, .nativeTextInput, .panel, .modal, .none:
       var context = self
       context.keyboardOwnerPane = nil
       return context

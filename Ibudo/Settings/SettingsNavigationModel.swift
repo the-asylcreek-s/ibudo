@@ -1,3 +1,5 @@
+import AppKit
+import IbudoCommands
 import IbudoCore
 import IbudoStorage
 import Observation
@@ -22,9 +24,17 @@ final class SettingsNavigationModel {
   }
   var search = "" {
     didSet {
+      if !search.isEmpty { keybindingsEditor?.leave() }
       if oldValue.isEmpty, !search.isEmpty { programDraft?.commit() }
       changed?()
     }
+  }
+  /// The Keybindings page's own filter and search.
+  var keybindingFilter = KeybindingFilter.all {
+    didSet { if keybindingFilter != oldValue { keybindingsEditor?.cancel() } }
+  }
+  var keybindingSearch = "" {
+    didSet { if keybindingSearch != oldValue { keybindingsEditor?.cancel() } }
   }
   private(set) var revealedSetting: ConfigurationSetting?
   private(set) var revealsThemes = false
@@ -36,6 +46,19 @@ final class SettingsNavigationModel {
   @ObservationIgnored private var themePicker: ThemePickerModel?
   /// The open row of the Programs page.
   private(set) var programDraft: ProgramDraft?
+  @ObservationIgnored private(set) var keybindingsEditor: KeybindingsEditor?
+  /// The Settings window, whose keys the Keybindings page records.
+  @ObservationIgnored weak var window: NSWindow?
+
+  /// One per Settings window, so the page keeps its note when its views are rebuilt.
+  func keybindingsEditor(
+    configuration: AppConfigurationOwner, routing: CommandRoutingRuntime?
+  ) -> KeybindingsEditor {
+    if let keybindingsEditor { return keybindingsEditor }
+    let editor = KeybindingsEditor(navigation: self, configuration: configuration, routing: routing)
+    keybindingsEditor = editor
+    return editor
+  }
 
   /// One per Settings window, so leaving and re-entering Appearance keeps the loaded list.
   func themePicker(configuration: AppConfigurationOwner) -> ThemePickerModel {
@@ -59,9 +82,11 @@ final class SettingsNavigationModel {
   func select(_ category: String) {
     guard Self.categories.contains(category) else { return }
     search = ""
+    keybindingSearch = ""
     revealedSetting = nil
     revealsThemes = false
     if self.category != category {
+      keybindingsEditor?.leave()
       history = Array(history.prefix(historyIndex + 1))
       history.append(category)
       historyIndex = history.count - 1
@@ -93,7 +118,9 @@ final class SettingsNavigationModel {
   }
 
   private func restoreHistoryEntry() {
+    keybindingsEditor?.leave()
     search = ""
+    keybindingSearch = ""
     revealedSetting = nil
     revealsThemes = false
     category = history[historyIndex]

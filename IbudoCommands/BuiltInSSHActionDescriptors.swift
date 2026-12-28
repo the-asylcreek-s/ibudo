@@ -55,7 +55,7 @@ extension BuiltInActions {
     [
       descriptor(
         id: "ssh.upload_files",
-        title: "Copy files…",
+        title: "Copy Files…",
         keywords: ["upload"],
         category: .ssh,
         context: .workspace,
@@ -66,6 +66,16 @@ extension BuiltInActions {
         ]),
         availability: actions.uploadFilesAvailability,
         handler: actions.uploadFiles
+      ),
+      descriptor(
+        id: "ssh.reconnect_pane",
+        title: "Reconnect SSH Pane",
+        category: .ssh,
+        context: .sshPane,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.reconnectPaneAvailability,
+        asyncHandler: actions.reconnectPane
       ),
       descriptor(
         id: "ssh.retry_remote_helper",

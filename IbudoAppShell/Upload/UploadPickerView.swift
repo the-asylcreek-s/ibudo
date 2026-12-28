@@ -10,7 +10,7 @@ public struct UploadPickerView: View {
   public var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
-        Text("Copy files").font(IbudoTheme.swiftUIFont(size: 18, weight: .semibold))
+        Text("Copy Files").font(IbudoTheme.swiftUIFont(size: 18, weight: .semibold))
         Spacer()
         Text(model.direction).foregroundStyle(IbudoTheme.secondaryText)
       }
@@ -418,7 +418,7 @@ private struct UploadPickerNewFolderButton: View {
     .accessibilityLabel("New folder")
     .keyboardShortcut("n", modifiers: [.command, .shift])
     .disabled(reason != nil || !model.target.canBeginFolder)
-    .help(reason ?? "New folder (⇧⌘N)")
+    .help(reason ?? "New folder (⇧⌘n)")
   }
 }
 

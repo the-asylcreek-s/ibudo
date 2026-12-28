@@ -160,8 +160,9 @@ final class GitPanelRemoteSyncButtonView: GitPanelActionButton, ThemeRefreshing 
       cancelPicker()
       return
     }
-    if event.charactersIgnoringModifiers == " "
-      || event.charactersIgnoringModifiers == "\r"
+    // ⌘↩ means commit, never "press this button" (the popover's button amends).
+    if !event.modifierFlags.contains(.command),
+      event.charactersIgnoringModifiers == " " || event.charactersIgnoringModifiers == "\r"
     {
       performClick(nil)
       return

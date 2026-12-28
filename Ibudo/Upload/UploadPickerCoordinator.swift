@@ -82,7 +82,7 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     let panel = NSPanel(
       contentRect: NSRect(x: 0, y: 0, width: 920, height: 620),
       styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-    panel.title = "Copy files"
+    panel.title = "Copy Files"
     panel.isReleasedWhenClosed = false
     panel.delegate = self
     panel.contentViewController = NSHostingController(rootView: UploadPickerView(model: model))
@@ -125,7 +125,7 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
         if listed == nil {
           unlisted.append(CopyPickerEndpointOption(
             id: .ssh(owner, "unlisted-ssh"), label: "SSH sessions",
-            disabledReason: "The SSH sessions could not be listed. Reopen Copy files to try again."))
+            disabledReason: "The SSH sessions could not be listed. Reopen Copy Files to try again."))
         }
       }
       return (sessions, unlisted)

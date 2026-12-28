@@ -826,6 +826,7 @@ struct IbudoApp: App {
           },
           focusTransitionCoordinator: runtime?.workspaceServices.isLocal != false
             ? runtime?.focusTransitionCoordinator : nil,
+          sidebarFocusRequest: runtime?.sidebarFocusRequest,
           snippetEditIntentState: usesLocalPanels ? snippetEditIntentState : forwardedPanels?.snippetEditor,
           sshProfileActionPresentationState: usesLocalPanels ? sshProfileActionPresentationState : nil,
           sshImportPreviewState: (usesLocalPanels ? sshImportPreviewState : forwardedPanels?.importState)
@@ -866,7 +867,13 @@ struct IbudoApp: App {
           palette.close()
         }
         .onChange(of: runtime?.commandPaletteController.isOpen) { _, isOpen in
-          guard isOpen == false, let runtime, runtime.remoteServers.activeGraph != nil else {
+          guard isOpen == false, let runtime, let graph = runtime.remoteServers.activeGraph else {
+            return
+          }
+          // The palette has already given the keyboard back to the panel it was opened from.
+          if graph.keepsFocusFromBeforePalette,
+            FocusResponderAdapter.isInPanel(launch.workspaceWindow?.firstResponder)
+          {
             return
           }
           runtime.focusActiveWorkspace(in: launch.workspaceWindow)

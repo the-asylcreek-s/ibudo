@@ -1,2 +1,2 @@
-"command.moveTabToLeftPane.title" = "Move to Left Split";
-"command.moveTabToRightPane.title" = "Move to Right Split";
+"command.moveTabToLeftPane.title" = "Move Pane to Slot on the Left";
+"command.moveTabToRightPane.title" = "Move Pane to Slot on the Right";

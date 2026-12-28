@@ -1,3 +1,4 @@
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoServices
@@ -94,6 +95,51 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
     ])
   }
 
+  /// Menus and the tab strip show a failed close themselves. A key has nobody else to say it.
+  func testACloseFromAKeyThatTheServerDoesNotConfirmIsReported() {
+    var messages: [String] = []
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
+    GestureFailurePresenter.$override.withValue(presenter) {
+      for (action, source, code) in [
+        ("workspace_tab.close", "shortcut", "timeout"),
+        ("pane.close", "shortcut", "close_not_applied"),
+        ("workspace_tab.close", "shortcut", "last_workspace_tab"),
+        ("workspace_tab.close", "menu", "disconnected"),
+      ] {
+        GestureFailurePresenter.reportDispatch(
+          .unavailable(ActionUnavailable(reason: "", diagnosticCode: code)),
+          action: ActionID(action), source: source, reportsRemoteRefusal: false)
+      }
+    }
+    XCTAssertEqual(
+      messages,
+      [
+        "The server did not confirm the action in time. It may still finish.",
+        ImagePasteNotificationService.closeUnconfirmed,
+      ])
+  }
+
+  func testARenameFromAKeyThatCannotHappenSaysWhy() {
+    var messages: [String] = []
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
+    GestureFailurePresenter.$override.withValue(presenter) {
+      for (action, code) in [
+        ("workspace.open_rename_modal", "protected_default_workspace"),
+        ("pane.rename", "workspace_tab_not_found"),
+      ] {
+        GestureFailurePresenter.reportDispatch(
+          .unavailable(ActionUnavailable(reason: "", diagnosticCode: code)),
+          action: ActionID(action), source: "shortcut", reportsRemoteRefusal: false)
+      }
+    }
+    XCTAssertEqual(
+      messages,
+      [
+        "The default workspace cannot be renamed or deleted.",
+        "The item you acted on is no longer available.",
+      ])
+  }
+
   /// The palette reports what its dispatch returned, so only a later failure is left to report.
   func testWorkStartedFromThePaletteStillReportsItsLaterFailure() async throws {
     let harness = try await StreamHarness()
@@ -120,6 +166,19 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
       }
     }
     XCTAssertEqual(messages, ["Later, from command_palette."])
+  }
+
+  func testOnlyAFailedReconnectFromAKeyIsReported() {
+    var messages: [String] = []
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
+    GestureFailurePresenter.$override.withValue(presenter) {
+      for code in ["ssh_reconnect_unavailable", "ssh_reconnect_failed"] {
+        GestureFailurePresenter.reportDispatch(
+          .unavailable(ActionUnavailable(reason: "", diagnosticCode: code)),
+          action: "ssh.reconnect_pane", source: "shortcut", reportsRemoteRefusal: false)
+      }
+    }
+    XCTAssertEqual(messages, [SSHReconnectFailure.message])
   }
 
   func testARefusalTheWorkspaceReportsIsNotReportedAgain() {

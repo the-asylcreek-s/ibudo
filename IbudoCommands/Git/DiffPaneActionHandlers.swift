@@ -5,7 +5,9 @@ public enum DiffPaneAction: Sendable, Equatable {
   case refresh
   case selectFile(RepositoryRelativePath)
   case showUncommitted
+  case showBranchChanges
   case toggleFileRail
+  case toggleAllFiles
   case stageSelectedFile
   case unstageSelectedFile
   case stageAll
@@ -26,7 +28,9 @@ public enum DiffPaneActionKind: Sendable, Equatable {
   case refresh
   case selectFile
   case showUncommitted
+  case showBranchChanges
   case toggleFileRail
+  case toggleAllFiles
   case stageSelectedFile
   case unstageSelectedFile
   case stageAll
@@ -49,7 +53,11 @@ public struct DiffPaneActionHandlers: Sendable {
   public let selectFile: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let showUncommitted:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let showBranchChanges:
+    @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let toggleFileRail:
+    @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let toggleAllFiles:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let stageSelectedFile:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
@@ -71,7 +79,9 @@ public struct DiffPaneActionHandlers: Sendable {
     refresh = Self.makeAction(.refresh, dispatch: dispatch)
     selectFile = Self.makeSelectFileAction(dispatch: dispatch)
     showUncommitted = Self.makeAction(.showUncommitted, dispatch: dispatch)
+    showBranchChanges = Self.makeAction(.showBranchChanges, dispatch: dispatch)
     toggleFileRail = Self.makeAction(.toggleFileRail, dispatch: dispatch)
+    toggleAllFiles = Self.makeAction(.toggleAllFiles, dispatch: dispatch)
     stageSelectedFile = Self.makeAction(.stageSelectedFile, dispatch: dispatch)
     unstageSelectedFile = Self.makeAction(.unstageSelectedFile, dispatch: dispatch)
     stageAll = Self.makeAction(.stageAll, dispatch: dispatch)

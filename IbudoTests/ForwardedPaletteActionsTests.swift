@@ -27,7 +27,7 @@ extension ForwardedFilesOwnershipTests {
 
     let palette = await openForwardedPalette(viewer, query: "Close Pane")
     XCTAssertEqual(palette.selectedRow?.actionID, "pane.close")
-    XCTAssertEqual(palette.selectedRow?.shortcut, ShortcutDisplay(strokes: [["⌘", "W"]]))
+    XCTAssertEqual(palette.selectedRow?.shortcut, ShortcutDisplay(strokes: [["⌘", "w"]]))
   }
 
   func testRemoteTerminalShortcutsFocusAndRouteCloseToOwnerPane() async throws {
@@ -855,7 +855,7 @@ extension ForwardedFilesOwnershipTests {
         .requiresAsyncDispatch(ActionRequest(id: "browser.open_url")))
 
     server.refusal = "invalid_profile"
-    let refused = await openForwardedPalette(viewer, query: "New Browser Pane")
+    let refused = await openForwardedPalette(viewer, query: "New Browser Pane in Current Slot")
     let refusedReasons = PaletteRefusals(refused)
     try runBrowserRow(in: refused)
     await refused.waitForPendingDispatchForTesting()
@@ -864,7 +864,7 @@ extension ForwardedFilesOwnershipTests {
     refused.close()
 
     server.refusal = nil
-    let palette = await openForwardedPalette(viewer, query: "New Browser Pane")
+    let palette = await openForwardedPalette(viewer, query: "New Browser Pane in Current Slot")
     let refusals = PaletteRefusals(palette)
     try runBrowserRow(in: palette)
     await palette.waitForPendingDispatchForTesting()
@@ -883,7 +883,7 @@ extension ForwardedFilesOwnershipTests {
       viewer.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
     server.refusal = "invalid_profile"
-    let refused = await openLocalPalette(viewer, query: "New Browser Pane")
+    let refused = await openLocalPalette(viewer, query: "New Browser Pane in Current Slot")
     var notified: [String] = []
     try await GestureFailurePresenter.$override.withValue(
       GestureFailurePresenter { _, message in notified.append(message) }
@@ -893,12 +893,12 @@ extension ForwardedFilesOwnershipTests {
     }
     XCTAssertEqual(notified.count, 1)
     XCTAssertTrue(refused.isOpen)
-    XCTAssertEqual(refused.query, "New Browser Pane")
+    XCTAssertEqual(refused.query, "New Browser Pane in Current Slot")
     XCTAssertNil(refused.feedback)
     refused.close()
 
     server.refusal = nil
-    let palette = await openLocalPalette(viewer, query: "New Browser Pane")
+    let palette = await openLocalPalette(viewer, query: "New Browser Pane in Current Slot")
     let refusals = PaletteRefusals(palette)
     try runBrowserRow(in: palette)
     await palette.waitForPendingDispatchForTesting()

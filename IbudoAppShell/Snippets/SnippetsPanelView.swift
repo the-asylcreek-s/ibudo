@@ -81,6 +81,7 @@ private struct SnippetsPanelToolbar: View {
       }
 
       TextField("Filter", text: $state.query)
+        .sidebarKeyboardTarget()
         .textFieldStyle(.plain)
         .font(AppChromeStyle.bodyFont(size: 12))
         .padding(.horizontal, 7)

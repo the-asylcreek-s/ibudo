@@ -6,18 +6,7 @@ public struct ConfigurationSourceSnapshot: Equatable, Sendable {
   public let url: URL
   public let source: String
   public let loadResult: IbudoConfigLoadResult
-  fileprivate let targetURL: URL
-  fileprivate let revision: Revision
-
-  fileprivate struct Revision: Equatable, Sendable {
-    let data: Data
-    let inode: UInt64
-    let modified: Date
-    let permissions: Int
-    let owner: UInt32
-    let group: UInt32
-    let acl: String
-  }
+  fileprivate let file: SourceFileSnapshot
 }
 
 public enum ConfigurationSourceEditError: Error, LocalizedError, Equatable {
@@ -56,42 +45,26 @@ public enum ConfigurationSourceEditError: Error, LocalizedError, Equatable {
 /// Callers serialize app-owned saves. Revision checks also protect intervening external edits.
 public struct ConfigurationSourceEditor {
   private let fileManager: FileManager
-  private let beforeCommit: (URL) throws -> Void
+  private let io: SourceFileIO
 
   public init(fileManager: FileManager = .default) {
-    self.fileManager = fileManager
-    self.beforeCommit = { _ in }
+    self.init(fileManager: fileManager, beforeCommit: { _ in })
   }
 
   init(fileManager: FileManager = .default, beforeCommit: @escaping (URL) throws -> Void) {
     self.fileManager = fileManager
-    self.beforeCommit = beforeCommit
+    io = SourceFileIO(fileManager: fileManager, beforeCommit: beforeCommit)
   }
 
   public func read(from url: URL) throws -> ConfigurationSourceSnapshot {
-    let target = url.resolvingSymlinksInPath()
-    guard fileManager.fileExists(atPath: target.path) else {
-      throw ConfigurationSourceEditError.missingFile
-    }
-    let attributes = try fileManager.attributesOfItem(atPath: target.path)
-    guard attributes[.type] as? FileAttributeType == .typeRegular else {
-      throw ConfigurationSourceEditError.invalidSource
-    }
-    let data = try Data(contentsOf: target)
-    guard let source = String(data: data, encoding: .utf8) else {
-      throw ConfigurationSourceEditError.invalidSource
-    }
-    return ConfigurationSourceSnapshot(
-      url: url, source: source,
-      loadResult: IbudoConfigLoader().loadConfig(source: source, sourceURL: url),
-      targetURL: target,
-      revision: .init(
-        data: data, inode: (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0,
-        modified: attributes[.modificationDate] as? Date ?? .distantPast,
-        permissions: (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0,
-        owner: (attributes[.ownerAccountID] as? NSNumber)?.uint32Value ?? 0,
-        group: (attributes[.groupOwnerAccountID] as? NSNumber)?.uint32Value ?? 0,
-        acl: try accessControlList(at: target)))
+    snapshot(try io.read(from: url))
+  }
+
+  private func snapshot(_ file: SourceFileSnapshot) -> ConfigurationSourceSnapshot {
+    ConfigurationSourceSnapshot(
+      url: file.url, source: file.source,
+      loadResult: IbudoConfigLoader().loadConfig(source: file.source, sourceURL: file.url),
+      file: file)
   }
 
   public func set(
@@ -271,63 +244,13 @@ public struct ConfigurationSourceEditor {
   private func edit(
     expected: ConfigurationSourceSnapshot, transform: (String) throws -> String
   ) throws -> ConfigurationSourceSnapshot {
-    try checkRevision(expected)
+    try io.checkRevision(expected.file)
     guard expected.loadResult.state == .loaded else { throw ConfigurationSourceEditError.invalidSource }
     let candidate = try transform(expected.source)
     guard IbudoConfigLoader().loadConfig(source: candidate, sourceURL: expected.url).state == .loaded else {
       throw ConfigurationSourceEditError.invalidValue
     }
     if candidate == expected.source { return expected }
-    let target = expected.targetURL
-    let directory = target.deletingLastPathComponent()
-    guard expected.revision.permissions & 0o222 != 0,
-      fileManager.isWritableFile(atPath: target.path),
-      fileManager.isWritableFile(atPath: directory.path)
-    else { throw ConfigurationSourceEditError.notWritable(target) }
-    let temporary = directory.appendingPathComponent(".ibudo-\(UUID().uuidString)")
-    defer { try? fileManager.removeItem(at: temporary) }
-    guard copyfile(target.path, temporary.path, nil, copyfile_flags_t(COPYFILE_ALL | COPYFILE_EXCL)) == 0 else {
-      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-    }
-    let handle = try FileHandle(forWritingTo: temporary)
-    do {
-      try handle.truncate(atOffset: 0)
-      try handle.write(contentsOf: Data(candidate.utf8))
-      try handle.close()
-    } catch {
-      try? handle.close()
-      throw error
-    }
-    let metadata = try read(from: temporary).revision
-    guard metadata.permissions == expected.revision.permissions,
-      metadata.owner == expected.revision.owner, metadata.group == expected.revision.group,
-      metadata.acl == expected.revision.acl
-    else { throw ConfigurationSourceEditError.notWritable(target) }
-    try beforeCommit(temporary)
-    try checkRevision(expected)
-    guard rename(temporary.path, target.path) == 0 else {
-      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-    }
-    return try read(from: expected.url)
-  }
-
-  private func accessControlList(at url: URL) throws -> String {
-    guard let acl = acl_get_file(url.path, ACL_TYPE_EXTENDED) else {
-      // macOS reports ENOENT when an existing file has no extended ACL.
-      if errno == ENOENT, fileManager.fileExists(atPath: url.path) { return "" }
-      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-    }
-    defer { acl_free(UnsafeMutableRawPointer(acl)) }
-    guard let text = acl_to_text(acl, nil) else {
-      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-    }
-    defer { acl_free(text) }
-    return String(cString: text)
-  }
-
-  private func checkRevision(_ expected: ConfigurationSourceSnapshot) throws {
-    guard let current = try? read(from: expected.url),
-      current.targetURL == expected.targetURL, current.revision == expected.revision
-    else { throw ConfigurationSourceEditError.revisionChanged }
+    return snapshot(try io.write(candidate, expected: expected.file))
   }
 }

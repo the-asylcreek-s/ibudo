@@ -68,6 +68,9 @@ extension PaneActionHandlers {
     creation: PaneCreation? = nil,
     arrangement: PaneArrangement? = nil,
     titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil },
+    askForTitle: @escaping @MainActor (String) -> String? = {
+      AppShellTitleRenamePrompt.title(for: "Pane", currentTitle: $0)
+    },
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
     copyToPasteboard: @escaping @MainActor (String) -> Bool = PaneActionHandlers.copyToGeneralPasteboard
   ) -> PaneActionHandlers {
@@ -82,6 +85,7 @@ extension PaneActionHandlers {
       creation: creation,
       arrangement: arrangement,
       titleOrderSender: titleOrderSender,
+      askForTitle: askForTitle,
       surfaceForTab: surfaceForTab,
       copyToPasteboard: copyToPasteboard
     )
@@ -99,6 +103,9 @@ extension PaneActionHandlers {
     creation: PaneCreation? = nil,
     arrangement: PaneArrangement? = nil,
     titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil },
+    askForTitle: @escaping @MainActor (String) -> String? = {
+      AppShellTitleRenamePrompt.title(for: "Pane", currentTitle: $0)
+    },
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
     copyToPasteboard: @escaping @MainActor (String) -> Bool = PaneActionHandlers.copyToGeneralPasteboard
   ) -> PaneActionHandlers {
@@ -178,6 +185,8 @@ extension PaneActionHandlers {
       renameAvailability: focusedAvailability(runtime),
       rename: rename.sync,
       renameAsync: rename.async,
+      openRenameModal: openRenameModalHandler(
+        runtime, rename: rename.sync, askForTitle: askForTitle),
       clearTitleAvailability: focusedAvailability(runtime),
       clearTitle: clearTitle.sync,
       clearTitleAsync: clearTitle.async,
@@ -614,6 +623,32 @@ extension PaneActionHandlers {
         ) { result }
       }
     )
+  }
+
+  /// Asks for the title after the dispatch is over, so the palette has closed by then.
+  private static func openRenameModalHandler(
+    _ runtime: PaneActionRuntimeContext, rename: @escaping ActionHandler,
+    askForTitle: @escaping @MainActor (String) -> String?
+  ) -> ActionHandler {
+    tracedPaneHandler(runtime, spanName: "pane.operation.open_rename_modal") {
+      request, target, runtime, context, _ in
+      let tab = runtime.store().tabs.first { $0.id == target.tabID }
+      guard let tab, let pane = tab.paneContents.first(where: { $0.id == target.paneID }) else {
+        return paneUnavailable(
+          reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+      }
+      whenRunLoopIsIdle {
+        guard let title = askForTitle(pane.effectiveTitle) else { return }
+        let renaming = ActionRequest(
+          id: "pane.rename",
+          payload: [
+            "workspace_tab_id": .string(tab.id.rawValue), "pane_id": .string(pane.id.rawValue),
+            "title": .string(title),
+          ])
+        GestureFailurePresenter.report(rename(renaming, context, .none))
+      }
+      return .succeeded(ActionDispatchReceipt(actionID: request.id))
+    }
   }
 
   private static func copyIDHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {

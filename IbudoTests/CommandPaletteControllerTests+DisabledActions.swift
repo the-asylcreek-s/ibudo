@@ -21,7 +21,7 @@ extension CommandPaletteControllerTests {
   }
 
   private static let publish = RootSearchAction(
-    title: "Publish Current Branch", actionID: "git.publish", enabled: true)
+    title: "Publish Branch", actionID: "git.publish", enabled: true)
   private static let refusedDrop = RootSearchAction(
     title: "Drop", actionID: "git.drop_stash", enabled: false, unavailableReason: "Pending.")
 
@@ -77,7 +77,7 @@ extension CommandPaletteControllerTests {
     controller.openActionList()
 
     XCTAssertEqual(
-      controller.actionListRenderModel?.rows.map(\.title), ["Fetch", "Publish Current Branch", "Drop"])
+      controller.actionListRenderModel?.rows.map(\.title), ["Fetch", "Publish Branch", "Drop"])
     XCTAssertEqual(controller.actionListRenderModel?.rows.map(\.isEnabled), [false, true, false])
   }
 

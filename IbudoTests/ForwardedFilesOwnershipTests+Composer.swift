@@ -369,7 +369,9 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(
       CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
         event: event, keyEvent: key, runtime: viewer.commandRoutingRuntime,
-        routeContext: .init(activeContexts: [], composerFocused: true, actionContext: context),
+        routeContext: .init(
+          activeContexts: [.composer, .workspaceTab, .workspace], composerFocused: true,
+          actionContext: context),
         postDispatchObserver: { _, dispatched in result = dispatched }),
       .dispatch(request, context))
     try await waitForFiles { result == .unavailable(reason) }

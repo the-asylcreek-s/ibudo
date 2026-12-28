@@ -170,6 +170,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(persistedDiffSource(in: runtime), .branch(picked))
     XCTAssertEqual(channel.sent.count, 1)
 
+    XCTAssertEqual(coordinator.dispatchDiffPaneAction(.showBranchChanges, for: paneID), .succeeded)
+    XCTAssertEqual(channel.sent.count, 1, "The picked ref stays")
+
     XCTAssertTrue(coordinator.selectDiffScope(.uncommitted, for: paneID))
     try await eventually { channel.sent.count == 2 }
     XCTAssertEqual(persistedDiffSource(in: runtime), .branch(picked))
@@ -177,6 +180,13 @@ extension RuntimeLaunchBootstrapGitContextTests {
     try await eventually { branch() == nil }
     XCTAssertEqual(persistedDiffSource(in: runtime), .uncommitted)
     XCTAssertEqual(channel.sent.count, 2)
+
+    XCTAssertEqual(coordinator.dispatchDiffPaneAction(.showBranchChanges, for: paneID), .succeeded)
+    try await eventually { channel.sent.count == 3 }
+    XCTAssertEqual(channel.sent.last?.operation, "diff.set_source")
+    struct Arguments: Decodable { let source: CapturedDiffSource }
+    let sent = try JSONDecoder().decode(Arguments.self, from: channel.sentArguments[2])
+    XCTAssertEqual(sent.source, .branch(GitBranchScopeRefs()))
   }
 
   private func persistedDiffSource(in runtime: IbudoRuntime) -> CapturedDiffSource? {

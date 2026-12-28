@@ -97,20 +97,7 @@ extension BonsplitWorkspaceTabSurface {
     guard let paneContentID = tabIDMap[tab.id] else { return }
     switch action {
     case .copyID: _ = dispatch(action: "pane.copy_id", paneContentID: paneContentID)
-    case .rename:
-      guard
-        let title = AppShellTitleRenamePrompt.title(
-          for: "Pane", currentTitle: contentByID[paneContentID]?.effectiveTitle ?? "")
-      else { return }
-      _ = dispatchAction(
-        ActionRequest(
-          id: "pane.rename",
-          payload: [
-            "workspace_tab_id": .string(workspaceTabID.rawValue),
-            "pane_id": .string(paneContentID.rawValue),
-            "title": .string(title),
-          ]),
-        .none)
+    case .rename: _ = dispatch(action: "pane.open_rename_modal", paneContentID: paneContentID)
     case .clearName: _ = dispatch(action: "pane.clear_title", paneContentID: paneContentID)
     case .moveToLeftPane: _ = dispatch(action: "pane.move_left", paneContentID: paneContentID)
     case .moveToRightPane: _ = dispatch(action: "pane.move_right", paneContentID: paneContentID)

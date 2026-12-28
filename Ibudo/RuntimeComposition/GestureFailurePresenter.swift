@@ -42,13 +42,19 @@ final class GestureFailurePresenter {
     "pane_surface", "browser_pane", "git_panel", "file_preview_pane",
   ]
   private static let actions: Set<ActionID> = [
-    "workspace.create", "workspace.rename", "workspace_tab.create", "workspace_tab.rename",
-    "workspace_tab.clear_title", "workspace_tab.reorder", "terminal.new_pane", "pane.split_right",
+    "workspace.create", "workspace.rename", "workspace.open_rename_modal", "workspace_tab.create",
+    "workspace_tab.rename", "workspace_tab.clear_title", "workspace_tab.reorder", "workspace_tab.move_left",
+    "workspace_tab.move_right", "terminal.new_pane", "pane.split_right",
     "pane.split_down", "pane.move_left", "pane.move_right", "pane.move_up", "pane.move_down",
     "pane.reorder_in_slot", "pane.move_to_slot", "pane.split_with_pane", "pane.rename",
     "pane.clear_title", "file_preview.open",
     "file_preview.open_remote_sibling", "browser.open_url", "git.open_diff_pane", "git.open_commit_diff", "git.open_stash_diff",
-    "ssh.connect_profile", "program.open",
+    "ssh.connect_profile", "ssh.reconnect_pane", "program.open",
+  ]
+
+  /// Menus and buttons show a failed close themselves, so only one from a key is reported here.
+  private static let closes: Set<ActionID> = [
+    "pane.close", "workspace_tab.close", "workspace.delete",
   ]
 
   /// Buttons whose refusal changes nothing on screen, so the reason itself is shown.
@@ -71,7 +77,9 @@ final class GestureFailurePresenter {
       return
     }
     if actionsShowingTheirReason.contains(action) { return reportReason(result) }
-    guard actions.contains(action) else { return }
+    guard actions.contains(action) || source == "shortcut" && closes.contains(action) else {
+      return
+    }
     report(result)
   }
 
@@ -239,10 +247,12 @@ final class GestureFailurePresenter {
       "The connection dropped before the server confirmed the action. Check before you repeat it."
     case "timeout":
       "The server did not confirm the action in time. It may still finish."
+    case "close_not_applied":
+      ImagePasteNotificationService.closeUnconfirmed
     case "pane_not_arrived", "tab_not_arrived":
       "The new item has not appeared yet. It may still arrive."
     case "pane_not_found", "source_pane_not_found", "source_pane_not_in_tab", "tab_not_found",
-      "workspace_not_found", "window_not_found", "slot_not_found", "branch_not_found":
+      "workspace_tab_not_found", "workspace_not_found", "window_not_found", "slot_not_found", "branch_not_found":
       "The item you acted on is no longer available."
     case "protected_default_workspace":
       "The default workspace cannot be renamed or deleted."
@@ -269,6 +279,8 @@ final class GestureFailurePresenter {
       "The browser address is invalid or too long."
     case "profile_not_found", "invalid_profile", "stale_revision":
       "The profile is unavailable or has changed."
+    case "ssh_reconnect_failed":
+      SSHReconnectFailure.message
     case "relay_unavailable":
       "This page's port could not be reached from this Mac."
     case "ssh_pane_closed":

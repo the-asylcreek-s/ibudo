@@ -44,7 +44,7 @@ public struct GitRemoteRootSearchSource: Sendable {
       primaryAction: action("Fetch", "git.fetch"),
       secondaryActions: [
         action("Fetch and Prune", "git.fetch_prune"),
-        action("Publish Current Branch", "git.publish"),
+        action("Publish Branch", "git.publish"),
         action("Copy URL", "git.copy_remote_url"),
       ],
       usageID: RootSearchRow.itemUsageID(

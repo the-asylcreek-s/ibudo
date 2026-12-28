@@ -9,6 +9,18 @@ struct SettingsRootView: View {
   let configuration: AppConfigurationOwner
   @Bindable var navigation: SettingsNavigationModel
   let remoteServers: RemoteServersRuntime?
+  /// Without it the Keybindings page has no list.
+  var routing: CommandRoutingRuntime?
+
+  /// Set while the Keybindings page shows its list, which is not part of the grouped form.
+  private var listRouting: CommandRoutingRuntime? {
+    navigation.search.isEmpty
+      && navigation.category == ConfigurationSettingCategory.keybindings.rawValue ? routing : nil
+  }
+
+  private var editor: KeybindingsEditor {
+    navigation.keybindingsEditor(configuration: configuration, routing: routing)
+  }
 
   private var matches: [ConfigurationSetting] {
     ConfigurationSetting.allCases.filter {
@@ -18,34 +30,10 @@ struct SettingsRootView: View {
 
   var body: some View {
     ScrollViewReader { proxy in
-      Form {
-        if configuration.operationError != nil || configuration.terminalApplicationError != nil {
-          Section {
-            if let error = configuration.operationError {
-              Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
-            }
-            if let error = configuration.terminalApplicationError {
-              Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
-            }
-          } header: {
-            SettingsSectionHeader("Needs attention")
-          }
-        }
-        if !navigation.search.isEmpty {
-          searchResults
-        } else if navigation.category == SettingsNavigationModel.filesCategory {
-          SettingsFilesView(configuration: configuration)
-        } else if navigation.category == SettingsNavigationModel.programsCategory {
-          ProgramsSettingsView(configuration: configuration, navigation: navigation)
-        } else if navigation.category == SettingsNavigationModel.serversCategory,
-          let remoteServers
-        {
-          ServersSettingsView(runtime: remoteServers, showsAddServer: $navigation.showsAddServer)
-        } else {
-          settingsControls
-        }
+      VStack(spacing: 0) {
+        if let listRouting { keybindingList(listRouting) } else { pageForm }
       }
-      .formStyle(.grouped)
+      .background { if listRouting != nil { SettingsPageBackground().ignoresSafeArea() } }
       .font(IbudoTheme.swiftUIFont(size: 13))
       .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
       .sheet(isPresented: $navigation.showsAddServer) {
@@ -64,6 +52,60 @@ struct SettingsRootView: View {
         if let openRow { proxy.scrollTo(openRow) }
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private var pageForm: some View {
+    Form {
+      attentionSection
+      if !navigation.search.isEmpty {
+        searchResults
+      } else if navigation.category == SettingsNavigationModel.filesCategory {
+        SettingsFilesView(configuration: configuration)
+      } else if navigation.category == SettingsNavigationModel.programsCategory {
+        ProgramsSettingsView(configuration: configuration, navigation: navigation)
+      } else if navigation.category == SettingsNavigationModel.serversCategory,
+        let remoteServers
+      {
+        ServersSettingsView(runtime: remoteServers, showsAddServer: $navigation.showsAddServer)
+      } else {
+        settingsControls
+      }
+    }
+    .formStyle(.grouped)
+  }
+
+  @ViewBuilder private func keybindingList(_ routing: CommandRoutingRuntime) -> some View {
+    if needsAttention { StaticSettingsForm { attentionSection } }
+    KeybindingsSettingsView(routing: routing, navigation: navigation, editor: editor) {
+      keymapSettings
+    }
+  }
+
+  private var needsAttention: Bool {
+    configuration.operationError != nil || configuration.terminalApplicationError != nil
+      || keymapProblem != nil
+  }
+
+  /// Why the Keybindings page's controls are off.
+  private var keymapProblem: String? {
+    listRouting != nil && configuration.isNotLoaded(.keymap)
+      ? "The keymap file has a mistake. Fix it to change keybindings here." : nil
+  }
+
+  @ViewBuilder private var attentionSection: some View {
+    if needsAttention {
+      Section {
+        if let error = configuration.operationError {
+          Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
+        }
+        if let error = configuration.terminalApplicationError {
+          Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
+        }
+        if let keymapProblem { Text(keymapProblem).foregroundStyle(IbudoTheme.error) }
+      } header: {
+        SettingsSectionHeader("Needs attention")
+      }
+    }
   }
 
   /// The theme list is not a `ConfigurationSetting`, so search knows it by these words.
@@ -174,16 +216,8 @@ struct SettingsRootView: View {
     case ConfigurationSettingCategory.notifications.rawValue:
       settingsSection(
         nil, settings: [.notificationsEnabled, .notificationSound, .dockBadge])
-    case ConfigurationSettingCategory.shortcuts.rawValue:
-      settingsSection("Leader", settings: [.leader, .leaderTimeout])
-      settingsSection("Command palette", settings: [.paletteNumberHintDelay])
-      Section {
-        SettingsSourceFileRow(configuration: configuration, file: .keymap)
-      } header: {
-        SettingsSectionHeader("Keymap file")
-      } footer: {
-        SettingsHelpText("Bindings apply when you save the file.")
-      }
+    case ConfigurationSettingCategory.keybindings.rawValue:
+      keymapSettings
     case ConfigurationSettingCategory.startupAndStorage.rawValue:
       settingsSection("Startup", settings: [.restoreOnStartup])
       if let updater = AppUpdater.shared { UpdatesSettingsView(updater: updater) }
@@ -191,6 +225,30 @@ struct SettingsRootView: View {
       settingsSection("Downloads", settings: [.downloadsDirectory])
     default:
       EmptyView()
+    }
+  }
+
+  @ViewBuilder private var keymapSettings: some View {
+    Section {
+      KeybindingLeaderRow(editor: editor, configuration: configuration)
+        .id(ConfigurationSetting.leader)
+      ForEach([ConfigurationSetting.leaderTimeout, .paletteNumberHintDelay]) { setting in
+        SettingsFieldView(
+          setting: setting, configuration: configuration,
+          field: navigation.draft(for: setting, configuration: configuration),
+          fontFamilies: navigation.fontFamilies
+        )
+        .id(setting)
+      }
+    } header: {
+      SettingsSectionHeader("Leader and hints")
+    }
+    Section {
+      SettingsSourceFileRow(configuration: configuration, file: .keymap)
+    } header: {
+      SettingsSectionHeader("Keymap file")
+    } footer: {
+      SettingsHelpText("Keybindings apply when you save the file.")
     }
   }
 
@@ -289,20 +347,22 @@ struct SettingsSourceFileRow: View {
     "com.barebones.bbedit", "com.panic.Nova", "com.apple.dt.Xcode", "com.apple.TextEdit",
   ]
   private var installedEditors: [URL] {
-    Self.editorBundleIDs.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+    Self.editorBundleIDs.compactMap {
+      NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)
+    }
   }
   private var isMissing: Bool { !FileManager.default.fileExists(atPath: url.path) }
 
   private var problem: (text: String, color: Color)? {
     if isMissing { return ("Missing. ibùdó uses the defaults.", IbudoTheme.warning) }
     let domain: DiagnosticDomain = file == .config ? .config : .keymap
-    let diagnostics = configuration.current.diagnostics.filter { $0.domain == domain }
-    if diagnostics.contains(where: { $0.severity != .warning }) {
+    if configuration.isNotLoaded(domain) {
       return (
         "Not loaded. ibùdó uses the last valid values, or the defaults.", IbudoTheme.error
       )
     }
-    return diagnostics.isEmpty ? nil : ("Loaded with problems.", IbudoTheme.warning)
+    return configuration.current.diagnostics.contains { $0.domain == domain }
+      ? ("Loaded with problems.", IbudoTheme.warning) : nil
   }
 
   var body: some View {

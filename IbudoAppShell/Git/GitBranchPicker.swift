@@ -73,8 +73,15 @@ public final class GitPanelFocusOrigin {
 
   @discardableResult
   public func restore() -> Bool {
-    guard let window, let responder else { return false }
+    guard let window, let responder, FocusResponderAdapter.window(containing: responder) === window
+    else { return false }
     window.makeKey()
+    // Focusing a text field again selects all its text.
+    if FocusResponderAdapter.textInputRestoreTarget(for: window.firstResponder, in: window)
+      === responder
+    {
+      return true
+    }
     return window.makeFirstResponder(responder)
   }
 

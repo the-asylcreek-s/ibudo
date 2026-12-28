@@ -10,8 +10,8 @@ struct LeaderGroupNameSwiftPMTests {
       LeaderGroupName.derived(from: ids.compactMap(registry.descriptor(for:)))
     }
 
-    // "Move Pane to Left Split" + "Move Pane to Right Split", trailing "to" dropped.
-    #expect(name(["pane.move_left", "pane.move_right"]) == "Move Pane")
+    // "Move Pane to Slot on the Left" + "... on the Right", trailing "on the" dropped.
+    #expect(name(["pane.move_left", "pane.move_right"]) == "Move Pane to Slot")
     #expect(name(["snippets.open_create_modal"]) == "Snippets")
     #expect(name(["pane.close", "workspace_tab.create"]) == "2 actions")
   }

@@ -62,7 +62,7 @@ struct ShortcutDisplayLabelSwiftPMTests {
 
     expectEqual(
       display(for: ActionRequest(id: "pane.split_down"), in: map),
-      ShortcutDisplay(strokes: [["⇧", "⌘", "D"]])
+      ShortcutDisplay(strokes: [["⇧", "⌘", "d"]])
     )
   }
 
@@ -85,7 +85,7 @@ struct ShortcutDisplayLabelSwiftPMTests {
       display(
         for: ActionRequest(id: "workspace_tab.create"),
         in: try shortcutMap(bindingEntries: entries, leader: "cmd-space")),
-      ShortcutDisplay(strokes: [["⌘", "SPACE"], ["w"], ["n"]], isLeaderSequence: true)
+      ShortcutDisplay(strokes: [["⌘", "Space"], ["w"], ["n"]], isLeaderSequence: true)
     )
   }
 
@@ -105,7 +105,7 @@ struct ShortcutDisplayLabelSwiftPMTests {
 
     expectEqual(
       display(for: ActionRequest(id: "command_palette.open"), in: map),
-      ShortcutDisplay(strokes: [["⌘", "P"]])
+      ShortcutDisplay(strokes: [["⌘", "p"]])
     )
   }
 
@@ -129,6 +129,14 @@ struct ShortcutDisplayLabelSwiftPMTests {
       nil
     )
     expectEqual(display(for: ActionRequest(id: "workspace_tab.goto"), in: map), nil)
+  }
+
+  @Test
+  func deletionAndEscapeKeysDrawAsSymbols() {
+    expectEqual(ShortcutDisplayLabel.keys(for: Shortcut("cmd-backspace")), ["⌘", "⌫"])
+    expectEqual(ShortcutDisplayLabel.keys(for: Shortcut("option-delete")), ["⌥", "⌦"])
+    expectEqual(ShortcutDisplayLabel.keys(for: Shortcut("escape")), ["Esc"])
+    expectEqual(ShortcutDisplayLabel.keys(for: Shortcut("ctrl-tab")), ["⌃", "Tab"])
   }
 
   private func display(for request: ActionRequest, in map: EffectiveShortcutMap) -> ShortcutDisplay? {

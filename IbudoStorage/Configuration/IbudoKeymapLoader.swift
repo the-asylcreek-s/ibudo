@@ -23,8 +23,16 @@ public struct IbudoKeymapLoader {
       return IbudoKeymapLoadResult(keymap: .defaults, state: .defaulted, diagnostics: [])
     }
 
+    guard let source = try? String(contentsOf: url, encoding: .utf8) else {
+      return failure(url: url, location: nil, summary: "Invalid JSONC keymap")
+    }
+    return loadKeymap(source: source, sourceURL: url, layeredOverDefaults: layeredOverDefaults)
+  }
+
+  func loadKeymap(source: String, sourceURL url: URL, layeredOverDefaults: Bool)
+    -> IbudoKeymapLoadResult
+  {
     do {
-      let source = try String(contentsOf: url, encoding: .utf8)
       let json = try JSONCPreprocessor().preprocess(source)
       let root = try JSONSerialization.jsonObject(with: Data(json.utf8))
       let rawGroups: Any
@@ -126,7 +134,7 @@ public struct IbudoKeymapLoader {
               sourcePath: sourcePath,
               location: rawShortcut,
               summary: existing.value == value
-                ? "Duplicate keymap binding" : "Duplicate keymap shortcut"
+                ? "Duplicate keymap binding" : "Same keys bound twice, the last one is used"
             )
           )
           orderedKeys.removeAll { $0 == key }
@@ -214,7 +222,7 @@ public struct IbudoKeymapLoader {
     } catch let error as RegularShortcutValidationError {
       throw KeymapValidationError(location: rawShortcut, summary: error.summary)
     } catch {
-      throw KeymapValidationError(location: rawShortcut, summary: "Invalid shortcut")
+      throw KeymapValidationError(location: rawShortcut, summary: "Invalid keybinding")
     }
   }
 

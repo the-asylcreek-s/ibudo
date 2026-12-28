@@ -109,7 +109,7 @@ public enum PaletteScopes {
       unavailableReason: { $0.hasRepository ? nil : "Not in a git repository" }),
     // Git scopes: rows come from the focused repository (the owner's, in a forwarded workspace).
     PaletteScope(
-      id: "pull_requests", title: "Pull requests", symbol: "arrow.triangle.pull",
+      id: "pull_requests", title: "Pull Requests", symbol: "arrow.triangle.pull",
       actionID: "palette.scope.pull_requests", kinds: [.pullRequest],
       placeholder: "Search pull requests…", emptyText: "No pull requests",
       unavailableReason: { $0.hasGitHubRepository ? nil : "Not in a GitHub repository" },
@@ -120,7 +120,7 @@ public enum PaletteScopes {
       unavailableReason: { $0.hasRepository ? nil : "Not in a git repository" },
       loads: .gitHistory),
     PaletteScope(
-      id: "history", title: "Git history", symbol: "clock.arrow.circlepath",
+      id: "history", title: "Git History", symbol: "clock.arrow.circlepath",
       actionID: "palette.scope.history", kinds: [.gitCommit], placeholder: "Search commits…",
       emptyText: "No commits", unavailableReason: { $0.hasRepository ? nil : "Not in a git repository" },
       loads: .gitHistory),

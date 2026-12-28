@@ -9,9 +9,11 @@ Status: agreed.
 - Shortcut conflicts are checked only across overlapping contexts.
 - The same shortcut may be valid in non-overlapping contexts.
 - Shortcuts are stored in `~/.config/ibudo/keymap.jsonc`.
-- Users edit `keymap.jsonc` in an IDE with a bundled, registry-generated JSON Schema.
+- Users change keybindings in Settings > Keybindings, or edit `keymap.jsonc` in an IDE with a bundled, registry-generated JSON Schema; see [editor setup](../keymaps.md).
 - New files use an object with `$schema` and a `keymap` array; existing array-root files remain supported.
-- The keymap editor and shortcut recorder GUI are deferred; see [editor setup](../keymaps.md).
+- The Keybindings page has no storage of its own. It lists the running keymap and writes each change to `keymap.jsonc`, touching only the lines that change, so comments and layout stay.
+- The page writes `null` where a removed or moved keybinding would otherwise let a default for the same action back in. Reset removes those lines again.
+- Keys already in use in an overlapping context are replaced only after the page asks. The leader key is refused instead, because it is stored in `config.toml`.
 - Shortcut changes apply when `keymap.jsonc` is saved.
 - `null` disables a default binding.
 - Disabled and unbound shortcuts pass through to the focused surface.

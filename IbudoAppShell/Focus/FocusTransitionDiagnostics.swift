@@ -8,6 +8,8 @@ struct FocusRestorationResult {
   let restoredOwner: FocusTransitionOwner
   let restoredPaneID: PaneContentID?
   let diagnosticCode: String?
+  /// Set when another pane took over, which can be in another tab than the captured one.
+  var replacementContext: ActionContextSnapshot?
 }
 
 @MainActor

@@ -89,7 +89,7 @@ struct PanePaletteScopeSwiftPMTests {
       #expect(titled.allSatisfy { $0 < firstPane }, "\(query)")
     }
     let terminal = try results("terminal")
-    let newPane = try #require(terminal.firstIndex { $0.title == "New Terminal Pane" })
+    let newPane = try #require(terminal.firstIndex { $0.title == "New Terminal Pane in Current Slot" })
     #expect(newPane < (try #require(terminal.firstIndex { $0.kind == .pane })))
   }
 

@@ -215,14 +215,14 @@ public struct ConfigurationTemplateWriter {
       """
   }
 
-  private static func triggerKey(_ entry: KeymapBindingEntry) -> String {
+  static func triggerKey(_ entry: KeymapBindingEntry) -> String {
     switch entry.trigger {
     case .shortcut(let shortcut): shortcut.normalized
     case .leaderSequence(let sequence): "<leader> " + sequence.keys.joined(separator: " ")
     }
   }
 
-  private static func bindingValue(_ value: KeymapBindingValue) -> String {
+  static func bindingValue(_ value: KeymapBindingValue) -> String {
     switch value {
     case .disabled:
       return "null"
@@ -257,15 +257,15 @@ public struct ConfigurationTemplateWriter {
     jsonString(value)
   }
 
-  private static func jsonString(_ value: String) -> String {
-    let escaped =
-      value
-      .replacingOccurrences(of: "\\", with: "\\\\")
-      .replacingOccurrences(of: "\"", with: "\\\"")
-    return "\"\(escaped)\""
+  static func jsonString(_ value: String) -> String {
+    guard
+      let data = try? JSONSerialization.data(
+        withJSONObject: value, options: [.fragmentsAllowed, .withoutEscapingSlashes])
+    else { preconditionFailure("A string always encodes as a JSON fragment") }
+    return String(decoding: data, as: UTF8.self)
   }
 
   private static func number(_ value: Double) -> String {
-    value.rounded() == value ? "\(Int(value))" : "\(value)"
+    Int(exactly: value).map(String.init) ?? "\(value)"
   }
 }

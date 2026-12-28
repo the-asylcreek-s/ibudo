@@ -11,14 +11,6 @@ private final class GitPanelWindowReference {
   }
 }
 
-private final class GitPanelBranchButtonReference {
-  weak var button: GitBranchButtonView?
-
-  init(_ button: GitBranchButtonView) {
-    self.button = button
-  }
-}
-
 struct GitPanelHeader: View {
   let model: GitPanelModel
   let currentActionContext: () -> ActionContextSnapshot
@@ -27,7 +19,6 @@ struct GitPanelHeader: View {
   @State private var isBranchPickerPresented = false
   @State private var branchPickerSession: GitBranchPickerSession?
   @State private var resolvedWindow: GitPanelWindowReference?
-  @State private var branchButton: GitPanelBranchButtonReference?
 
   var body: some View {
     VStack(spacing: 8) {
@@ -51,9 +42,6 @@ struct GitPanelHeader: View {
           title: model.branchTitle ?? "Branches",
           isEnabled: model.branchPicker.repositoryID != nil,
           resolve: { button in
-            if branchButton?.button !== button {
-              branchButton = GitPanelBranchButtonReference(button)
-            }
             if let window = button.window, resolvedWindow?.window !== window {
               resolvedWindow = GitPanelWindowReference(window)
             }
@@ -65,15 +53,11 @@ struct GitPanelHeader: View {
           } else if let identity = model.branchPicker.identity {
             let context = currentActionContext()
             guard identity.matches(context) else { return }
-            let focusOrigin: GitPanelFocusOrigin?
-            if let window = resolvedWindow?.window, let button = branchButton?.button {
-              _ = window.makeFirstResponder(button)
-              focusOrigin = GitPanelFocusOrigin(
+            let focusOrigin = resolvedWindow?.window.map { window in
+              GitPanelFocusOrigin(
                 window: window,
-                responder: button
-              )
-            } else {
-              focusOrigin = nil
+                responder: FocusResponderAdapter.textInputRestoreTarget(
+                  for: window.firstResponder, in: window) ?? window)
             }
             branchPickerSession = GitBranchPickerSession(
               identity: identity,

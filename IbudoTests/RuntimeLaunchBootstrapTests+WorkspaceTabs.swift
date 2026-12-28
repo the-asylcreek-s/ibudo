@@ -123,6 +123,35 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
+  func testTheShownTabTakesTheKeyboardWhenTheTabThatHadItClosed() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let store = runtime.workspaceTabStore
+    let survivor = try XCTUnwrap(store.selectedTab?.focusState.selectedPaneContentID)
+    guard case .created(let closing) = store.createTab() else {
+      return XCTFail("Expected a second tab")
+    }
+    _ = store.selectTab(closing)
+    var context = runtime.currentActionContext(focusedWindowID: "window-1")
+    context.keyboardOwnerPane = context.selectedPane
+    let palette = runtime.focusTransitionCoordinator.beginRestorableFocusClaim(
+      owner: .commandPalette, window: nil, actionContext: context, reason: .commandPaletteOpened)
+    _ = store.closeTab(closing)
+
+    runtime.focusTransitionCoordinator.finishRestorableFocusClaim(
+      palette, reason: .commandPaletteActionCompleted)
+
+    XCTAssertEqual(adapter.focusedPaneContentIDs.last, survivor)
+    XCTAssertEqual(runtime.currentActionContext().keyboardOwnerPane?.id, survivor)
+  }
+
   func testCoordinatorKeyboardOwnerStaysPendingWhenBonsplitSurfaceIsCreatedLater() throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,

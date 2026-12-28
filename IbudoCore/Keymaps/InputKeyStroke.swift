@@ -73,6 +73,18 @@ public enum InputKeyName {
   public static let pageUp = "page-up"
   public static let pageDown = "page-down"
 
+  /// Keys a terminal can be sent that no keybinding can use.
+  public static let keyNamesByKeyCode: [UInt16: String] = [
+    115: home, 119: end, 116: pageUp, 121: pageDown,
+  ]
+
+  /// The key on a US keyboard for each name, the lowest code where two keys share one.
+  public static let keyCodes: [String: UInt16] = [
+    ShortcutKeyName.baseKeyNamesByKeyCode, ShortcutKeyName.keyNamesByKeyCode, keyNamesByKeyCode,
+  ].joined().reduce(into: [:]) { keyCodes, key in
+    keyCodes[key.value] = min(key.key, keyCodes[key.value] ?? key.key)
+  }
+
   public static func canonicalKey(for key: String) -> String? {
     switch key {
     case home, end, pageUp, pageDown:

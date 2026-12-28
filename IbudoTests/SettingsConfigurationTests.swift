@@ -142,6 +142,40 @@ final class SettingsConfigurationTests: SettingsViewTestCase {
     XCTAssertFalse(owner.current.diagnostics.isEmpty)
   }
 
+  func testKeymapSaveFailsWhenTheReloadFindsAnError() async throws {
+    let url = owner.current.paths.keymapURL
+    owner.beforeRead = { try? Data("[".utf8).write(to: url) }
+    let save = await owner.saveKeymap(KeymapEdit(adding: [newTabOnCmdY]))
+    XCTAssertNil(save)
+    XCTAssertEqual(owner.saveFailureMessage, "Saved, not applied. Invalid JSONC keymap")
+  }
+
+  func testKeymapSaveIgnoresWarningsAndAnEarlierTerminalFailure() async throws {
+    let url = owner.current.paths.keymapURL
+    let source = #"[{"context":"Pane","bindings":{"cmd-u":"pane.close","cmd-u":"pane.close"}}]"#
+    try Data(source.utf8).write(to: url)
+    owner.applyTerminals = { _ in TerminalConfigReloadSummary(failedCount: 1) }
+    let config = try owner.source()
+    try await assertAsync(false, await owner.save(.monoFontSize, value: "18", expected: config))
+
+    let saved = await owner.saveKeymap(KeymapEdit(adding: [newTabOnCmdY]))
+    let save = try XCTUnwrap(saved)
+    XCTAssertTrue(owner.current.keymap.bindingEntries.contains(newTabOnCmdY))
+    XCTAssertEqual(owner.current.diagnostics.map(\.severity), [.warning])
+    try await assertAsync(true, await owner.undoKeymap(save))
+    XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), source)
+    try await assertAsync(false, await owner.undoKeymap(save))
+    XCTAssertEqual(
+      owner.saveFailureMessage, "The keymap changed after that save, so it can't be undone.")
+  }
+
+  private var newTabOnCmdY: KeymapBindingEntry {
+    .regular(
+      KeymapBinding(
+        context: .workspace, shortcut: Shortcut("cmd-y"),
+        value: .action("workspace_tab.create", payload: [:])))
+  }
+
   func testInvalidSourceRetainsLastValidValueAndPreviewRollsBack() async throws {
     let snapshot = try owner.source()
     owner.previewOpacity(0.2)

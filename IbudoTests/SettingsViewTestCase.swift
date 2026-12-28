@@ -45,15 +45,16 @@ class SettingsViewTestCase: XCTestCase {
   }
 
   /// The window is tall enough that the form creates every row.
-  func settingsPage(_ category: ConfigurationSettingCategory) async throws -> (
-    window: NSWindow, elements: () -> [String: Any]
-  ) {
-    let navigation = SettingsNavigationModel()
+  func settingsPage(
+    _ category: ConfigurationSettingCategory, routing: CommandRoutingRuntime? = nil,
+    navigation: SettingsNavigationModel = SettingsNavigationModel(), height: CGFloat = 4000
+  ) async throws -> (window: NSWindow, elements: () -> [String: Any]) {
     navigation.select(category.rawValue)
     let view = NSHostingView(
-      rootView: SettingsRootView(configuration: owner, navigation: navigation, remoteServers: nil))
+      rootView: SettingsRootView(
+        configuration: owner, navigation: navigation, remoteServers: nil, routing: routing))
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 700, height: 4000), styleMask: [.titled],
+      contentRect: NSRect(x: 0, y: 0, width: 700, height: height), styleMask: [.titled],
       backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = view
@@ -77,9 +78,11 @@ class SettingsViewTestCase: XCTestCase {
 
   func accessibilityTree(_ root: Any) -> [AnyObject] {
     var found: [AnyObject] = []
+    // A view is often both a subview and an accessibility child, and so is everything below it.
+    var seen: Set<ObjectIdentifier> = []
     func collect(_ element: Any, depth: Int) {
-      guard depth < 25 else { return }
       let object = element as AnyObject
+      guard depth < 25, seen.insert(ObjectIdentifier(object)).inserted else { return }
       found.append(object)
       let subviews = (element as? NSView)?.subviews ?? []
       for child in (object.accessibilityChildren?() ?? []) + subviews {

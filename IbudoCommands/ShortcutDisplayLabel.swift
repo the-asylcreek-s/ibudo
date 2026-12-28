@@ -40,16 +40,21 @@ public enum ShortcutDisplayLabel {
     return labels
   }
 
-  /// Drawable keys for a shortcut: modifier symbols in ⌃⌥⇧⌘ order, then the key.
-  public static func keys(for shortcut: Shortcut, uppercasesKey: Bool = true) -> [String] {
+  /// Drawable keys for a shortcut: modifier symbols in ⌃⌥⇧⌘ order, then the key. A letter is lower
+  /// case even with ⇧, because a capital on its own reads as ⇧ and that letter.
+  public static func keys(for shortcut: Shortcut) -> [String] {
     guard let components = Shortcut.components(from: shortcut.normalized) else {
       return [shortcut.normalized]
     }
-    let modifiers = components.modifiers.enumerated().sorted {
+    return keys(modifiers: components.modifiers, key: components.key)
+  }
+
+  static func keys(modifiers: [String], key: String) -> [String] {
+    let symbols = modifiers.enumerated().sorted {
       let (left, right) = (modifierRank($0.element), modifierRank($1.element))
       return left == right ? $0.offset < $1.offset : left < right
     }.map { modifierSymbol($0.element) }
-    return modifiers + [keySymbol(components.key, uppercases: uppercasesKey)]
+    return symbols + [keySymbol(key)]
   }
 
   private static func modifierSymbol(_ modifier: String) -> String {
@@ -72,15 +77,23 @@ public enum ShortcutDisplayLabel {
     }
   }
 
-  private static func keySymbol(_ key: String, uppercases: Bool) -> String {
+  private static func keySymbol(_ key: String) -> String {
     switch key {
     case ShortcutKeyName.leftArrow: "←"
     case ShortcutKeyName.rightArrow: "→"
     case ShortcutKeyName.upArrow: "↑"
     case ShortcutKeyName.downArrow: "↓"
     case ShortcutKeyName.returnKey: "↩"
-    case ShortcutKeyName.tab: "⇥"
-    default: uppercases || key.count > 1 ? key.uppercased() : key
+    case ShortcutKeyName.tab: "Tab"
+    case ShortcutKeyName.space: "Space"
+    case ShortcutKeyName.backspace: "⌫"
+    case ShortcutKeyName.delete: "⌦"
+    case ShortcutKeyName.escape: "Esc"
+    case InputKeyName.home: "Home"
+    case InputKeyName.end: "End"
+    case InputKeyName.pageUp: "Page Up"
+    case InputKeyName.pageDown: "Page Down"
+    default: key.count > 1 ? key.uppercased() : key
     }
   }
 }

@@ -38,8 +38,9 @@ public struct LeaderKeyPresentation: Equatable {
 /// panel grows upward behind them, so the keys sit on its bottom edge like a which-key title.
 struct LeaderKeyOverlay: View {
   let presentation: LeaderKeyPresentation
-  private let columnWidth: CGFloat = 280
-  private let rowHeight: CGFloat = 20
+  /// Fits the longest action name.
+  private var columnWidth: CGFloat { IbudoTheme.scaled(360) }
+  private var rowHeight: CGFloat { IbudoTheme.scaled(20) }
   private let maxColumns = 4
   private let titleHeight: CGFloat = 22
 
@@ -48,11 +49,14 @@ struct LeaderKeyOverlay: View {
 
   var body: some View {
     GeometryReader { proxy in
-      let columnCount = max(1, min(hints.count, maxColumns, Int((proxy.size.width - 48) / columnWidth)))
-      let rowCount = Int((Double(hints.count) / Double(max(columnCount, 1))).rounded(.up))
+      let width = max(0, proxy.size.width - 48)
+      let fitting = max(1, min(maxColumns, Int(width / columnWidth)))
+      let rowCount = max(1, (hints.count + fitting - 1) / fitting)
+      let columnCount = (hints.count + rowCount - 1) / rowCount
       ZStack(alignment: .bottom) {
         if !hints.isEmpty {
-          panel(columnCount: columnCount, rowCount: rowCount)
+          panel(
+            columnCount: columnCount, rowCount: rowCount, columnWidth: min(columnWidth, width))
             .padding(.bottom, titleHeight / 2)
             .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .bottom)))
         }
@@ -81,7 +85,7 @@ struct LeaderKeyOverlay: View {
       .accessibilityIdentifier("leader-key-sequence")
   }
 
-  private func panel(columnCount: Int, rowCount: Int) -> some View {
+  private func panel(columnCount: Int, rowCount: Int, columnWidth: CGFloat) -> some View {
     VStack(spacing: 10) {
       HStack(alignment: .top, spacing: 0) {
         ForEach(0..<columnCount, id: \.self) { column in
@@ -128,6 +132,7 @@ struct LeaderKeyOverlay: View {
         .lineLimit(1)
         .truncationMode(.tail)
     }
+    .padding(.trailing, 12)
     .frame(height: rowHeight)
   }
 }

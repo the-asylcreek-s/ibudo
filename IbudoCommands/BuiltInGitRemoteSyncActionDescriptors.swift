@@ -29,7 +29,7 @@ extension BuiltInActions {
         id: "git.push", title: "Push", actions: actions, handler: actions.push,
         paletteOptions: { context in pushOptions(actions.variants(context), context: context) }),
       remoteSyncDescriptor(
-        id: "git.publish", title: "Publish", payloadSchema: selectedRemoteSchema,
+        id: "git.publish", title: "Publish Branch", payloadSchema: selectedRemoteSchema,
         actions: actions, handler: actions.publish,
         paletteOptions: { publishOptions(actions.variants($0)) }),
       descriptor(

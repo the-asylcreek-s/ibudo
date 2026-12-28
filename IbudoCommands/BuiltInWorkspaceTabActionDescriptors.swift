@@ -5,6 +5,10 @@ extension BuiltInActions {
   private static let workspaceTabIDPayloadSchema = ActionPayloadSchema(fields: [
     "workspace_tab_id": ActionPayloadField(.string)
   ])
+  /// Without a tab ID the action is about the current tab.
+  private static let optionalWorkspaceTabIDPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string, required: false)
+  ])
 
   static func workspaceTabDescriptors(
     actions: WorkspaceTabActionHandlers
@@ -44,11 +48,20 @@ extension BuiltInActions {
         handler: actions.rename
       ),
       descriptor(
+        id: "workspace_tab.open_rename_modal",
+        title: "Rename Tab…",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        payloadSchema: optionalWorkspaceTabIDPayloadSchema,
+        availability: { _, _ in .available },
+        handler: actions.openRenameModal
+      ),
+      descriptor(
         id: "workspace_tab.clear_title",
         title: "Clear Tab Title",
         category: .workspaceTab,
         context: .workspaceTab,
-        payloadSchema: workspaceTabIDPayloadSchema,
+        payloadSchema: optionalWorkspaceTabIDPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: { _, _ in .available },
         asyncHandler: actions.clearTitleAsync,
@@ -69,13 +82,35 @@ extension BuiltInActions {
         handler: actions.reorder
       ),
       descriptor(
+        id: "workspace_tab.move_left",
+        title: "Move Tab Left",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        payloadSchema: optionalWorkspaceTabIDPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveAvailability,
+        asyncHandler: actions.moveAsync,
+        handler: actions.move
+      ),
+      descriptor(
+        id: "workspace_tab.move_right",
+        title: "Move Tab Right",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        payloadSchema: optionalWorkspaceTabIDPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveAvailability,
+        asyncHandler: actions.moveAsync,
+        handler: actions.move
+      ),
+      descriptor(
         id: "workspace_tab.close",
         title: "Close Tab",
         category: .workspaceTab,
         context: .workspaceTab,
-        payloadSchema: workspaceTabIDPayloadSchema,
+        payloadSchema: optionalWorkspaceTabIDPayloadSchema,
         sideEffects: [.mutatesSession],
-        availability: { _, _ in .available },
+        availability: actions.closeAvailability,
         asyncHandler: actions.closeAsync,
         handler: actions.close
       ),

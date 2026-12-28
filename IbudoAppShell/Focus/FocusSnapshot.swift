@@ -8,6 +8,7 @@ public enum FocusTransitionOwner: String, Sendable {
   case nativeTextInput = "native_text_input"
   case terminal
   case pane
+  case panel
   case modal
   case none
 }
@@ -38,6 +39,8 @@ public struct FocusRestorationHandle: Sendable, Equatable {
 protocol PaneOwnedTextInputResponder: AnyObject {}
 public protocol BrowserOwnedTextInputResponder: AnyObject {}
 protocol ComposerOwnedTextInputResponder: AnyObject {}
+/// The view that holds the side panels.
+protocol PanelKeyboardHost: AnyObject {}
 
 @MainActor
 public final class FocusSnapshot {
@@ -75,14 +78,14 @@ public final class FocusSnapshot {
     switch capturedOwner {
     case .terminal, .pane:
       self.keyboardOwnerPane = actionContext.keyboardOwnerPane
-    case .commandPalette, .composer, .nativeTextInput, .modal, .none:
+    case .commandPalette, .composer, .nativeTextInput, .panel, .modal, .none:
       self.keyboardOwnerPane = nil
     }
     self.lastTerminalLikePaneID = actionContext.lastTerminalLikePane?.id
     self.terminalRuntimeFocusedPaneID = terminalRuntimeFocusedPaneID
     self.firstResponder =
       firstResponderIsNativeTextInput || firstResponderIsPaneOwnedTextInput
-        || capturedOwner == .composer
+        || capturedOwner == .composer || capturedOwner == .panel
       ? textInputRestoreTarget ?? firstResponder
       : nil
     self.firstResponderClassName = firstResponder.map { String(describing: type(of: $0)) }

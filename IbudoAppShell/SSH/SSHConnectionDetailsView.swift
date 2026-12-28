@@ -2,6 +2,11 @@ import Foundation
 import IbudoCore
 import SwiftUI
 
+public enum SSHReconnectFailure {
+  public static let message =
+    "Could not reconnect. The saved profile may be missing or invalid, or the workspace server may be offline."
+}
+
 /// What an SSH pane's connection went through and what to do about it. Shown in the pane badge's
 /// hover card and on the pane when the connection or its remote helper is down.
 struct SSHConnectionDetailsView: View {
@@ -47,10 +52,7 @@ struct SSHConnectionDetailsView: View {
         }
       }
       if reconnectFailed {
-        Text(
-          "Could not reconnect. The saved profile may be missing or invalid, or the workspace server may be offline."
-        )
-        .fixedSize(horizontal: false, vertical: true)
+        Text(SSHReconnectFailure.message).fixedSize(horizontal: false, vertical: true)
       }
       if retryFailed {
         Text("The remote helper couldn’t be restarted for this pane.")

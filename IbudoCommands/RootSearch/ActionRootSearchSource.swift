@@ -84,8 +84,8 @@ public struct ActionRootSearchSource: Sendable {
         // The plain action needs a choice, so the row stays and the choices sit on ⌘K.
         guard !variants.isEmpty else { return nil }
         primaryAction = RootSearchAction(
-          title: "\(reason): ⌘K", actionID: nil, enabled: false,
-          unavailableReason: "\(reason) from the actions list (⌘K).")
+          title: "\(reason): ⌘k", actionID: nil, enabled: false,
+          unavailableReason: "\(reason) from the actions list (⌘k).")
       } else {
         let rowAvailability =
           availability?(request, captured) ?? descriptor.availability(request, captured)

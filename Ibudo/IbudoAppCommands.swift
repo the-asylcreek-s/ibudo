@@ -190,7 +190,7 @@ import SwiftUI
     @ViewBuilder
     var openBrowserMenuButton: some View {
       let title = Self.menuTitle(
-        "New Browser Pane",
+        "New Browser Pane in Current Slot",
         for: "browser.open_url",
         shortcutMap: runtime?.commandRoutingRuntime.shortcutMap
       )
@@ -365,15 +365,7 @@ import SwiftUI
         return
       }
       let context = AppShellRouteContextProvider.currentActionContext()
-      let request: ActionRequest
-      if actionID == "pane.rename" {
-        guard let renameRequest = paneRenameRequest(context: context) else {
-          return
-        }
-        request = renameRequest
-      } else {
-        request = Self.viewMenuActionRequest(for: actionID, context: context)
-      }
+      let request = Self.viewMenuActionRequest(for: actionID, context: context)
       _ = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
         request,
         context: context,
@@ -431,19 +423,7 @@ import SwiftUI
       }
       let context = AppShellRouteContextProvider.currentActionContext()
       guard !Self.isUnfocusedBrowserMenuAction(item.actionID, context: context) else { return }
-      let request: ActionRequest
-      switch item.actionID {
-      case "pane.rename":
-        guard let renameRequest = paneRenameRequest(context: context) else { return }
-        request = renameRequest
-      case "workspace_tab.rename":
-        guard let tab = context.workspaceTab,
-          let title = AppShellTitleRenamePrompt.title(for: "Tab", currentTitle: tab.title)
-        else { return }
-        request = WorkspaceTabStripModel.renameTabRequest(tab.id, title: title)
-      default:
-        request = Self.viewMenuActionRequest(for: item, context: context)
-      }
+      let request = Self.viewMenuActionRequest(for: item, context: context)
       if dispatchCloseActionIfAsync(
         request, context: context, runtime: runtime, source: "menu",
         tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
@@ -605,9 +585,6 @@ import SwiftUI
             "pane_id": .string(pane.id.rawValue),
           ])
       }
-      if actionID == "workspace_tab.rename", let tab = context.workspaceTab {
-        return WorkspaceTabStripModel.renameTabRequest(tab.id, title: tab.title)
-      }
       guard actionID.rawValue.hasPrefix("pane.") else {
         return ActionRequest(id: actionID)
       }
@@ -619,26 +596,7 @@ import SwiftUI
       if let paneID = context.selectedOrCurrentPane?.id {
         payload["pane_id"] = .string(paneID.rawValue)
       }
-      if actionID == "pane.rename" {
-        payload["title"] = .string(context.selectedOrCurrentPane?.title ?? "")
-      }
       return ActionRequest(id: actionID, payload: payload)
-    }
-
-    fileprivate func paneRenameRequest(context: ActionContextSnapshot) -> ActionRequest? {
-      guard let pane = context.selectedOrCurrentPane,
-        let title = AppShellTitleRenamePrompt.title(for: "Pane", currentTitle: pane.title)
-      else {
-        return nil
-      }
-      var payload: [String: ActionPayload] = [
-        "pane_id": .string(pane.id.rawValue),
-        "title": .string(title),
-      ]
-      if let tabID = context.workspaceTab?.id {
-        payload["workspace_tab_id"] = .string(tabID.rawValue)
-      }
-      return ActionRequest(id: "pane.rename", payload: payload)
     }
 
     static func menuShortcutSuffix(

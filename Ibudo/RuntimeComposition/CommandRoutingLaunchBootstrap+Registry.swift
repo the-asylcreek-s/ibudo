@@ -624,6 +624,8 @@ extension CommandRoutingLaunchBootstrap {
         graph?.panels.importCoordinator.beginImport()
           ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       },
+      reconnectPaneAvailability: bootstrap.reconnectSSHPaneAvailability,
+      reconnectPane: bootstrap.reconnectSSHPaneAction,
       retryRemoteHelperAvailability: { [weak graph] _, context in
         MainActor.assumeIsolated {
           graph?.remoteHelperRetryTarget(context) == nil
@@ -801,7 +803,7 @@ extension CommandRoutingLaunchBootstrap {
       case .snippets: ForwardedWorkspacePanels.snippetsActions.contains($0.id)
       case .ssh:
         $0.id == "ssh.connect_profile" || $0.id == "ssh.upload_files"
-          || $0.id == "ssh.retry_remote_helper"
+          || $0.id == "ssh.reconnect_pane" || $0.id == "ssh.retry_remote_helper"
           || ForwardedWorkspacePanels.profilesActions.contains($0.id)
       case .browser, .composer: true
       case .system: $0.id == "input.send_key"

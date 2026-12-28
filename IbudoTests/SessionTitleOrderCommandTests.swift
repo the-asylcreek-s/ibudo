@@ -147,6 +147,19 @@ struct TitleOrderCase {
         payload: ["workspace_id": .string("feature"), "name": .string("Renamed")]),
       command: .init(
         operation: "workspace.rename", arguments: ["workspaceID": "feature", "name": "Renamed"])),
+    TitleOrderCase(
+      request: ActionRequest(
+        id: "workspace_tab.move_left", payload: ["workspace_tab_id": .string("tab-b")]),
+      command: .init(
+        operation: "tab.reorder",
+        arguments: ["workspaceTabID": "tab-b", "beforeWorkspaceTabID": "tab-a"])),
+    // Without a tab ID they are about the current tab, the first of two.
+    TitleOrderCase(
+      request: ActionRequest(id: "workspace_tab.move_right"),
+      command: .init(operation: "tab.reorder", arguments: ["workspaceTabID": "tab-a"])),
+    TitleOrderCase(
+      request: ActionRequest(id: "workspace_tab.clear_title"),
+      command: .init(operation: "tab.clear_title", arguments: ["workspaceTabID": "tab-a"])),
   ]
 
   /// Requests the handler refuses before it sends anything.
@@ -168,6 +181,11 @@ struct TitleOrderCase {
       id: "workspace.rename", payload: ["workspace_id": .string("nope"), "name": .string("X")]),
     ActionRequest(
       id: "workspace.rename", payload: ["workspace_id": .string("feature"), "name": .string(" ")]),
+    ActionRequest(id: "workspace_tab.move_left"),
+    ActionRequest(
+      id: "workspace_tab.move_right", payload: ["workspace_tab_id": .string("tab-b")]),
+    ActionRequest(
+      id: "workspace_tab.open_rename_modal", payload: ["workspace_tab_id": .string("nope")]),
   ]
 
   /// Moving the last tab to the end changes nothing, so nothing is sent.
@@ -224,6 +242,26 @@ final class SessionTitleOrderCommandTests: XCTestCase {
     for useCase in TitleOrderCase.all {
       XCTAssertFalse(harness.coordinator.isLocalViewAction(useCase.request.id))
     }
+    try await harness.stop()
+  }
+
+  func testMovingATabRightPutsItAfterItsNeighborNotAtTheEnd() async throws {
+    let (harness, channel) = try await start()
+    guard case .created(let third) = harness.store.selectedTabStore.createTab() else {
+      return XCTFail("Expected a third tab")
+    }
+    _ = harness.viewer.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "workspace_tab.move_right", payload: ["workspace_tab_id": .string("tab-a")]),
+      context: harness.viewer.currentActionContext())
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(
+      channel.sent,
+      [
+        .init(
+          operation: "tab.reorder",
+          arguments: ["workspaceTabID": "tab-a", "beforeWorkspaceTabID": third.rawValue])
+      ])
     try await harness.stop()
   }
 

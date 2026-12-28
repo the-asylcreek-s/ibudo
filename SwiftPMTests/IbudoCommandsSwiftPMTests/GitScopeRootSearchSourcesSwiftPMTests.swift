@@ -61,7 +61,7 @@ struct GitScopeRootSearchSourcesSwiftPMTests {
     #expect(backupRow.primaryAction.actionID == "git.fetch")
     #expect(backupRow.primaryAction.payload == ["remote": .string("backup")])
     #expect(backupRow.primaryAction.enabled)
-    #expect(backupRow.secondaryActions.map(\.title) == ["Fetch and Prune", "Publish Current Branch", "Copy URL"])
+    #expect(backupRow.secondaryActions.map(\.title) == ["Fetch and Prune", "Publish Branch", "Copy URL"])
     #expect(
       backupRow.secondaryActions.map(\.actionID) == ["git.fetch_prune", "git.publish", "git.copy_remote_url"])
     #expect(backupRow.secondaryActions.map(\.enabled) == [true, false, true])

@@ -80,6 +80,7 @@ public struct MainWindowView: View {
     (UUID) async throws ->
       [SSHCredentialPurpose: SSHCredentialPresentation]
   private let focusTransitionCoordinator: FocusTransitionCoordinator?
+  private let sidebarFocusRequest: SidebarFocusRequest?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshProfileActionPresentationState: SSHProfileActionPresentationState?
   private let sshImportPreviewState: SSHImportPreviewState
@@ -232,6 +233,7 @@ public struct MainWindowView: View {
       @escaping (UUID) async throws ->
       [SSHCredentialPurpose: SSHCredentialPresentation] = { _ in [:] },
     focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
+    sidebarFocusRequest: SidebarFocusRequest? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshProfileActionPresentationState: SSHProfileActionPresentationState? = nil,
     sshImportPreviewState: SSHImportPreviewState = SSHImportPreviewState(),
@@ -297,6 +299,7 @@ public struct MainWindowView: View {
     self.cancelSSHCredentialSaveAuthorization = cancelSSHCredentialSaveAuthorization
     self.loadConfiguredSSHCredentials = loadConfiguredSSHCredentials
     self.focusTransitionCoordinator = focusTransitionCoordinator
+    self.sidebarFocusRequest = sidebarFocusRequest
     self.snippetEditIntentState = snippetEditIntentState
     self.sshProfileActionPresentationState = sshProfileActionPresentationState
     self.sshImportPreviewState = sshImportPreviewState
@@ -387,6 +390,7 @@ public struct MainWindowView: View {
         cancelSSHCredentialSaveAuthorization: cancelSSHCredentialSaveAuthorization,
         loadConfiguredSSHCredentials: loadConfiguredSSHCredentials,
         focusTransitionCoordinator: focusTransitionCoordinator,
+        sidebarFocusRequest: sidebarFocusRequest,
         snippetEditIntentState: snippetEditIntentState,
         sshProfileActionPresentationState: sshProfileActionPresentationState,
         sshImportPreviewState: sshImportPreviewState,

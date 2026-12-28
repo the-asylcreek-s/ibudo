@@ -278,6 +278,7 @@ final class IbudoRuntime {
   let commandPaletteController: CommandPaletteController
   /// Set by `workspace.open_rename_modal`; the status-bar switcher opens its rename sheet.
   let workspaceRenameIntent = WorkspaceRenameIntentState()
+  let sidebarFocusRequest = SidebarFocusRequest()
   let focusTransitionCoordinator: FocusTransitionCoordinator
   let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   let postDispatchObserver: ActionPostDispatchObserver?
