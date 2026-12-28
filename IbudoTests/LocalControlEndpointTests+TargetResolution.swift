@@ -283,6 +283,22 @@ extension LocalControlEndpointTests {
       appBootID: fixture.identity.appBootID,
       contextGeneration: fixture.identity.contextGeneration
     )
+    let paneAddress = fixture.address(
+      workspace: "workspace:base",
+      workspaceTab: "tab:tab-one-a",
+      pane: "pane:pane-one-a-1",
+      originWorkspace: "workspace:base",
+      originWorkspaceTab: "tab:tab-one-a",
+      originPane: "pane:pane-one-a-1",
+      appBootID: fixture.identity.appBootID,
+      contextGeneration: fixture.identity.contextGeneration
+    )
+    let reveal = try bridge.normalizedAction(
+      requestID: nil, address: paneAddress, kind: .run,
+      request: ActionRequest(
+        id: "pane.reveal", payload: ["pane_id": .string("remote-pane"), "server": .string("mini")])
+    ).get()
+    XCTAssertEqual(reveal.request.payload["pane_id"], .string("remote-pane"))
     let destination: [String: ActionPayload] = [
       "workspace_id": .string("remote-workspace"), "server": .string("mini"),
     ]

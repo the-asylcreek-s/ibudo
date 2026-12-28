@@ -95,6 +95,11 @@ struct LocalControlActionCatalogSwiftPMTests {
           "field": .string("edge"), "type": .string("string"), "required": .bool(true),
           "enum": .array(["left", "right", "up", "down"].map { .string($0) }),
         ]))
+    #expect(
+      field("pane.reveal", "pane_id")
+        == .object([
+          "field": .string("pane_id"), "type": .string("string"), "required": .bool(true),
+        ]))
   }
 
   @Test

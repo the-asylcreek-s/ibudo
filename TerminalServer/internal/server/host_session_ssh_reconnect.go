@@ -99,7 +99,11 @@ func sshReconnect(ctx context.Context, h *hostServices, tx *sql.Tx, arguments js
 		h.owner.mu.Lock()
 		defer h.owner.mu.Unlock()
 		// registerSSHConnectionLocked closes the pane's old attempt.
-		h.startSSHConnectionLocked(profile, pane.ID, resource, h.owner.sshConnectionForPaneLocked(pane.ID))
+		current, folder := h.owner.sshConnectionForPaneLocked(pane.ID), ""
+		if current != nil {
+			folder = current.snapshot.Folder
+		}
+		h.startSSHConnectionLocked(profile, pane.ID, resource, folder, current)
 	}}, nil
 }
 

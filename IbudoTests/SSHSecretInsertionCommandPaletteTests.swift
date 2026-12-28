@@ -215,7 +215,9 @@ final class SSHSecretInsertionCommandPaletteTests: XCTestCase {
 
     XCTAssertTrue(controller.isOpen)
     XCTAssertEqual(controller.query, "new session")
-    XCTAssertNil(refusals.last)
+    XCTAssertEqual(
+      refusals.messages,
+      ["SSH secret insertion is unavailable in the current context. Nothing was delivered."])
     XCTAssertEqual(coordinator.activeRestorationCountForTesting, 1)
 
     controller.close()

@@ -36,6 +36,7 @@ extension RemoteServersRuntime {
   /// With a `server` payload these run on this app and reach that machine themselves.
   nonisolated static let serverRoutedWorkspaceActionIDs: Set<ActionID> = [
     "workspace.select", "workspace.rename", "workspace.delete", "workspace.open_rename_modal",
+    "pane.reveal",
   ]
 
   var workspaceServices: WorkspaceServices {

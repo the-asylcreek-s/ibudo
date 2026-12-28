@@ -93,6 +93,7 @@ final class SessionPersistenceCoordinator {
     "workspace_tab.toggle_ssh_sidebar",
     "workspace_tab.toggle_ports_sidebar",
     "pane.focus",
+    "pane.reveal",
     "pane.focus_in_slot",
     "pane.focus_left",
     "pane.focus_right",

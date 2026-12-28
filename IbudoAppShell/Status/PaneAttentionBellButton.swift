@@ -75,9 +75,13 @@ struct PaneAttentionBellButton: View {
     ) {
       PaneAttentionPopover(
         inbox: inbox, store: store,
-        open: { paneID in
+        open: { item in
           interaction.resetSummary()
-          reveal(paneID)
+          if let id = item.noticeID {
+            BellStore.shared.open(id, reveal: reveal)
+          } else if let paneID = item.paneID {
+            reveal(paneID)
+          }
         },
         pointerEntered: interaction.pointerEntered, pointerExited: interaction.pointerExited)
     }
@@ -89,9 +93,9 @@ struct PaneAttentionBellButton: View {
 
   private var help: String {
     switch (inbox.needsYouCount, inbox.count) {
-    case (_, 0): "Pane notifications"
-    case (0, let count): "Pane notifications · \(count) finished"
-    case (let needs, _): "Pane notifications · \(needs) need you"
+    case (_, 0): "Notifications"
+    case (0, let count): "Notifications · \(count) finished"
+    case (let needs, _): "Notifications · \(needs) need you"
     }
   }
 }

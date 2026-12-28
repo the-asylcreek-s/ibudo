@@ -1,5 +1,7 @@
+import Accessibility
 import AppKit
 import Foundation
+import IbudoCore
 import UserNotifications
 
 public struct ImagePasteNotificationResponse: Sendable, Equatable {
@@ -54,6 +56,11 @@ public func whenRunLoopIsIdle(_ body: @escaping @MainActor @Sendable () -> Void)
 public final class ImagePasteNotificationService: NSObject, UNUserNotificationCenterDelegate {
   public static let shared = ImagePasteNotificationService(client: .system)
   let client: ImagePasteNotificationClient
+  let bell: BellStore
+  /// ibùdó is the active app and its main window is on screen.
+  public var isInFront: @MainActor () -> Bool = { false }
+  /// The "macOS notifications" setting.
+  public var isMacOSEnabled: @MainActor () -> Bool = { true }
   var permission: Task<Bool, Never>?
   public var recordUploadOutcome: (String, String?) -> Void = { _, _ in }
   var uploadResponseHandler: ((FileUploadNotificationResponse) -> Void)?
@@ -64,11 +71,12 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
   private var responseHandler: ((ImagePasteNotificationResponse) -> Void)?
   private var pendingResponses: [ImagePasteNotificationResponse] = []
 
-  /// Tells the user about a failure when no banner can.
+  /// Warns about an unsaved layout when no banner can.
   let presentAlert: @MainActor (_ title: String, _ message: String) -> Void
 
   public init(
     client: ImagePasteNotificationClient,
+    bell: BellStore = .shared,
     presentAlert: @escaping @MainActor (_ title: String, _ message: String) -> Void = { title, message in
       let alert = NSAlert()
       alert.messageText = title
@@ -79,18 +87,8 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     }
   ) {
     self.client = client
+    self.bell = bell
     self.presentAlert = presentAlert
-  }
-
-  /// For notices that also cover successes: only a failure is worth an alert when banners are off.
-  func alertIfBannersAreOff(title: String, message: String) async {
-    guard !(await canShowBanner()) else { return }
-    presentAlert(title, message)
-  }
-
-  private func canShowBanner() async -> Bool {
-    guard [.authorized, .provisional].contains(await client.authorization()) else { return false }
-    return await client.canPresentBanner()
   }
 
   public func install() {
@@ -126,10 +124,6 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
 
   nonisolated static let sessionLayoutUnsavedCategory = "session-layout-unsaved"
 
-  public func preparePermission(eventID: String? = nil) {
-    preparePermission(eventID: eventID, record: recordOutcome)
-  }
-
   func preparePermission(eventID: String?, record: @escaping (String, String?) -> Void) {
     guard permission == nil else { return }
     permission = Task { [client] in
@@ -149,12 +143,76 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     }
   }
 
+  /// Shows the work as running in the bell until `announce` or `drop` ends it.
+  public func begin(_ notice: BellNotice) { bell.begin(redacted(notice)) }
+
+  /// Ends a running notice that has nothing to say, such as a cancelled one.
+  public func drop(_ id: String) { bell.drop(id) }
+
+  /// The bell while ibùdó is in front, a macOS notification when it is not.
+  /// Ends the running notice with the same id, if there is one.
+  public func announce(_ notice: BellNotice, _ outcome: BellOutcome) async {
+    await deliver(notice, outcome)
+  }
+
+  /// Words beside the bell with no row, for what already has its own.
+  public func say(_ text: String, level: PaneAttentionLevel) {
+    let text = SensitiveDataRedaction().sanitizeNotificationText(text)
+    bell.say(text, level: level)
+    AccessibilityNotification.Announcement(text).post()
+  }
+
+  /// `content` replaces the plain banner made from the notice, and `keepsRow` keeps a row even
+  /// for something seen as it happened.
+  func deliver(
+    _ notice: BellNotice, _ outcome: BellOutcome, content: UNMutableNotificationContent? = nil,
+    keepsRow: Bool = false, eventID: String? = nil,
+    record: @escaping (String, String?) -> Void = { _, _ in }
+  ) async {
+    let notice = redacted(notice)
+    let isSeen = isInFront()
+    // Before any await, so the ring stops as soon as the work does.
+    bell.finish(notice, outcome, keepsRow: outcome == .failed || keepsRow || !isSeen)
+    if isSeen {
+      AccessibilityNotification.Announcement(
+        [notice.title, notice.detail].compactMap(\.self).joined(separator: ". ")
+      ).post()
+      return
+    }
+    guard isMacOSEnabled() else { return }
+    preparePermission(eventID: eventID, record: record)
+    _ = await permission?.value
+    guard [.authorized, .provisional].contains(await client.authorization()) else {
+      record("notification_denied", eventID)
+      return
+    }
+    let banner = content ?? Self.content(title: notice.title, body: notice.detail ?? "")
+    do {
+      try await client.add(
+        UNNotificationRequest(identifier: notice.id, content: banner, trigger: nil))
+      record("notification_sent", eventID)
+    } catch { record("notification_failed", eventID) }
+  }
+
+  private func redacted(_ notice: BellNotice) -> BellNotice {
+    let redaction = SensitiveDataRedaction()
+    var notice = notice
+    notice.title = redaction.sanitizeNotificationText(notice.title)
+    notice.detail = notice.detail.map { redaction.sanitizeNotificationText($0) }
+    return notice
+  }
+
+  private static func content(title: String, body: String) -> UNMutableNotificationContent {
+    let content = UNMutableNotificationContent()
+    content.title = title
+    content.body = body
+    return content
+  }
+
   public func notify(
     eventID: String, failed: Bool, uploaded: Bool, fileCount: Int? = nil,
-    cancelled: Bool = false
+    cancelled: Bool = false, paneID: PaneContentID? = nil
   ) async {
-    preparePermission(eventID: eventID)
-    _ = await permission?.value
     let content = UNMutableNotificationContent()
     let noun = fileCount.map { $0 == 1 ? "File" : "Files" } ?? "Image"
     content.title =
@@ -167,27 +225,24 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
         : "\(noun) could not be pasted. Open Activity for details.")
       : "\(noun) paths were pasted into their terminal."
     content.userInfo = ["image_paste_event_id": eventID, "image_paste_failed": failed]
-    if failed, !cancelled { await alertIfBannersAreOff(title: content.title, message: content.body) }
-    guard [.authorized, .provisional].contains(await client.authorization()) else {
-      recordOutcome("notification_denied", eventID)
-      return
-    }
-    do {
-      try await client.add(UNNotificationRequest(identifier: "image-paste-\(eventID)", content: content, trigger: nil))
-      recordOutcome("notification_sent", eventID)
-    } catch { recordOutcome("notification_failed", eventID) }
+    let notice = BellNotice(
+      id: "image-paste-\(eventID)", title: content.title,
+      // A cancel with nothing uploaded has no more to say than its title.
+      detail: cancelled && !uploaded ? nil : content.body, paneID: paneID,
+      open: { [weak self] in self?.receive(.init(eventID: eventID, failed: failed)) })
+    await deliver(
+      notice, cancelled ? .refused : failed ? .failed : .done, content: content, eventID: eventID,
+      record: recordOutcome)
   }
 
   public func notifyComposerFailure(
-    title: String = "Send Composer failed",
-    message: String,
-    fallback: (@MainActor (String) -> Void)? = nil
+    title: String = "Send Composer failed", message: String
   ) async {
-    preparePermission(eventID: nil, record: { _, _ in })
-    _ = await permission?.value
-    await notifyActionFailure(
-      title: title, category: "composer-send-failure",
-      message: message, fallback: fallback)
+    let unconfirmed = message == ComposerSendDiagnosticCode.pasteOutcomeUnknownMessage
+    await announce(
+      Self.notice(
+        unconfirmed ? "Send not confirmed" : title, message, idPrefix: "composer-send-failure"),
+      unconfirmed ? .failed : .refused)
   }
 
   /// The server may have closed it, so this is not called a failure.
@@ -195,85 +250,65 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     "The server did not confirm it. Check whether it is still open before you try again."
 
   public func notifyCloseFailure(
-    message: String,
-    isStillShown: @MainActor () -> Bool = { true },
-    fallback: (@MainActor (String) -> Void)? = nil
+    message: String, isStillShown: @MainActor () -> Bool = { true }
   ) async {
-    await notifyWorkspaceActionFailure(
-      title: message == Self.closeUnconfirmed ? "Close not confirmed" : "Could not close",
-      category: "close-action-failure", message: message,
-      isStillShown: isStillShown, fallback: fallback)
+    guard isStillShown() else { return }
+    let unconfirmed = message == Self.closeUnconfirmed
+    let title = unconfirmed ? "Close not confirmed" : "Could not close"
+    await announce(
+      Self.notice(title, message, idPrefix: "close-action-failure"),
+      unconfirmed ? .failed : .refused)
   }
 
   /// Falls back to an alert when banners are off, so the warning is never silently dropped.
   public func notifySessionLayoutUnsaved() async {
-    preparePermission(eventID: nil, record: { _, _ in })
-    _ = await permission?.value
-    await notifyWorkspaceActionFailure(
+    if isMacOSEnabled() {
+      preparePermission(eventID: nil, record: { _, _ in })
+      _ = await permission?.value
+    }
+    let content = Self.content(
       title: "Workspace layout stopped updating",
-      category: Self.sessionLayoutUnsavedCategory,
-      message: "ibùdó lost its link to the terminal server. Relaunch ibùdó to continue.",
-      isStillShown: { true })
+      body: "ibùdó lost its link to the terminal server. Relaunch ibùdó to continue.")
+    content.categoryIdentifier = Self.sessionLayoutUnsavedCategory
+    if await canShowBanner() {
+      do {
+        try await client.add(
+          UNNotificationRequest(
+            identifier: "\(Self.sessionLayoutUnsavedCategory)-\(UUID().uuidString)",
+            content: content, trigger: nil))
+        return
+      } catch {}
+    }
+    presentAlert(content.title, content.body)
+  }
+
+  private func canShowBanner() async -> Bool {
+    guard isMacOSEnabled(), [.authorized, .provisional].contains(await client.authorization()) else { return false }
+    return await client.canPresentBanner()
   }
 
   public func notifyRemoteActionUnavailable(
     message: String, isStillShown: @MainActor () -> Bool = { true }
   ) async {
-    await notifyWorkspaceActionFailure(
-      title: "Action unavailable", category: "remote-action-unavailable", message: message,
-      isStillShown: isStillShown)
+    guard isStillShown() else { return }
+    await announce(
+      Self.notice("Action unavailable", message, idPrefix: "remote-action-unavailable"), .refused)
   }
 
-  public func notifyGestureFailure(title: String, message: String) async {
-    await notifyWorkspaceActionFailure(
-      title: title, category: "gesture-action-failure", message: message,
-      isStillShown: { true })
+  /// `keepsRow` is for an action the server may still have done.
+  public func notifyGestureFailure(title: String, message: String, keepsRow: Bool) async {
+    // The id is the sentence, so a repeat replaces the earlier row and banner.
+    await deliver(
+      BellNotice(id: "gesture-action-failure-\(message)", title: title, detail: message), .refused,
+      keepsRow: keepsRow)
   }
 
   public func notifyPasteFailure(message: String) async {
-    await notifyWorkspaceActionFailure(
-      title: "Paste failed", category: "gesture-action-failure", message: message,
-      isStillShown: { true })
+    await announce(Self.notice("Paste failed", message, idPrefix: "paste-failure"), .failed)
   }
 
-  private func notifyWorkspaceActionFailure(
-    title: String, category: String, message: String, isStillShown: @MainActor () -> Bool,
-    fallback: (@MainActor (String) -> Void)? = nil
-  ) async {
-    await notifyActionFailure(
-      title: title, category: category, message: message,
-      canPresentBanner: await client.canPresentBanner(), isStillShown: isStillShown, fallback: fallback)
-  }
-
-  func notifyActionFailure(
-    title: String,
-    category: String,
-    message: String,
-    canPresentBanner: Bool = true,
-    isStillShown: @MainActor () -> Bool = { true },
-    fallback: (@MainActor (String) -> Void)? = nil
-  ) async {
-    func showAlert() {
-      guard isStillShown() else { return }
-      if let fallback {
-        fallback(message)
-        return
-      }
-      presentAlert(title, message)
-    }
-    guard canPresentBanner, [.authorized, .provisional].contains(await client.authorization()) else {
-      showAlert()
-      return
-    }
-    guard isStillShown() else { return }
-    let content = UNMutableNotificationContent()
-    content.categoryIdentifier = category
-    content.title = title
-    content.body = message
-    do {
-      try await client.add(UNNotificationRequest(
-        identifier: "\(category)-\(UUID().uuidString)", content: content, trigger: nil))
-    } catch { showAlert() }
+  private static func notice(_ title: String, _ message: String, idPrefix: String) -> BellNotice {
+    BellNotice(id: "\(idPrefix)-\(UUID().uuidString)", title: title, detail: message)
   }
 
   public func bindResponseHandler(_ handler: @escaping (ImagePasteNotificationResponse) -> Void) {
@@ -292,51 +327,50 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
   public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
     willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-    let isImagePaste = notification.request.content.userInfo["image_paste_event_id"] is String
-    let isUpload = Self.uploadResponse(notification.request.content) != nil
-    let isComposerFailure = notification.request.content.categoryIdentifier == "composer-send-failure"
-    let isCloseFailure = notification.request.content.categoryIdentifier == "close-action-failure"
-    let isRemoteRefusal = notification.request.content.categoryIdentifier == "remote-action-unavailable"
-    let isGestureFailure = notification.request.content.categoryIdentifier == "gesture-action-failure"
-    let isLayoutUnsaved =
-      notification.request.content.categoryIdentifier == Self.sessionLayoutUnsavedCategory
-    let isDownload = [Self.fileDownloadCategory, Self.fileDownloadFailureCategory]
-      .contains(notification.request.content.categoryIdentifier)
-    let isGitRemoteSync =
-      notification.request.content.categoryIdentifier == Self.gitRemoteSyncCategory
-    // Posted only for a pane out of sight, and its content has a sound only when the user wants one.
-    if notification.request.content.categoryIdentifier == Self.paneStatusCategory {
-      completionHandler([.banner, .list, .sound])
-      return
-    }
-    completionHandler(
-      isImagePaste || isUpload || isComposerFailure || isCloseFailure || isRemoteRefusal
-        || isGestureFailure || isLayoutUnsaved || isDownload || isGitRemoteSync
-        ? [.banner, .list] : [])
+    // Reached while ibùdó is active: with its window minimized, or for a pane's sound in front.
+    // Only pane notifications set a sound.
+    completionHandler(Self.paneStatusPresentation(notification.request.content))
   }
 
   public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
     didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void) {
-    if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-       let id = response.notification.request.content.userInfo["image_paste_event_id"] as? String,
+    let isDefault = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+    let content = response.notification.request.content
+    var handled = false
+    if isDefault, let id = content.userInfo["image_paste_event_id"] as? String,
        UUID(uuidString: id) != nil {
-      let failed = response.notification.request.content.userInfo["image_paste_failed"] as? Bool ?? true
+      let failed = content.userInfo["image_paste_failed"] as? Bool ?? true
       Task { @MainActor [weak self] in self?.receive(.init(eventID: id, failed: failed)) }
+      handled = true
     }
-    if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-       let upload = Self.uploadResponse(response.notification.request.content) {
+    if isDefault, let upload = Self.uploadResponse(content) {
       Task { @MainActor [weak self] in self?.receiveUpload(upload) }
+      handled = true
     }
-    if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-       let paneStatus = Self.paneStatusResponse(response.notification.request.content) {
+    if isDefault, let paneStatus = Self.paneStatusResponse(content) {
       Task { @MainActor [weak self] in self?.receivePaneStatus(paneStatus) }
+      handled = true
     }
     if let url = Self.downloadRevealURL(
-      actionIdentifier: response.actionIdentifier, content: response.notification.request.content)
+      actionIdentifier: response.actionIdentifier, content: content)
     {
       Task { @MainActor in Self.revealInFinder(url) }
+      handled = true
+    }
+    if isDefault || handled {
+      let id = response.notification.request.identifier
+      Task { @MainActor [weak self, handled] in self?.receiveClick(id, handled: handled) }
     }
     completionHandler()
+  }
+
+  /// `handled` means the click already opened what it is about, so only its row has to go.
+  func receiveClick(_ id: String, handled: Bool) {
+    if handled {
+      bell.markSeen(id)
+    } else {
+      bell.open(id) { receivePaneStatus(.init(paneID: $0)) }
+    }
   }
 }

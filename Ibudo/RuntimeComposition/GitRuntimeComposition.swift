@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
@@ -23,6 +24,8 @@ struct WorkspaceGitRuntimeAssembly {
 enum GitRuntimeComposition {
   /// Set by the app at launch. Nil in unhosted tests, where the system notification center aborts.
   static var remoteSyncNotifier: (any GitRemoteSyncNotifying)?
+  /// For actions that stay in the repository. Fetch, pull, push and publish use the one above.
+  static var notices: ImagePasteNotificationService?
 
   static func makeWorkspaceAssembly(
     server: ServerGitService?,

@@ -70,7 +70,8 @@ struct FilePreviewOpener {
     Task { @MainActor in
       if case .unavailable(let unavailable) = await run(request) {
         failed(request.source, unavailable.diagnosticCode)
-        GestureFailurePresenter.report(unavailable.diagnosticCode)
+        GestureFailurePresenter.report(
+          unavailable.diagnosticCode, opening: request.location.path)
       }
     }
     return .succeeded

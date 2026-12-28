@@ -15,7 +15,7 @@ enum CommandPaletteRowIcon {
     case .gitRemote: "cloud"
     case .comment: "text.bubble"
     case .snippet: "text.alignleft"
-    case .pane: "rectangle.split.2x1"
+    case .pane: row.paneKind?.symbolName ?? "rectangle.split.2x1"
     case .recentLocation: "clock"
     case .diagnostic: "stethoscope"
     case .scope:
