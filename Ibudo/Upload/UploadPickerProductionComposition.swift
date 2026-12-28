@@ -125,7 +125,7 @@ extension IbudoRuntime {
   extension IbudoApp {
     var uploadFilesMenuButton: some View {
       let request = ActionRequest(id: "ssh.upload_files")
-      return Button("Copy files…") {
+      return Button("Copy Files…") {
         guard let runtime else { return }
         let context = AppShellRouteContextProvider.currentActionContext()
         _ = runtime.actionDispatcher.dispatch(request, context: context)

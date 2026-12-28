@@ -18,7 +18,7 @@ extension BuiltInActions {
     [
       descriptor(
         id: "browser.open_url",
-        title: "New Browser Pane",
+        title: "New Browser Pane in Current Slot",
         keywords: ["url"],
         category: .browser,
         context: .workspaceTab,
@@ -42,7 +42,8 @@ extension BuiltInActions {
         id: "browser.open_externally", title: "Open Externally",
         sideEffects: [.mutatesExternalState], actions: actions),
       browserPaneDescriptor(
-        id: "browser.focus_webview", title: "Focus WebView", actions: actions),
+        id: "browser.focus_webview", title: "Focus Web Page", keywords: ["webview"],
+        actions: actions),
       browserPaneDescriptor(
         id: "browser.focus_address_bar", title: "Focus Address Bar", actions: actions),
     ]
@@ -51,12 +52,14 @@ extension BuiltInActions {
   private static func browserPaneDescriptor(
     id: ActionID,
     title: String,
+    keywords: [String] = [],
     sideEffects: ActionSideEffects = [],
     actions: BrowserActionHandlers
   ) -> ActionDescriptor {
     descriptor(
       id: id,
       title: title,
+      keywords: keywords,
       category: .browser,
       context: .browserPane,
       payloadSchema: browserPaneTargetPayloadSchema,

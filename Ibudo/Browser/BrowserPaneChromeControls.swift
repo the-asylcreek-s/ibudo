@@ -55,7 +55,7 @@ enum BrowserPaneChromeModel {
     BrowserPaneChromeAction(
       title: "Focus Address Bar", systemImage: nil, actionID: "browser.focus_address_bar"),
     BrowserPaneChromeAction(
-      title: "Focus WebView", systemImage: nil, actionID: "browser.focus_webview"),
+      title: "Focus Web Page", systemImage: nil, actionID: "browser.focus_webview"),
     BrowserPaneChromeAction(
       title: "Open Externally", systemImage: nil, actionID: "browser.open_externally"),
   ]

@@ -34,18 +34,18 @@ public struct AppShellViewMenuDescriptor: Equatable, Sendable {
     Section(
       title: "Focus Pane",
       items: [
-        Item(title: "Focus Left Split", actionID: "pane.focus_left"),
-        Item(title: "Focus Right Split", actionID: "pane.focus_right"),
-        Item(title: "Focus Up Split", actionID: "pane.focus_up"),
-        Item(title: "Focus Down Split", actionID: "pane.focus_down"),
+        Item(title: "Focus Slot on the Left", actionID: "pane.focus_left"),
+        Item(title: "Focus Slot on the Right", actionID: "pane.focus_right"),
+        Item(title: "Focus Slot Above", actionID: "pane.focus_up"),
+        Item(title: "Focus Slot Below", actionID: "pane.focus_down"),
       ]),
     Section(
       title: "Move Pane",
       items: [
-        Item(title: "Move to Left Split", actionID: "pane.move_left"),
-        Item(title: "Move to Right Split", actionID: "pane.move_right"),
-        Item(title: "Move to Up Split", actionID: "pane.move_up"),
-        Item(title: "Move to Down Split", actionID: "pane.move_down"),
+        Item(title: "Move Pane to Slot on the Left", actionID: "pane.move_left"),
+        Item(title: "Move Pane to Slot on the Right", actionID: "pane.move_right"),
+        Item(title: "Move Pane to Slot Above", actionID: "pane.move_up"),
+        Item(title: "Move Pane to Slot Below", actionID: "pane.move_down"),
       ]),
     Section(
       title: "Split Pane",
@@ -56,7 +56,7 @@ public struct AppShellViewMenuDescriptor: Equatable, Sendable {
     Section(
       title: "Maximize Pane",
       items: [
-        Item(title: "Toggle Maximize", actionID: "pane.toggle_maximize")
+        Item(title: "Maximize or Restore Pane", actionID: "pane.toggle_maximize")
       ]),
     Section(
       title: "Rename Pane",
@@ -78,7 +78,7 @@ public struct AppShellViewMenuDescriptor: Equatable, Sendable {
         Item(title: "Reload", actionID: "browser.reload"),
         Item(title: "Copy URL", actionID: "browser.copy_url"),
         Item(title: "Focus Address Bar", actionID: "browser.focus_address_bar"),
-        Item(title: "Focus WebView", actionID: "browser.focus_webview"),
+        Item(title: "Focus Web Page", actionID: "browser.focus_webview"),
         Item(title: "Open Externally", actionID: "browser.open_externally"),
       ]),
     Section(

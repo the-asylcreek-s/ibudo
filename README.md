@@ -79,7 +79,7 @@ When you are not sure where a feature or keybinding lives, press `⌘K` to open 
 | `⌘T` | New workspace tab |
 | `⌘⇧T` | New terminal pane in the current slot |
 | `⌘D` / `⌘⇧D` | Split pane right / split pane down |
-| `⌘⌥←/→/↑/↓` | Move focus between splits |
+| `⌘⌥←/→/↑/↓` | Move focus between slots |
 | `⌘W` | Close active pane |
 | `⌘,` | Open Settings |
 

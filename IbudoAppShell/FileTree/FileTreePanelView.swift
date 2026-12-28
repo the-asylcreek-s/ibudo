@@ -299,7 +299,7 @@ private struct FileTreePanelToolbar: View {
               .frame(width: IbudoTheme.scaled(20), height: IbudoTheme.scaled(20))
           }
           .buttonStyle(.plain)
-          .accessibilityLabel("Copy files")
+          .accessibilityLabel("Copy Files")
           .help("Copy files to this SSH session")
           .pointingHandCursor()
         }

@@ -23,7 +23,7 @@
                     },
                     {
                       "const" : "browser.focus_webview",
-                      "description" : "Focus WebView"
+                      "description" : "Focus Web Page"
                     },
                     {
                       "const" : "browser.forward",
@@ -35,7 +35,7 @@
                     },
                     {
                       "const" : "browser.open_url",
-                      "description" : "New Browser Pane"
+                      "description" : "New Browser Pane in Current Slot"
                     },
                     {
                       "const" : "browser.reload",
@@ -63,7 +63,7 @@
                     },
                     {
                       "const" : "composer.send",
-                      "description" : "Send Composer"
+                      "description" : "Send Composer Contents to Terminal Pane"
                     },
                     {
                       "const" : "composer.toggle",
@@ -75,11 +75,11 @@
                     },
                     {
                       "const" : "diagnostics.rebuild_indexes",
-                      "description" : "Rebuild Indexes"
+                      "description" : "Rebuild File Search Index"
                     },
                     {
                       "const" : "diagnostics.reset_file_search_index",
-                      "description" : "Reset File Search Index"
+                      "description" : "Clear File Search Index"
                     },
                     {
                       "const" : "file_preview.choose_local_file",
@@ -115,11 +115,11 @@
                     },
                     {
                       "const" : "file_tree.toggle_dotfiles",
-                      "description" : "Toggle Dotfiles"
+                      "description" : "Toggle Dotfiles in Files Panel"
                     },
                     {
                       "const" : "file_tree.toggle_noise",
-                      "description" : "Toggle Noise"
+                      "description" : "Toggle Noise in Files Panel"
                     },
                     {
                       "const" : "git.amend",
@@ -135,7 +135,7 @@
                     },
                     {
                       "const" : "git.diff_pane.next_hunk",
-                      "description" : "Next Change Hunk"
+                      "description" : "Next Change"
                     },
                     {
                       "const" : "git.diff_pane.previous_file",
@@ -143,7 +143,7 @@
                     },
                     {
                       "const" : "git.diff_pane.previous_hunk",
-                      "description" : "Previous Change Hunk"
+                      "description" : "Previous Change"
                     },
                     {
                       "const" : "git.diff_pane.refresh",
@@ -167,7 +167,7 @@
                     },
                     {
                       "const" : "git.diff_pane.toggle_file_rail",
-                      "description" : "Toggle Changed Files"
+                      "description" : "Toggle File List in Diff"
                     },
                     {
                       "const" : "git.diff_pane.unstage_all",
@@ -191,11 +191,11 @@
                     },
                     {
                       "const" : "git.open_diff_pane",
-                      "description" : "Open Diff Pane"
+                      "description" : "Open Diff Pane in Current Slot"
                     },
                     {
                       "const" : "git.publish",
-                      "description" : "Publish"
+                      "description" : "Publish Branch"
                     },
                     {
                       "const" : "git.pull",
@@ -247,11 +247,11 @@
                     },
                     {
                       "const" : "palette.scope.history",
-                      "description" : "Search Git history"
+                      "description" : "Search Git History"
                     },
                     {
                       "const" : "palette.scope.pull_requests",
-                      "description" : "Search Pull requests"
+                      "description" : "Search Pull Requests"
                     },
                     {
                       "const" : "palette.scope.remotes",
@@ -291,35 +291,35 @@
                     },
                     {
                       "const" : "pane.focus_down",
-                      "description" : "Focus Down Split"
+                      "description" : "Focus Slot Below"
                     },
                     {
                       "const" : "pane.focus_left",
-                      "description" : "Focus Left Split"
+                      "description" : "Focus Slot on the Left"
                     },
                     {
                       "const" : "pane.focus_right",
-                      "description" : "Focus Right Split"
+                      "description" : "Focus Slot on the Right"
                     },
                     {
                       "const" : "pane.focus_up",
-                      "description" : "Focus Up Split"
+                      "description" : "Focus Slot Above"
                     },
                     {
                       "const" : "pane.move_down",
-                      "description" : "Move Pane to Down Split"
+                      "description" : "Move Pane to Slot Below"
                     },
                     {
                       "const" : "pane.move_left",
-                      "description" : "Move Pane to Left Split"
+                      "description" : "Move Pane to Slot on the Left"
                     },
                     {
                       "const" : "pane.move_right",
-                      "description" : "Move Pane to Right Split"
+                      "description" : "Move Pane to Slot on the Right"
                     },
                     {
                       "const" : "pane.move_up",
-                      "description" : "Move Pane to Up Split"
+                      "description" : "Move Pane to Slot Above"
                     },
                     {
                       "const" : "pane.split_down",
@@ -331,7 +331,7 @@
                     },
                     {
                       "const" : "pane.toggle_maximize",
-                      "description" : "Toggle Maximize"
+                      "description" : "Maximize or Restore Pane"
                     },
                     {
                       "const" : "servers.add",
@@ -359,7 +359,7 @@
                     },
                     {
                       "const" : "ssh.upload_files",
-                      "description" : "Copy files…"
+                      "description" : "Copy Files…"
                     },
                     {
                       "const" : "ssh_profile.insert_administrator_password",
@@ -375,7 +375,7 @@
                     },
                     {
                       "const" : "terminal.new_pane",
-                      "description" : "New Terminal Pane"
+                      "description" : "New Terminal Pane in Current Slot"
                     },
                     {
                       "const" : "terminal.reload_config",
@@ -403,11 +403,11 @@
                     },
                     {
                       "const" : "workspace_tab.next",
-                      "description" : "Next Workspace Tab"
+                      "description" : "Next Tab"
                     },
                     {
                       "const" : "workspace_tab.previous",
-                      "description" : "Previous Workspace Tab"
+                      "description" : "Previous Tab"
                     },
                     {
                       "const" : "workspace_tab.show_activity_sidebar",
@@ -6330,7 +6330,7 @@
                         },
                         {
                           "const" : "browser.focus_webview",
-                          "description" : "Focus WebView"
+                          "description" : "Focus Web Page"
                         },
                         {
                           "const" : "browser.forward",
@@ -6342,7 +6342,7 @@
                         },
                         {
                           "const" : "browser.open_url",
-                          "description" : "New Browser Pane"
+                          "description" : "New Browser Pane in Current Slot"
                         },
                         {
                           "const" : "browser.reload",
@@ -6378,7 +6378,7 @@
                         },
                         {
                           "const" : "composer.send",
-                          "description" : "Send Composer"
+                          "description" : "Send Composer Contents to Terminal Pane"
                         },
                         {
                           "const" : "composer.set_draft",
@@ -6394,11 +6394,11 @@
                         },
                         {
                           "const" : "diagnostics.rebuild_indexes",
-                          "description" : "Rebuild Indexes"
+                          "description" : "Rebuild File Search Index"
                         },
                         {
                           "const" : "diagnostics.reset_file_search_index",
-                          "description" : "Reset File Search Index"
+                          "description" : "Clear File Search Index"
                         },
                         {
                           "const" : "file_preview.choose_local_file",
@@ -6462,11 +6462,11 @@
                         },
                         {
                           "const" : "file_tree.toggle_dotfiles",
-                          "description" : "Toggle Dotfiles"
+                          "description" : "Toggle Dotfiles in Files Panel"
                         },
                         {
                           "const" : "file_tree.toggle_noise",
-                          "description" : "Toggle Noise"
+                          "description" : "Toggle Noise in Files Panel"
                         },
                         {
                           "const" : "git.amend",
@@ -6510,7 +6510,7 @@
                         },
                         {
                           "const" : "git.diff_pane.next_hunk",
-                          "description" : "Next Change Hunk"
+                          "description" : "Next Change"
                         },
                         {
                           "const" : "git.diff_pane.previous_file",
@@ -6518,7 +6518,7 @@
                         },
                         {
                           "const" : "git.diff_pane.previous_hunk",
-                          "description" : "Previous Change Hunk"
+                          "description" : "Previous Change"
                         },
                         {
                           "const" : "git.diff_pane.refresh",
@@ -6546,7 +6546,7 @@
                         },
                         {
                           "const" : "git.diff_pane.toggle_file_rail",
-                          "description" : "Toggle Changed Files"
+                          "description" : "Toggle File List in Diff"
                         },
                         {
                           "const" : "git.diff_pane.unstage_all",
@@ -6586,7 +6586,7 @@
                         },
                         {
                           "const" : "git.open_diff_pane",
-                          "description" : "Open Diff Pane"
+                          "description" : "Open Diff Pane in Current Slot"
                         },
                         {
                           "const" : "git.open_rename_current_branch_modal",
@@ -6602,7 +6602,7 @@
                         },
                         {
                           "const" : "git.publish",
-                          "description" : "Publish"
+                          "description" : "Publish Branch"
                         },
                         {
                           "const" : "git.pull",
@@ -6734,11 +6734,11 @@
                         },
                         {
                           "const" : "palette.scope.history",
-                          "description" : "Search Git history"
+                          "description" : "Search Git History"
                         },
                         {
                           "const" : "palette.scope.pull_requests",
-                          "description" : "Search Pull requests"
+                          "description" : "Search Pull Requests"
                         },
                         {
                           "const" : "palette.scope.remotes",
@@ -6782,7 +6782,7 @@
                         },
                         {
                           "const" : "pane.focus_down",
-                          "description" : "Focus Down Split"
+                          "description" : "Focus Slot Below"
                         },
                         {
                           "const" : "pane.focus_in_slot",
@@ -6790,27 +6790,27 @@
                         },
                         {
                           "const" : "pane.focus_left",
-                          "description" : "Focus Left Split"
+                          "description" : "Focus Slot on the Left"
                         },
                         {
                           "const" : "pane.focus_right",
-                          "description" : "Focus Right Split"
+                          "description" : "Focus Slot on the Right"
                         },
                         {
                           "const" : "pane.focus_up",
-                          "description" : "Focus Up Split"
+                          "description" : "Focus Slot Above"
                         },
                         {
                           "const" : "pane.move_down",
-                          "description" : "Move Pane to Down Split"
+                          "description" : "Move Pane to Slot Below"
                         },
                         {
                           "const" : "pane.move_left",
-                          "description" : "Move Pane to Left Split"
+                          "description" : "Move Pane to Slot on the Left"
                         },
                         {
                           "const" : "pane.move_right",
-                          "description" : "Move Pane to Right Split"
+                          "description" : "Move Pane to Slot on the Right"
                         },
                         {
                           "const" : "pane.move_to_slot",
@@ -6818,7 +6818,7 @@
                         },
                         {
                           "const" : "pane.move_up",
-                          "description" : "Move Pane to Up Split"
+                          "description" : "Move Pane to Slot Above"
                         },
                         {
                           "const" : "pane.rename",
@@ -6842,7 +6842,7 @@
                         },
                         {
                           "const" : "pane.toggle_maximize",
-                          "description" : "Toggle Maximize"
+                          "description" : "Maximize or Restore Pane"
                         },
                         {
                           "const" : "servers.add",
@@ -6942,7 +6942,7 @@
                         },
                         {
                           "const" : "ssh.upload_files",
-                          "description" : "Copy files…"
+                          "description" : "Copy Files…"
                         },
                         {
                           "const" : "ssh_profile.insert_administrator_password",
@@ -6958,7 +6958,7 @@
                         },
                         {
                           "const" : "terminal.new_pane",
-                          "description" : "New Terminal Pane"
+                          "description" : "New Terminal Pane in Current Slot"
                         },
                         {
                           "const" : "terminal.reload_config",
@@ -7042,11 +7042,11 @@
                         },
                         {
                           "const" : "workspace_tab.next",
-                          "description" : "Next Workspace Tab"
+                          "description" : "Next Tab"
                         },
                         {
                           "const" : "workspace_tab.previous",
-                          "description" : "Previous Workspace Tab"
+                          "description" : "Previous Tab"
                         },
                         {
                           "const" : "workspace_tab.rename",

@@ -44,7 +44,7 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "composer.send",
-        title: "Send Composer",
+        title: "Send Composer Contents to Terminal Pane",
         category: .composer,
         context: .workspaceTab,
         sideEffects: [.mutatesExternalState],

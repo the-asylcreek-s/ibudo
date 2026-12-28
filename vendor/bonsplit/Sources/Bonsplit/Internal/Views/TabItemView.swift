@@ -246,7 +246,7 @@ struct TabItemView: View {
             isZoomHovered = hovering
           }
           .saturation(saturation)
-          .accessibilityLabel("Exit zoom")
+          .accessibilityLabel("Restore pane")
         }
       }
 
@@ -468,7 +468,7 @@ struct TabItemView: View {
     }
     if tab.isPinned { parts.append("Pinned") }
     if tab.isDirty { parts.append("Modified") }
-    if showsZoomIndicator { parts.append("Zoomed") }
+    if showsZoomIndicator { parts.append("Maximized") }
     return parts.joined(separator: ", ")
   }
 
@@ -510,16 +510,16 @@ struct TabItemView: View {
     menu.addItem(.separator())
     addItem(
       Bundle.module.localizedString(
-        forKey: "command.moveTabToLeftPane.title", value: "Move to Left Split", table: nil),
+        forKey: "command.moveTabToLeftPane.title", value: "Move Pane to Slot on the Left", table: nil),
       action: .moveToLeftPane,
       enabled: contextMenuState.canMoveToLeftPane)
     addItem(
       Bundle.module.localizedString(
-        forKey: "command.moveTabToRightPane.title", value: "Move to Right Split", table: nil),
+        forKey: "command.moveTabToRightPane.title", value: "Move Pane to Slot on the Right", table: nil),
       action: .moveToRightPane,
       enabled: contextMenuState.canMoveToRightPane)
     if contextMenuState.hasSplits {
-      addItem(contextMenuState.isZoomed ? "Exit Zoom" : "Zoom Pane", action: .toggleZoom)
+      addItem(contextMenuState.isZoomed ? "Restore Pane" : "Maximize Pane", action: .toggleZoom)
     }
     return menu
   }

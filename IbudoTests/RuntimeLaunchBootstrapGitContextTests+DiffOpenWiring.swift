@@ -77,7 +77,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
   func testOwnerPaletteOpenDiffPaneFinishesOnlyOncePaneIsInTheStoreAndSelected() async throws {
     let owner = try await makeDiffOwner()
     let palette = try await paletteRow(
-      "Open Diff Pane", is: "git.open_diff_pane", in: owner)
+      "Open Diff Pane in Current Slot", is: "git.open_diff_pane", in: owner)
     owner.server.holdsReplies = true
 
     palette.runSelected()

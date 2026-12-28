@@ -17,7 +17,7 @@ struct GitRemoteSyncActionSwiftPMTests {
       ("git.pull", "Pull", .empty),
       ("git.push", "Push", .empty),
       (
-        "git.publish", "Publish",
+        "git.publish", "Publish Branch",
         ActionPayloadSchema(fields: ["remote": ActionPayloadField(.string, required: false)])
       ),
     ]

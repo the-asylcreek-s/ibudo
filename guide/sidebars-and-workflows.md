@@ -24,7 +24,7 @@ Follows the nearest Git repository for the focused terminal or SSH pane (includi
 - **Merge conflicts:** resolve conflicted regions inline with **Use current**, **Use incoming**, or **Use both** (with undo); staging is blocked until conflict markers are cleared.
 - **Commits:** write a commit message and press **`⌘↩`** in the Git panel to commit, or amend the last commit.
 - **Branches & worktrees:** create, switch, rename, fast-forward, delete local or remote branches, check out remote branches, set/unset upstreams, compare directly against a branch, and open a terminal in a branch's worktree.
-- **Remote sync:** Fetch (including Fetch & Prune and Fetch All), Pull (Merge, Rebase, or Fast-Forward), Push, Publish, and Copy Remote URL — all also available from `⌘K`.
+- **Remote sync:** Fetch (including Fetch & Prune and Fetch All), Pull (Merge, Rebase, or Fast-Forward), Push, Publish Branch, and Copy Remote URL — all also available from `⌘K`.
 - **Stashes & History:** create, apply, pop, and drop stashes; inspect stash diffs and commit history diffs (with optional GitHub author photos in **Settings → Files & Git**).
 - **GitHub Pull Requests:** when `gh` is installed and authenticated, browse and filter PRs, create new PRs, open a PR in an embedded Browser pane or your default browser (**Settings → Browser → Open pull requests in**), copy the PR URL, check out a PR branch, close, or merge PRs.
 

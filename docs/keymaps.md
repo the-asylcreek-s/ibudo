@@ -61,9 +61,9 @@ A scope narrows the command palette to one kind of result. Typing the start of a
 | `palette.scope.files` | Files |
 | `palette.scope.commands` | Commands |
 | `palette.scope.branches` | Branches |
-| `palette.scope.pull_requests` | Pull requests |
+| `palette.scope.pull_requests` | Pull Requests |
 | `palette.scope.stash` | Stash |
-| `palette.scope.history` | Git history |
+| `palette.scope.history` | Git History |
 | `palette.scope.remotes` | Remotes |
 | `palette.scope.snippets` | Snippets |
 | `palette.scope.ssh` | SSH profiles (Enter connects; ⌘K edits or deletes) |
@@ -91,7 +91,7 @@ The defaults bind them under a `Find` leader group. Esc closes a palette opened 
 
 Commands no longer lists workspace, server or tmux rows; they have their own scopes.
 
-A scope without data has no row, but its binding still opens it and the empty list says why (for example, Branches outside a git repository). Pull requests, Stash and Git history load their data when you enter them, and show "Loading…" until it arrives.
+A scope without data has no row, but its binding still opens it and the empty list says why (for example, Branches outside a git repository). Pull Requests, Stash and Git History load their data when you enter them, and show "Loading…" until it arrives.
 
 ## Existing files
 

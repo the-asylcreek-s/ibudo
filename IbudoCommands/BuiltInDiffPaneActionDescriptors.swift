@@ -21,7 +21,8 @@ extension BuiltInActions {
         context: .diffPane, availability: actions.availability(for: .showUncommitted),
         handler: { request, context, _ in actions.showUncommitted(request, context) }),
       descriptor(
-        id: "git.diff_pane.toggle_file_rail", title: "Toggle Changed Files", category: .git,
+        id: "git.diff_pane.toggle_file_rail", title: "Toggle File List in Diff",
+        keywords: ["changed files"], category: .git,
         context: .diffPane, availability: actions.availability(for: .toggleFileRail),
         handler: { request, context, _ in actions.toggleFileRail(request, context) }),
       descriptor(
@@ -59,11 +60,12 @@ extension BuiltInActions {
         context: .diffPane, availability: actions.availability(for: .nextFile),
         handler: { request, context, _ in actions.nextFile(request, context) }),
       descriptor(
-        id: "git.diff_pane.previous_hunk", title: "Previous Change Hunk", category: .git,
+        id: "git.diff_pane.previous_hunk", title: "Previous Change", keywords: ["hunk"],
+        category: .git,
         context: .diffPane, availability: actions.availability(for: .previousHunk),
         handler: { request, context, _ in actions.previousHunk(request, context) }),
       descriptor(
-        id: "git.diff_pane.next_hunk", title: "Next Change Hunk", category: .git,
+        id: "git.diff_pane.next_hunk", title: "Next Change", keywords: ["hunk"], category: .git,
         context: .diffPane, availability: actions.availability(for: .nextHunk),
         handler: { request, context, _ in actions.nextHunk(request, context) }),
     ]

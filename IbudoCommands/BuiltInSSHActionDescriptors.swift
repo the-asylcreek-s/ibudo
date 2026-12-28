@@ -55,7 +55,7 @@ extension BuiltInActions {
     [
       descriptor(
         id: "ssh.upload_files",
-        title: "Copy files…",
+        title: "Copy Files…",
         keywords: ["upload"],
         category: .ssh,
         context: .workspace,

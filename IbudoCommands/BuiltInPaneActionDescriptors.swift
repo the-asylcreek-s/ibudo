@@ -73,7 +73,7 @@ extension BuiltInActions {
     [
       descriptor(
         id: "terminal.new_pane",
-        title: "New Terminal Pane",
+        title: "New Terminal Pane in Current Slot",
         category: .terminal,
         context: .workspaceTab,
         payloadSchema: ActionPayloadSchema(fields: [
@@ -135,7 +135,8 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.focus_left",
-        title: "Focus Left Split",
+        title: "Focus Slot on the Left",
+        keywords: ["split"],
         category: .pane,
         context: .pane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -144,7 +145,8 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.focus_right",
-        title: "Focus Right Split",
+        title: "Focus Slot on the Right",
+        keywords: ["split"],
         category: .pane,
         context: .pane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -153,7 +155,8 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.focus_up",
-        title: "Focus Up Split",
+        title: "Focus Slot Above",
+        keywords: ["split", "up"],
         category: .pane,
         context: .pane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -162,7 +165,8 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.focus_down",
-        title: "Focus Down Split",
+        title: "Focus Slot Below",
+        keywords: ["split", "down"],
         category: .pane,
         context: .pane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -178,7 +182,8 @@ extension BuiltInActions {
     [
       descriptor(
         id: "pane.move_left",
-        title: "Move Pane to Left Split",
+        title: "Move Pane to Slot on the Left",
+        keywords: ["split"],
         category: .pane,
         context: .pane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -189,7 +194,8 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.move_right",
-        title: "Move Pane to Right Split",
+        title: "Move Pane to Slot on the Right",
+        keywords: ["split"],
         category: .pane,
         context: .pane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -200,7 +206,8 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.move_up",
-        title: "Move Pane to Up Split",
+        title: "Move Pane to Slot Above",
+        keywords: ["split", "up"],
         category: .pane,
         context: .pane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -211,7 +218,8 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.move_down",
-        title: "Move Pane to Down Split",
+        title: "Move Pane to Slot Below",
+        keywords: ["split", "down"],
         category: .pane,
         context: .pane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -308,7 +316,8 @@ extension BuiltInActions {
     [
       descriptor(
         id: "pane.toggle_maximize",
-        title: "Toggle Maximize",
+        title: "Maximize or Restore Pane",
+        keywords: ["toggle"],
         category: .pane,
         context: .pane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -335,7 +344,8 @@ extension BuiltInActions {
     [
       descriptor(
         id: "workspace_tab.next",
-        title: "Next Workspace Tab",
+        title: "Next Tab",
+        keywords: ["workspace"],
         category: .workspaceTab,
         context: .workspace,
         sideEffects: [.mutatesSession],
@@ -344,7 +354,8 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "workspace_tab.previous",
-        title: "Previous Workspace Tab",
+        title: "Previous Tab",
+        keywords: ["workspace"],
         category: .workspaceTab,
         context: .workspace,
         sideEffects: [.mutatesSession],

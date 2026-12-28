@@ -95,7 +95,7 @@ struct RootSearchMultiTokenSwiftPMTests {
   @Test
   func commandKeywordsMatchWhatTheTitleDoesNotSay() throws {
     let copyFiles = ActionDescriptor(
-      id: "ssh.upload_files", title: "Copy files…", keywords: ["upload"], category: .ssh,
+      id: "ssh.upload_files", title: "Copy Files…", keywords: ["upload"], category: .ssh,
       context: .workspace, payloadSchema: .empty, sideEffects: [], requiresConfirmation: false,
       recordsActivity: false, availability: { _, _ in .available },
       handler: { request, _, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) })
@@ -103,6 +103,22 @@ struct RootSearchMultiTokenSwiftPMTests {
       registry: try ActionRegistry(descriptors: [copyFiles]), shortcutLabels: [:])
     let rows = source.rows(context: .empty)
     #expect(ids("upload", rows: rows) == ["action:ssh.upload_files"])
+  }
+
+  @Test(arguments: [
+    ("focus split up", "pane.focus_up"), ("move split down", "pane.move_down"),
+    ("toggle maximize", "pane.toggle_maximize"), ("next workspace tab", "workspace_tab.next"),
+    ("changed files", "git.diff_pane.toggle_file_rail"), ("next hunk", "git.diff_pane.next_hunk"),
+    ("rebuild indexes", "diagnostics.rebuild_indexes"),
+    ("reset file search", "diagnostics.reset_file_search_index"),
+    ("focus webview", "browser.focus_webview"),
+  ])
+  func renamedCommandsStillAnswerToTheirOldWords(query: String, actionID: String) throws {
+    let source = ActionRootSearchSource(
+      registry: try ActionRegistry.builtIns(), shortcutLabels: [:],
+      availability: { _, _ in .available })
+    let found = ids(RootSearchQuery(query), rows: source.rows(context: .empty))
+    #expect(found.first == "action:\(actionID)")
   }
 
   @Test(arguments: ["tgs", "togsid", "tgsb", "toggle git"])

@@ -190,7 +190,7 @@ import SwiftUI
     @ViewBuilder
     var openBrowserMenuButton: some View {
       let title = Self.menuTitle(
-        "New Browser Pane",
+        "New Browser Pane in Current Slot",
         for: "browser.open_url",
         shortcutMap: runtime?.commandRoutingRuntime.shortcutMap
       )
