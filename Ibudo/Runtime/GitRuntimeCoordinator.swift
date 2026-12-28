@@ -230,6 +230,28 @@ final class GitRuntimeCoordinator {
     repositoryRecheck = nil
   }
 
+  /// Stops polling and watching and keeps the models; the next reconcile starts them again.
+  func pause() {
+    cancelRepositoryRecheck()
+    // Cleared before any suspension, so a reconcile in flight cannot demand anything again.
+    latestFocusedContext = nil
+    // A hidden workspace never hears that the palette closed.
+    paletteIsOpen = false
+    hadWorkingTreeDemand = false
+    gitFocusedRepoRuntimeStore.executionRuntime?.beginFollowing(tabID: nil)
+    let store = gitFocusedRepoRuntimeStore
+    for model in store.models.values { model.discardResolve() }
+    // The models stay, so a prompt opened before the pause could still act on them.
+    store.branchWorkflowCoordinator?.cancelDeleteConfirmations()
+    for id in store.issuedStashConfirmations.keys {
+      Task { await store.cancelStashConfirmation(id) }
+    }
+    Task {
+      // A return before this runs has demands of its own.
+      if latestFocusedContext == nil { await refreshCoordinator.reconcile(demands: []) }
+    }
+  }
+
   func stopRefreshRuntime() async {
     cancelRepositoryRecheck()
     latestFocusedContext = nil

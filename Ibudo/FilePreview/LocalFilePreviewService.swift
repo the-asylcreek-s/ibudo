@@ -136,6 +136,8 @@ struct FilePreviewRuntimeLoadResult: Equatable, Sendable {
   /// The file's whole-content identity; equal values mean the bytes did not change.
   var contentRevision: String?
   var interrupted = false
+  /// The server did not answer, so the resolution says nothing about the file itself.
+  var unanswered = false
 }
 
 /// The UTF-8 parsing the server and SSH previews share; the readers themselves live on the owner.

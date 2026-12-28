@@ -201,4 +201,9 @@ extension TerminalRuntimeRegistry {
     (adapter as? GhosttyTerminalRuntimeAdapter)?.forwardedUploadAttachment(
       paneID, requireInput: requireInput)
   }
+
+  /// The server is reachable again: terminals waiting to retry connect now.
+  public func reconnectForwardedTerminals() {
+    (adapter as? GhosttyTerminalRuntimeAdapter)?.reconnectForwardedTerminals()
+  }
 }
