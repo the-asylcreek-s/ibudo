@@ -24,7 +24,7 @@ public enum KeybindingTopic: String, CaseIterable, Sendable {
     case "workspace": self = .workspaces
     case "workspace_tab": self = .tabs
     case "pane": self = .panes
-    case "terminal": self = .terminal
+    case "terminal", "program": self = .terminal
     case "input": self = .sendKeys
     case "browser": self = .browser
     case "composer": self = .composer
