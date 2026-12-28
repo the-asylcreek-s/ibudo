@@ -60,6 +60,7 @@ protocol CommandPaletteOwner: Sendable {
   var availability: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability { get }
   func actionRows(context: RootSearchContext) -> [RootSearchRow]
   func snippetRows(context: RootSearchContext) -> [RootSearchRow]
+  func programRows(context: RootSearchContext) -> [RootSearchRow]
   func profileRows(context: RootSearchContext) -> [RootSearchRow]
   func composerRows(context: RootSearchContext) -> [RootSearchRow]
   func toolRows(context: RootSearchContext) -> [RootSearchRow]
@@ -120,7 +121,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     workspaceSwitcherRows() + paneRows() + remoteServerRows()
       + (owner.actionRows(context: context) + owner.composerRows(context: context)
         + owner.toolRows(context: context) + owner.snippetRows(context: context)
-        + owner.profileRows(context: context)).scopingUsage(toOwner: owner.usageOwner)
+        + owner.programRows(context: context) + owner.profileRows(context: context))
+      .scopingUsage(toOwner: owner.usageOwner)
   }
 
   func githubRows(owner: any CommandPaletteOwner, context: RootSearchContext) -> [RootSearchRow] {

@@ -55,6 +55,76 @@ extension BuiltInActions {
     "index": ActionPayloadField(.number),
   ])
 
+  private static let programOpenPayloadSchema = ActionPayloadSchema(fields: [
+    "program": ActionPayloadField(.string),
+    "place": ActionPayloadField(.string, required: false),
+  ])
+
+  static func programDescriptors(
+    programs: @escaping @MainActor @Sendable () -> [TerminalProgram],
+    paneActions: PaneActionHandlers,
+    tabActions: WorkspaceTabActionHandlers
+  ) -> [ActionDescriptor] {
+    let opening = { @MainActor @Sendable (request: ActionRequest) in
+      openProgram(request, in: programs(), paneActions: paneActions, tabActions: tabActions)
+    }
+    return [
+      descriptor(
+        id: "program.open",
+        title: "Open Program",
+        category: .terminal,
+        context: .workspaceTab,
+        payloadSchema: programOpenPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: { request, context in
+          MainActor.assumeIsolated { opening(request).availability(request, context) }
+        },
+        asyncHandler: { request, context, confirmation, execute in
+          guard let open = opening(request).open else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Programs cannot be opened here.", diagnosticCode: "missing_handler"))
+          }
+          return try await open(request, context, confirmation, execute)
+        },
+        handler: { _, _, _ in
+          .unavailable(
+            ActionUnavailable(
+              reason: "Open needs the async dispatch.", diagnosticCode: "open_requires_async"))
+        }
+      )
+    ]
+  }
+
+  /// The place decides which creation handler opens the program, and whether it can run.
+  private static func openProgram(
+    _ request: ActionRequest, in programs: [TerminalProgram], paneActions: PaneActionHandlers,
+    tabActions: WorkspaceTabActionHandlers
+  ) -> (availability: ActionAvailabilityEvaluator, open: AsyncActionHandler?) {
+    func refused(_ reason: String, _ code: String) -> (
+      availability: ActionAvailabilityEvaluator, open: AsyncActionHandler?
+    ) {
+      let refusal = ActionUnavailable(reason: reason, diagnosticCode: code)
+      return ({ _, _ in .unavailable(refusal) }, { _, _, _, _ in .unavailable(refusal) })
+    }
+    guard case .string(let id)? = request.payload["program"],
+      let program = programs.first(where: { $0.id == id })
+    else { return refused("That program isn't set up here.", "program_not_found") }
+    var place = program.openIn
+    if case .string(let value)? = request.payload["place"] {
+      guard let chosen = TerminalProgram.Place(rawValue: value) else {
+        return refused("place must be pane, split_right, split_down or tab.", "invalid_request")
+      }
+      place = chosen
+    }
+    return switch place {
+    case .pane: (paneActions.newTerminalAvailability, paneActions.newTerminalAsync)
+    case .splitRight: (paneActions.splitRightAvailability, paneActions.splitRightAsync)
+    case .splitDown: (paneActions.splitDownAvailability, paneActions.splitDownAsync)
+    case .tab: ({ _, _ in .available }, tabActions.createAsync)
+    }
+  }
+
   static func paneActionDescriptors(
     actions: PaneActionHandlers
   ) -> [ActionDescriptor] {

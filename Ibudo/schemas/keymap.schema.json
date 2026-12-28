@@ -262,6 +262,10 @@
                       "description" : "Search Panes"
                     },
                     {
+                      "const" : "palette.scope.programs",
+                      "description" : "Search Programs"
+                    },
+                    {
                       "const" : "palette.scope.pull_requests",
                       "description" : "Search Pull Requests"
                     },
@@ -348,6 +352,10 @@
                     {
                       "const" : "pane.toggle_maximize",
                       "description" : "Maximize or Restore Pane"
+                    },
+                    {
+                      "const" : "program.edit",
+                      "description" : "Edit Programs…"
                     },
                     {
                       "const" : "servers.add",
@@ -3716,6 +3724,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "palette.scope.programs"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "palette.scope.pull_requests"
                           }
                         ],
@@ -4629,6 +4664,67 @@
                             },
                             "required" : [
 
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "program.edit"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "program" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "program.open"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "place" : {
+                                "type" : "string"
+                              },
+                              "program" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "program"
                             ],
                             "type" : "object"
                           }
@@ -7053,6 +7149,10 @@
                           "description" : "Search Panes"
                         },
                         {
+                          "const" : "palette.scope.programs",
+                          "description" : "Search Programs"
+                        },
+                        {
                           "const" : "palette.scope.pull_requests",
                           "description" : "Search Pull Requests"
                         },
@@ -7167,6 +7267,14 @@
                         {
                           "const" : "pane.toggle_maximize",
                           "description" : "Maximize or Restore Pane"
+                        },
+                        {
+                          "const" : "program.edit",
+                          "description" : "Edit Programs…"
+                        },
+                        {
+                          "const" : "program.open",
+                          "description" : "Open Program"
                         },
                         {
                           "const" : "servers.add",

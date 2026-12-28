@@ -74,7 +74,7 @@ final class PaneCreationTests: XCTestCase {
 
     private func send(
       _ tab: WorkspaceTabID, _ source: PaneContentID, _ placement: PaneCreatePlacement,
-      _ cwd: String?
+      _ cwd: String?, _ program: String?
     ) async throws -> PaneContentID {
       sent.append(Sent(tabID: tab, source: source, placement: placement, cwd: cwd))
       if let refusal { throw ServerServiceError.remote(code: refusal, message: "refused") }

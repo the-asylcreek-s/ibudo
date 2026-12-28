@@ -262,7 +262,11 @@ public struct KeybindingList: Sendable {
     if let key = keySent(by: entry.actionID, payload) {
       return "Send \(ShortcutDisplay(sending: key).keysText)"
     }
-    return registry.descriptor(for: entry.actionID)?.title ?? entry.actionID.rawValue
+    let title = registry.descriptor(for: entry.actionID)?.title ?? entry.actionID.rawValue
+    if entry.actionID == "program.open", case .string(let program)? = payload["program"] {
+      return "\(title) \(program)"
+    }
+    return title
   }
 
   /// The first reason found for an entry wins.

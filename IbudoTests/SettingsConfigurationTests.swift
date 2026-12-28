@@ -388,6 +388,112 @@ final class SettingsConfigurationTests: SettingsViewTestCase {
     XCTAssertFalse(navigation.revealsThemes)
   }
 
+  func testAProgramIsWrittenOnceItHasANameAndACommand() async throws {
+    let navigation = SettingsNavigationModel()
+    await navigation.openProgram(nil, configuration: owner).value
+    let draft = try XCTUnwrap(navigation.programDraft)
+    draft.edit { $0.name = "Lazygit" }
+    try await assertAsync(true, await draft.commit().value)
+    XCTAssertEqual(owner.current.config.terminal.programs, [])
+    // Another save while the row is half filled must not block it.
+    try await assertAsync(
+      true, await owner.save(.backgroundOpacity, value: "0.7", expected: try owner.source()))
+    navigation.programsReloaded(owner.current.config.terminal.programs)
+
+    draft.edit { $0.command = "lazygit" }
+    let saving = draft.commit()
+    draft.edit { $0.folder = "~/site" }  // Typed while the first save runs.
+    draft.commit()
+    try await assertAsync(true, await saving.value)
+    try await assertAsync(true, await draft.commit().value)
+    XCTAssertEqual(
+      owner.current.config.terminal.programs,
+      [TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit", folder: "~/site")])
+
+    draft.edit { $0.name = "" }
+    try await assertAsync(false, await navigation.closeProgram().value)
+    XCTAssertEqual(draft.error, "Enter a name.")
+    XCTAssertNil(owner.operationError)  // The row shows it.
+    XCTAssertTrue(navigation.programDraft === draft)
+    XCTAssertEqual(owner.current.config.terminal.programs.map(\.name), ["Lazygit"])
+    draft.edit { $0.name = "Lazygit" }
+    try await assertAsync(true, await draft.commit().value)
+    XCTAssertNil(draft.error)
+
+    draft.edit { $0.name = "Git" }
+    try await assertAsync(true, await navigation.closeProgram().value)
+    XCTAssertNil(navigation.programDraft)
+    XCTAssertEqual(owner.current.config.terminal.programs.map(\.name), ["Git"])
+    XCTAssertEqual(owner.current.config.terminal.programs.map(\.id), ["lazygit"])
+  }
+
+  func testAProgramSavedButNotAppliedIsNotAddedAgain() async throws {
+    try Data("not JSON".utf8).write(to: owner.current.paths.keymapURL)
+    owner.applyTerminals = { _ in TerminalConfigReloadSummary(failedCount: 1) }
+    owner.reloadTerminalsForTheme()
+    let navigation = SettingsNavigationModel()
+    await navigation.openProgram(nil, configuration: owner).value
+    let draft = try XCTUnwrap(navigation.programDraft)
+    draft.edit { $0.name = "Top" }
+    draft.edit { $0.command = "top" }
+
+    try await assertAsync(false, await draft.commit().value)
+    XCTAssertNotNil(draft.error)
+    try await assertAsync(true, await navigation.closeProgram().value)
+    XCTAssertEqual(owner.current.config.terminal.programs.map(\.id), ["top"])
+  }
+
+  func testProgramRowSavesWhenLeftAndStaysRemoved() async throws {
+    let navigation = SettingsNavigationModel()
+    navigation.select(SettingsNavigationModel.programsCategory)
+    await navigation.openProgram(nil, configuration: owner).value
+    let draft = try XCTUnwrap(navigation.programDraft)
+    draft.edit { $0.name = "Top" }
+    draft.edit { $0.command = "top" }
+    navigation.select("Terminal")
+    try await assertAsync(true, await draft.commit().value)
+    XCTAssertEqual(owner.current.config.terminal.programs.map(\.id), ["top"])
+
+    draft.edit { $0.name = "Htop" }
+    let removing = navigation.removeProgram()
+    let late = draft.commit()  // A field losing focus as its row goes.
+    await removing.value
+    _ = await late.value
+    XCTAssertNil(navigation.programDraft)
+    XCTAssertEqual(owner.current.config.terminal.programs, [])
+    XCTAssertNil(owner.operationError)
+  }
+
+  func testClosingSettingsSavesTheOpenProgram() async throws {
+    let controller = SettingsWindowController(configuration: owner)
+    await controller.model.openProgram(nil, configuration: owner).value
+    let draft = try XCTUnwrap(controller.model.programDraft)
+    draft.edit { $0.name = "Top" }
+    draft.edit { $0.command = "top" }
+
+    controller.close()
+    try await assertAsync(true, await draft.commit().value)
+    XCTAssertEqual(owner.current.config.terminal.programs.map(\.id), ["top"])
+  }
+
+  func testRevealProgramOpensItsRowUntilTheProgramIsGone() async throws {
+    let program = TerminalProgram(id: "top", name: "Top", command: "top")
+    try await assertAsync(
+      true, await owner.saveProgram(program, replacing: nil, expected: try owner.source()))
+    let navigation = SettingsNavigationModel()
+    await navigation.revealProgram("top", configuration: owner)?.value
+    XCTAssertEqual(navigation.category, SettingsNavigationModel.programsCategory)
+    XCTAssertEqual(navigation.programDraft?.saved, program)
+
+    await navigation.revealProgram("gone", configuration: owner)?.value
+    XCTAssertNil(navigation.programDraft)
+
+    await navigation.revealProgram("top", configuration: owner)?.value
+    try await assertAsync(true, await owner.removeProgram(id: "top", expected: try owner.source()))
+    navigation.programsReloaded(owner.current.config.terminal.programs)
+    XCTAssertNil(navigation.programDraft)
+  }
+
   func testNativeSplitSidebarAndTrackingToolbarOwnWindowChrome() throws {
     let controller = SettingsWindowController(configuration: owner)
     let window = try XCTUnwrap(controller.window)
@@ -400,7 +506,7 @@ final class SettingsConfigurationTests: SettingsViewTestCase {
     let sidebar = try XCTUnwrap(
       split.splitViewItems[0].viewController as? SettingsSidebarController)
     XCTAssertEqual(sidebar.tableView.style, .sourceList)
-    XCTAssertEqual(sidebar.tableView.numberOfRows, 9)
+    XCTAssertEqual(sidebar.tableView.numberOfRows, 10)
     XCTAssertEqual(sidebar.searchField.placeholderString, "Search Settings")
     let separator = window.toolbar?.items.first as? NSTrackingSeparatorToolbarItem
     XCTAssertTrue(separator?.splitView === split.splitView)
