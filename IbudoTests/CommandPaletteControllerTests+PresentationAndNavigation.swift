@@ -193,6 +193,30 @@ extension CommandPaletteControllerTests {
     XCTAssertEqual(refusals.last, "Delete failed.")
   }
 
+  func testAFailureTheUserWasAlreadyToldIsNotRepeated() async {
+    guard case .failed(var failure) = Self.deleteFailure else { return XCTFail("Not a failure") }
+    failure.isAlreadyTold = true
+    let told = ActionDispatchResult.failed(failure)
+    let controller = CommandPaletteController(
+      searchRows: { _ in
+        [RootSearchSection(title: "Branches", rows: [Self.row(actionID: "git.delete_branch")])]
+      },
+      dispatchWithConfirmation: { _, _, _ in told },
+      needsDispatchContextPreflight: { _, _ in true },
+      dispatchAfterPreflightWithConfirmation: { _, _, _ in told },
+      confirmAction: { _, _, _ in true },
+      recordUsage: { _ in }
+    )
+
+    let refusals = PaletteRefusals(controller)
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.runSelected()
+    await controller.waitForPendingDispatchForTesting()
+
+    XCTAssertTrue(controller.isOpen)
+    XCTAssertEqual(refusals.messages, [])
+  }
+
   func testSuspendedAsyncConfirmationCannotMutateNewPaletteSession() async {
     let suspendedConfirmation = SuspendedPaletteConfirmation()
     let controller = CommandPaletteController(

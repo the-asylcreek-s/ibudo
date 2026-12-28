@@ -570,7 +570,7 @@ public final class CommandPaletteController {
             dispatchSessionIsCurrent(
               dispatchSessionGeneration,
               canceling: preservedFocusRestorationHandle)
-          else { return reportLateFailure(result, of: request) }
+          else { return reportFailure(result, of: request) }
           handleDispatchResult(
             result,
             request: request,
@@ -654,7 +654,7 @@ public final class CommandPaletteController {
         handle: focusRestorationHandle,
         focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch
       )
-    case .unavailable(let unavailable):
+    case .unavailable:
       restoreOpenState(
         context: context,
         query: preservedQuery,
@@ -665,7 +665,7 @@ public final class CommandPaletteController {
           context: context,
           previousHandle: focusRestorationHandle,
           focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch))
-      reportRefusal(of: request, unavailable.reason, unavailable.diagnosticCode)
+      reportFailure(result, of: request)
     case .requiresConfirmation(let prompt):
       let generation = paletteSessionGeneration
       let confirmed = confirmAction(prompt, request, context)
@@ -710,7 +710,7 @@ public final class CommandPaletteController {
           reason: .commandPaletteActionCompleted
         )
       }
-    case .failed(let failure):
+    case .failed:
       restoreOpenState(
         context: context,
         query: preservedQuery,
@@ -721,7 +721,7 @@ public final class CommandPaletteController {
           context: context,
           previousHandle: focusRestorationHandle,
           focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch))
-      reportRefusal(of: request, failure.message, failure.diagnostic.diagnosticCode)
+      reportFailure(result, of: request)
     }
   }
 

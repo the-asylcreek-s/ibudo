@@ -215,7 +215,9 @@ final class GitBranchInputModalCoordinator: NSObject {
     feedbackForTesting?.isHidden = true
     let action = actionRequest(workflow: request.workflow, name: name)
     Task { @MainActor in
-      let result = await dispatch(action, request.context)
+      let result = await GitBellRun.$sheetShowsFailure.withValue(true) {
+        await dispatch(action, request.context)
+      }
       guard isValid(request) else {
         finish(.invalidated)
         return

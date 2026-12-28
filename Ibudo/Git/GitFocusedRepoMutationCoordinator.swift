@@ -870,6 +870,8 @@ extension GitFocusedRepoRuntimeModel {
       publishStaleMutation(mutation)
       return
     }
+    let run = GitBellRun(mutation)
+    run.began()
     executionRuntime?.bindOperation(mutation.operationID, bundle: bundle)
     defer { executionRuntime?.bindOperation(mutation.operationID, bundle: nil) }
     await beginCoordinatedMutation?(mutation.context.repositoryID, mutation.operationID)
@@ -892,7 +894,9 @@ extension GitFocusedRepoRuntimeModel {
       await refreshAfterMutation(mutation, completion: completion)
       if case .failed(let error) = completion.commandStartedDisposition {
         if mutationIsCurrent(mutation) { publishFailedMutation(mutation, error: error) }
-        announcePaletteFailure(mutation, error: error)
+        run.failed(error, shownElsewhere: panelShowsFailure(mutation.actionID, error.diagnosticCode))
+      } else {
+        run.succeeded()
       }
       await endCoordinatedMutation?(mutation.context.repositoryID, mutation.operationID)
       mutationCoordinator.finish(mutation)
@@ -904,25 +908,7 @@ extension GitFocusedRepoRuntimeModel {
       } else {
         publishStaleMutation(mutation)
       }
-      announcePaletteFailure(mutation, error: error)
-    }
-  }
-
-  /// The palette closed when the operation started, and only the Git panel draws the inline failure.
-  private func announcePaletteFailure(_ mutation: GitFocusedRepoMutation, error: GitContractError) {
-    guard GestureFailurePresenter.silence == .untilReturn, error.code != .cancelled,
-      let notifier = GitRuntimeComposition.remoteSyncNotifier
-    else { return }
-    let outcome = error.diagnosticCode == "git_outcome_uncertain" ? "not confirmed" : "failed"
-    let notice = GitRemoteSyncNotice(
-      title: "\(mutation.name) \(outcome)", subtitle: "",
-      body: GitDiagnosticText.domainMessage(error.message), isFailure: true)
-    let repositoryID = mutation.context.repositoryID
-    Task {
-      notifier.began(
-        notice.title, repositoryID: repositoryID, operationID: mutation.operationID,
-        paneID: mutation.context.sourcePaneContentID)
-      await notifier.notify(notice, repositoryID: repositoryID, operationID: mutation.operationID)
+      run.failed(error, shownElsewhere: panelShowsFailure(mutation.actionID, error.diagnosticCode))
     }
   }
 }

@@ -72,6 +72,8 @@ public enum ActionAvailability: Equatable, Sendable {
 public struct ActionUnavailable: Equatable, Sendable {
   public let reason: String
   public let diagnosticCode: String
+  /// The user has been told or can see why, so the palette does not say it again.
+  public var isAlreadyTold = false
 
   public var isRemoteWorkspaceRefusal: Bool {
     switch diagnosticCode {
@@ -129,6 +131,8 @@ public struct ActionDispatchDiagnostic: Equatable, Sendable {
 public struct ActionDispatchFailure: Equatable, Sendable {
   public let message: String
   public let diagnostic: ActionDispatchDiagnostic
+  /// As on `ActionUnavailable`.
+  public var isAlreadyTold = false
 
   public init(message: String, diagnostic: ActionDispatchDiagnostic) {
     self.message = message
