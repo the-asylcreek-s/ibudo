@@ -8,6 +8,7 @@ extension BuiltInActions {
     scopeHandler: (@Sendable (ActionContextSnapshot, PaletteScope) -> ActionDispatchResult)? = nil,
     settingsHandler: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
     addServerHandler: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
+    editProgramsHandler: (@Sendable (String?) -> ActionDispatchResult)? = nil,
     setServerEnabledAvailability: ActionAvailabilityEvaluator? = nil,
     setServerEnabledHandler: AsyncActionHandler? = nil
   ) -> [ActionDescriptor] {
@@ -70,6 +71,29 @@ extension BuiltInActions {
                 reason: "Settings UI is not available.", diagnosticCode: "missing_settings_ui"))
           }
           return settingsHandler(context)
+        }
+      ),
+      descriptor(
+        id: "program.edit",
+        title: "Edit Programs…",
+        category: .settings,
+        context: .workspace,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "program": ActionPayloadField(.string, required: false)
+        ]),
+        availability: { _, _ in
+          if editProgramsHandler != nil { return .available }
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Settings UI is not available.", diagnosticCode: "missing_settings_ui"))
+        },
+        handler: editProgramsHandler.map { editPrograms in
+          { @Sendable request, _, _ in
+            guard case .string(let program)? = request.payload["program"] else {
+              return editPrograms(nil)
+            }
+            return editPrograms(program)
+          }
         }
       ),
       descriptor(

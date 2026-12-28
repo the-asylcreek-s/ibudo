@@ -50,6 +50,11 @@ struct LocalPaletteOwner: CommandPaletteOwner {
       .rows(context: context)
   }
 
+  func programRows(context: RootSearchContext) -> [RootSearchRow] {
+    ProgramRootSearchSource(programs: inputs.programsProvider(), availability: availability)
+      .rows(context: context)
+  }
+
   func profileRows(context: RootSearchContext) -> [RootSearchRow] {
     SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(context: context)
   }

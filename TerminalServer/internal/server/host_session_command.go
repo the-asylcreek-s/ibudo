@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/storage"
 )
 
@@ -43,12 +44,15 @@ type sessionEffect struct {
 	// runner retires their SSH bindings and closes their terminals, as replace
 	// does. Only for a write with readsTerminals, which holds owner.mu.
 	removedPanes []sessionPaneTab
+	// program runs in the terminal of the pane in created. Only for a write with
+	// readsTerminals.
+	program *hostapi.Program
 	// reveal makes a write with no rows record a batch anyway, as a tool open
 	// that reuses a preview does. Only for a write the server starts itself.
 	reveal *sessionReveal
 	// afterCommit runs under sessionMu once the write is committed and before
 	// its batch is recorded, so what it starts exists before any Mac sees the
-	// rows. It takes owner.mu itself, so the operation must not set readsTerminals.
+	// rows. owner.mu is released by then, so it can take it itself.
 	afterCommit func()
 }
 
@@ -94,7 +98,7 @@ var sessionCommands = map[string]sessionCommand{
 	"session.bootstrap": {run: sessionBootstrap},
 	"pane.rename":       {run: paneRename},
 	"pane.clear_title":  {run: paneClearTitle},
-	"pane.create":       {prepare: paneCreatePrepare, leavesOrder: paneCreateNamesFolder, run: paneCreate, readsTerminals: true, timeoutCode: "cwd_unavailable"},
+	"pane.create":       {prepare: paneCreatePrepare, leavesOrder: createNamesFolder, run: paneCreate, readsTerminals: true, timeoutCode: "cwd_unavailable"},
 	"browser.set_url":   {run: browserSetURL},
 	"link.open":         {prepare: linkOpenPrepare, run: linkOpen, readsTerminals: true},
 	"diff.open":         {prepare: diffOpenPrepare, run: diffOpen, timeoutCode: "git_timeout"},
@@ -104,7 +108,7 @@ var sessionCommands = map[string]sessionCommand{
 	"workspace.rename":  {run: workspaceRename},
 	"pane.close":        {run: paneClose, readsTerminals: true},
 	"tab.close":         {run: tabClose, readsTerminals: true},
-	// Not readsTerminals: its afterCommit takes owner.mu.
+
 	"ssh.connect_profile": {run: sshConnectProfile},
 	"ssh.reconnect":       {run: sshReconnect},
 
@@ -113,7 +117,7 @@ var sessionCommands = map[string]sessionCommand{
 	"pane.split_with_pane": {run: paneSplitWithPane},
 	"layout.set_ratio":     {run: layoutSetRatio},
 
-	"tab.create":       {run: tabCreate, readsTerminals: true},
+	"tab.create":       {prepare: tabCreatePrepare, leavesOrder: createNamesFolder, run: tabCreate, readsTerminals: true, timeoutCode: "cwd_unavailable"},
 	"workspace.create": {run: workspaceCreate},
 	"workspace.delete": {run: workspaceDelete, readsTerminals: true},
 
@@ -288,7 +292,12 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 		if readsTerminals && h.owner != nil {
 			// Under owner.mu, retire the removed SSH bindings and fence local terminals.
 			removedSSH = h.owner.retireRemovedSSHBindingsLocked(effect.removedPanes)
+			// Before the batch that shows the pane, so no Mac can attach to it first.
+			if effect.program != nil {
+				h.owner.addPendingProgramLocked(effect.created["paneID"], *effect.program)
+			}
 			for _, pane := range effect.removedPanes {
+				delete(h.owner.pendingPrograms, pane.ID)
 				if pane.Kind != "terminal" {
 					continue
 				}

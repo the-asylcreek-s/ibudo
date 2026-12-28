@@ -73,9 +73,9 @@ struct SimpleTomlArray {
 }
 
 struct SimpleTomlParser {
-  /// Keys outside `includedKeys` go to `onExcludedKey`; their values are never parsed.
+  /// Keys that `isIncluded` turns down go to `onExcludedKey`; their values are never parsed.
   func parse(
-    _ source: String, including includedKeys: Set<String>? = nil,
+    _ source: String, including isIncluded: (String) -> Bool = { _ in true },
     onExcludedKey: (String) -> Void = { _ in }
   ) throws -> [String: SimpleTomlValue] {
     var section: [String] = []
@@ -122,7 +122,7 @@ struct SimpleTomlParser {
       }
 
       let fullKey = (section + [key]).joined(separator: ".")
-      guard includedKeys?.contains(fullKey) ?? true else {
+      guard isIncluded(fullKey) else {
         onExcludedKey(fullKey)
         continue
       }

@@ -632,6 +632,77 @@ func TestSessionPaneCreateInAFolder(t *testing.T) {
 	}
 }
 
+// pane.create and tab.create take a program from the owner's policy, never a command line.
+func TestSessionCreateRunsAProgram(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, "site"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var programs []string
+	for id, folder := range map[string]string{"here": "", "home": "~", "site": "~/site/", "full": filepath.Join(home, "site"),
+		"gone": "~/gone", "relative": "site", "other": "~someone"} {
+		programs = append(programs, fmt.Sprintf(`{"id":%q,"name":"N","command":"run","folder":%q,"openIn":"pane"}`, id, folder))
+	}
+	policy := `{"version":1,"programs":[` + strings.Join(programs, ",") + `]}`
+	host := func(t *testing.T) *hostServices {
+		h := paneCreateHost(t, true)
+		h.homeForTesting = home
+		setTerminalPolicy(t, h, policy)
+		return h
+	}
+	create := map[string]func(program string) string{
+		"pane.create": func(program string) string {
+			return fmt.Sprintf(`{"workspaceTabID":"t1","sourcePaneID":"p1","placement":"sameSlot","kind":"terminal","program":%q}`, program)
+		},
+		"tab.create": func(program string) string { return fmt.Sprintf(`{"sourcePaneID":"p1","program":%q}`, program) },
+	}
+	for operation, arguments := range create {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			for program, cwd := range map[string]string{"here": "/work/p1", "home": home,
+				"site": filepath.Join(home, "site"), "full": filepath.Join(home, "site")} {
+				h := host(t)
+				reply, code := runCommand(h, "c1", operation, arguments(program))
+				if code != "" {
+					t.Fatal(program, code)
+				}
+				id := reply.Created["paneID"]
+				if got := requestedCWD(t, h, id); got != cwd {
+					t.Errorf("%s starts in %q, want %q", program, got, cwd)
+				}
+				if h.owner.pendingPrograms[id].Command != "run" {
+					t.Errorf("%s is not waiting for its terminal", program)
+				}
+				// Closing the pane before its terminal starts forgets the program.
+				if _, code := runCommand(h, "c2", "pane.close", fmt.Sprintf(`{"paneID":%q}`, id)); code != "" || len(h.owner.pendingPrograms) != 0 {
+					t.Errorf("%s: close %q, pending %v", program, code, h.owner.pendingPrograms)
+				}
+			}
+			for program, want := range map[string]string{"unknown": "program_not_found", "gone": "program_folder_missing",
+				"relative": "program_folder_missing", "other": "program_folder_missing"} {
+				h := host(t)
+				before := sessionRead(t, h).Snapshot
+				if _, code := runCommand(h, "c1", operation, arguments(program)); code != want {
+					t.Errorf("%s: %q, want %q", program, code, want)
+				}
+				if !reflect.DeepEqual(sessionRead(t, h).Snapshot, before) || len(h.owner.pendingPrograms) != 0 {
+					t.Errorf("%s: a refusal wrote", program)
+				}
+			}
+		})
+	}
+	for name, arguments := range map[string]string{
+		"with a folder":  `{"workspaceTabID":"t1","sourcePaneID":"p1","placement":"sameSlot","kind":"terminal","program":"here","cwd":"/work"}`,
+		"not a terminal": `{"workspaceTabID":"t1","sourcePaneID":"p1","placement":"sameSlot","kind":"browser","program":"here"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assertCreateRefused(t, host(t), arguments, "invalid_request")
+		})
+	}
+}
+
 // A command that leaves the reader can be overtaken by the ones sent after it.
 func TestOnlySlowChecksLeaveTheReader(t *testing.T) {
 	t.Parallel()
@@ -641,6 +712,9 @@ func TestOnlySlowChecksLeaveTheReader(t *testing.T) {
 	}{
 		{"pane.create", `{"kind":"terminal"}`, false},
 		{"pane.create", `{"kind":"terminal","cwd":"/work"}`, true},
+		{"pane.create", `{"kind":"terminal","program":"p"}`, true},
+		{"tab.create", `{"sourcePaneID":"p1"}`, false},
+		{"tab.create", `{"sourcePaneID":"p1","program":"p"}`, true},
 		{"link.open", `{"text":"a.txt"}`, true},
 		{"pane.close", `{}`, false},
 	} {

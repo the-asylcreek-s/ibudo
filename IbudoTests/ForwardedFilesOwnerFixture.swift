@@ -176,6 +176,16 @@ actor FilesOwnerFixture: ServerServiceTransport {
     XCTFail("Timed out waiting for the fixture's composer request")
   }
 
+  func pauseToolActions() { paused.insert("tools.action") }
+
+  func waitForToolAction() async throws -> Bool {
+    for _ in 0..<200 {
+      if requests.contains("tools.action") { return true }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    return false
+  }
+
   func pauseComposerList() { paused.insert("composer.list") }
   func pauseComposerRemoval() { paused.insert("composer.remove") }
   func failNextComposerRemoval() { composerRemoveFailures += 1 }
@@ -203,6 +213,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
       return try await sshOwner.exchange(request, timeout: timeout)
     }
     if method.hasPrefix("tools.") {
+      if paused.contains(method) { await withCheckedContinuation { pending.append($0) } }
       return try exchangeTool(method, call: call)
     }
     if method.hasPrefix("composer.") {

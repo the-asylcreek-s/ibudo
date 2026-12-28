@@ -7,12 +7,16 @@ import IbudoCore
 @MainActor
 func dispatchFilesPanelNvimOpenIfAsync(
   _ request: ActionRequest, context: ActionContextSnapshot, runtime: IbudoRuntime,
-  tracing: ActionDispatchTraceContext
+  tracing: ActionDispatchTraceContext,
+  showFailure: (@MainActor (String) async -> Void)? = nil
 ) -> ActionDispatchResult? {
   guard request.id == RemoteToolActions.openNvim else { return nil }
   let target = runtime.remoteServers.routedActionTarget
-  let workspaceIdentity = runtime.workspaceServicesIdentity
-  let isStillShown: @MainActor () -> Bool = { runtime.workspaceServicesIdentity == workspaceIdentity }
+  let isStillShown = runtime.stillShowsServer
+  let showFailure = showFailure ?? { message in
+    await ImagePasteNotificationService.shared.notifyRemoteActionUnavailable(
+      message: message, isStillShown: isStillShown)
+  }
   Task { @MainActor in
     await RemoteServersRuntime.$actionTarget.withValue(target) {
       let result = try? await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
@@ -25,10 +29,7 @@ func dispatchFilesPanelNvimOpenIfAsync(
       case .failed(let failure): message = failure.message
       case .succeeded, .requiresConfirmation, nil: message = nil
       }
-      if let message {
-        await ImagePasteNotificationService.shared.notifyRemoteActionUnavailable(
-          message: message, isStillShown: isStillShown)
-      }
+      if let message { await showFailure(message) }
     }
   }
   return .succeeded(ActionDispatchReceipt(actionID: request.id))

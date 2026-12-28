@@ -17,6 +17,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       owner: owner, captured: captured, searchContext: rootSearchContext(captured),
       sources: searchSources)
     facts.hasSnippets = rows.contains { $0.kind == .snippet }
+    facts.hasPrograms = rows.contains { $0.kind == .program }
     facts.hasSSHProfiles = rows.contains { $0.kind == .ssh }
     facts.hasTmux = rows.contains(where: PaletteScopes.isTmuxRow)
     facts.hasComments = rows.contains { $0.kind == .comment }

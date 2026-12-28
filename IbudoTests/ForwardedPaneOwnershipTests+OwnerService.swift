@@ -34,6 +34,7 @@ actor OwnerPaneService: ServerServiceTransport {
   private var activityRevision: UInt64 = 1
   private var terminalPolicy: String?
   private var terminalPolicyRevision: UInt64 = 1
+  private var programs: [TerminalProgram]?
   private(set) var terminalPolicyWaits = 0
   private var notifications: [[String: Any]] = []
   private(set) var connected = 0
@@ -252,8 +253,10 @@ actor OwnerPaneService: ServerServiceTransport {
     listsProfiles: Bool = false, omittedMethods: Set<String> = [], epoch: String = "remote-epoch",
     readyHelper: Bool = false, serverID: String = "remote-owner",
     copyBytes: Data? = nil, changeDuringCopy: Bool = false, reportsCWD: Bool = false,
-    advertisesActivity: Bool = false, advertisesSessionStream: Bool = true
+    advertisesActivity: Bool = false, advertisesSessionStream: Bool = true,
+    programs: [TerminalProgram]? = nil
   ) {
+    self.programs = programs
     self.advertisesActivity = advertisesActivity
     self.advertisesSessionStream = advertisesSessionStream
     self.reportsCWD = reportsCWD
@@ -319,9 +322,10 @@ actor OwnerPaneService: ServerServiceTransport {
   func invalidateActivity() { activityRevision += 1 }
 
   /// The owner publishes `when_last_pane_exits`. Once set, `server.info` reports it and announces the domain.
-  func publishTerminalPolicy(_ policy: String) {
+  func publishTerminalPolicy(_ policy: String, programs: [TerminalProgram]? = nil) {
     if terminalPolicy != nil { terminalPolicyRevision += 1 }
     terminalPolicy = policy
+    if let programs { self.programs = programs }
   }
 
   struct ProgramStatusAcknowledgement: Equatable, Sendable {
@@ -458,6 +462,9 @@ actor OwnerPaneService: ServerServiceTransport {
       if let terminalPolicy {
         info["whenLastPaneExits"] = terminalPolicy
         info["changeDomains"] = ["terminalPolicy"]
+      }
+      if let programs {
+        info["programs"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(programs))
       }
       result = info
     } else {
