@@ -45,6 +45,11 @@ final class GestureFailurePresenter {
     "ssh.connect_profile",
   ]
 
+  /// Menus and buttons show a failed close themselves, so only one from a key is reported here.
+  private static let closes: Set<ActionID> = [
+    "pane.close", "workspace_tab.close", "workspace.delete",
+  ]
+
   /// Buttons whose refusal changes nothing on screen, so the reason itself is shown.
   private static let actionsShowingTheirReason: Set<ActionID> = [
     "git.commit", "git.amend", "git.revert_all", "git.diff_pane.revert_all",
@@ -70,7 +75,9 @@ final class GestureFailurePresenter {
       return
     }
     if actionsShowingTheirReason.contains(action) { return reportReason(result) }
-    guard actions.contains(action) else { return }
+    guard actions.contains(action) || source == "shortcut" && closes.contains(action) else {
+      return
+    }
     report(result)
   }
 
@@ -180,6 +187,8 @@ final class GestureFailurePresenter {
       "The connection dropped before the server confirmed the action. Check before you repeat it."
     case "timeout":
       "The server did not confirm the action in time. It may still finish."
+    case "close_not_applied":
+      ImagePasteNotificationService.closeUnconfirmed
     case "pane_not_arrived", "tab_not_arrived":
       "The new item has not appeared yet. It may still arrive."
     case "pane_not_found", "source_pane_not_found", "source_pane_not_in_tab", "tab_not_found",

@@ -68,6 +68,30 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
     ])
   }
 
+  /// Menus and the tab strip show a failed close themselves. A key has nobody else to say it.
+  func testACloseFromAKeyThatTheServerDoesNotConfirmIsReported() {
+    var messages: [String] = []
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
+    GestureFailurePresenter.$override.withValue(presenter) {
+      for (action, source, code) in [
+        ("workspace_tab.close", "shortcut", "timeout"),
+        ("pane.close", "shortcut", "close_not_applied"),
+        ("workspace_tab.close", "shortcut", "last_workspace_tab"),
+        ("workspace_tab.close", "menu", "disconnected"),
+      ] {
+        GestureFailurePresenter.reportDispatch(
+          .unavailable(ActionUnavailable(reason: "", diagnosticCode: code)),
+          action: ActionID(action), source: source, reportsRemoteRefusal: false)
+      }
+    }
+    XCTAssertEqual(
+      messages,
+      [
+        "The server did not confirm the action in time. It may still finish.",
+        ImagePasteNotificationService.closeUnconfirmed,
+      ])
+  }
+
   /// The palette reports what its dispatch returned, so only a later failure is left to report.
   func testWorkStartedFromThePaletteStillReportsItsLaterFailure() async throws {
     let harness = try await StreamHarness()
