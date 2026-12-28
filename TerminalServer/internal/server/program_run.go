@@ -34,6 +34,8 @@ type programRun struct {
 	command     string
 	closeOnQuit bool
 	state       programState
+	// exitCode is from the last end mark, nil when it sent none.
+	exitCode *int
 	// signingIn is true while an SSH terminal signs in.
 	signingIn bool
 	// timer types the command when no input start mark does; never after deadline.
@@ -126,10 +128,10 @@ func (s *server) followProgramLocked(t *terminal, events []vt.StatusEvent) {
 		case vt.StatusPromptStart, vt.StatusInputStart:
 			switch {
 			case run.state == programRunning:
-				// The pane's shell is prompting again, so the command is over even though its end
-				// mark did not count: a prompt hook can hold the terminal by the time it is read.
+				// The pane's shell is prompting again, so the last end mark was its own. A prompt
+				// hook held the terminal by the time that mark was read.
 				if t.foregroundGroup() == t.pid {
-					t.endProgramLocked()
+					t.finishProgramLocked()
 				}
 			case e.Type == vt.StatusInputStart:
 				s.typeProgramLocked(t)
@@ -142,17 +144,27 @@ func (s *server) followProgramLocked(t *terminal, events []vt.StatusEvent) {
 				t.programUnstarted.Store(false)
 			}
 		case vt.StatusCommandEnd:
-			// A shell the command started marks its own commands; only the pane's shell counts.
-			if run.state == programWaiting || t.foregroundGroup() != t.pid {
+			if run.state == programWaiting {
 				continue
 			}
-			t.endProgramLocked()
-			// An end with no output start is a line that never ran, such as a parse error.
-			if run.state == programRunning && run.closeOnQuit && e.ExitCode != nil && *e.ExitCode == 0 {
-				t.closedByProgram = true
-				t.terminate()
+			run.exitCode = e.ExitCode
+			// A shell the command started marks its own commands; only the pane's shell counts.
+			if t.foregroundGroup() == t.pid {
+				t.finishProgramLocked()
 			}
 		}
+	}
+}
+
+// finishProgramLocked ends the run and closes the pane if the command exited with 0.
+// Requires t.mu, on the reader.
+func (t *terminal) finishProgramLocked() {
+	run := t.program
+	t.endProgramLocked()
+	// An end with no output start is a line that never ran, such as a parse error.
+	if run.state == programRunning && run.closeOnQuit && run.exitCode != nil && *run.exitCode == 0 {
+		t.closedByProgram = true
+		t.terminate()
 	}
 }
 

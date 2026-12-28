@@ -124,25 +124,35 @@ func TestProgramKeepsItsShell(t *testing.T) {
 	}
 }
 
-// The server can read the end mark only after a prompt hook has taken the terminal, and skips it.
-func TestProgramWithAMissedCommandEndKeepsItsPane(t *testing.T) {
+// The server can read the end mark only after a prompt hook has taken the terminal.
+func TestProgramWhoseEndIsReadDuringAPromptHook(t *testing.T) {
 	t.Parallel()
-	s, id := programPane(t, "true", true)
-	// Job control gives the inner shell the terminal, so its end mark does not count. The pane's own
-	// shell then prompts, and runs another command that ends with 0.
-	term := startProgramShell(t, s, id, `set -m; `+fakePrompt+`; IFS= read -r line; printf '\033]133;C\007'; `+
-		`sh -c 'printf "\033]133;D;0\007"; echo HELD; read -r gate'; `+fakePrompt+
-		`; read -r next; printf '\033]133;C\007\033]133;D;0\007'; echo AFTER; read -r hold`)
-	c := connectTest(t, s)
-	c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: id})
-	c.output(t, "HELD")
-	c.send(t, request{Op: "input", Data: []byte("\r")})
-	c.send(t, request{Op: "input", Data: []byte("\r")})
-	c.output(t, "AFTER")
-	drain(c)
-	requireStays(t, s, id, term)
-	if !programEnded(term) {
-		t.Fatal("the program's run did not end")
+	for _, tc := range []struct {
+		name, code string
+		closes     bool
+	}{
+		{"success", "0", true},
+		{"failure", "1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, id := programPane(t, "true", true)
+			// Job control gives the inner shell the terminal, as a hook has it, until it reads a line.
+			term := startProgramShell(t, s, id, `set -m; `+fakePrompt+`; IFS= read -r line; printf '\033]133;C\007'; `+
+				`sh -c 'printf "\033]133;D;`+tc.code+`\007"; echo HELD; read -r gate'; `+fakePrompt+`; read -r hold`)
+			c := connectTest(t, s)
+			c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: id})
+			c.output(t, "HELD")
+			requireStays(t, s, id, term)
+			c.send(t, request{Op: "input", Data: []byte("\r")})
+			drain(c)
+			if tc.closes {
+				requireClosedCleanly(t, s, id, term)
+				return
+			}
+			waitForProgramEnd(t, term)
+			requireStays(t, s, id, term)
+		})
 	}
 }
 
