@@ -109,9 +109,8 @@ public final class BellStore {
     entries.removeAll { $0.notice.id == id }
   }
 
-  /// Nil marks every finished notice as seen.
-  func markSeen(_ id: String? = nil) {
-    entries.removeAll { $0.level != .working && (id == nil || $0.notice.id == id) }
+  func markSeen(_ id: String) {
+    entries.removeAll { $0.level != .working && $0.notice.id == id }
     onCountChanged?()
   }
 
