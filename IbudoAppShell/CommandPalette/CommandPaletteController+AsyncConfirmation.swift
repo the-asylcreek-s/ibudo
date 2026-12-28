@@ -60,8 +60,19 @@ extension CommandPaletteController {
     waiters.forEach { $0.resume() }
   }
 
-  /// Also for a palette opened again while the action ran: what it shows stays as it is, but the
-  /// user is still told that the action failed.
+  /// For a result the palette no longer waits for: the action left its workspace or tab, as a switch
+  /// or a new tab does, or the palette was opened again while it ran. What is shown stays as it is,
+  /// but the use counts and the user is still told about a failure.
+  func settleStaleResult(
+    _ result: ActionDispatchResult, of request: ActionRequest, sourceRow: RootSearchRow?
+  ) {
+    if case .succeeded(let receipt) = result {
+      recordUsageIfNeeded(receipt.actionID, sourceRow: sourceRow)
+    } else {
+      reportFailure(result, of: request)
+    }
+  }
+
   func reportFailure(_ result: ActionDispatchResult, of request: ActionRequest) {
     switch result {
     case .unavailable(let refusal) where !refusal.isAlreadyTold:
@@ -151,7 +162,7 @@ extension CommandPaletteController {
             canceling: focusRestorationHandle
           )
         else {
-          if let result { reportFailure(result, of: request) }
+          if let result { settleStaleResult(result, of: request, sourceRow: sourceRow) }
           return
         }
         if let result {

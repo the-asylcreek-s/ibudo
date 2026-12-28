@@ -217,6 +217,28 @@ extension CommandPaletteControllerTests {
     XCTAssertEqual(refusals.messages, [])
   }
 
+  func testAnActionThatFailsAfterLeavingTheWorkspaceIsReportedWithoutReopening() {
+    var workspace = "first"
+    let controller = CommandPaletteController(
+      searchRows: { _ in
+        [RootSearchSection(title: "Branches", rows: [Self.row(actionID: "git.delete_branch")])]
+      },
+      dispatchWithConfirmation: { _, _, _ in
+        workspace = "second"
+        return Self.deleteFailure
+      },
+      recordUsage: { _ in XCTFail("A failed action must not count as used") }
+    )
+    controller.trackWorkspaceIdentity { workspace }
+
+    let refusals = PaletteRefusals(controller)
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.runSelected()
+
+    XCTAssertFalse(controller.isOpen)
+    XCTAssertEqual(refusals.messages, ["Old delete failed."])
+  }
+
   func testSuspendedAsyncConfirmationCannotMutateNewPaletteSession() async {
     let suspendedConfirmation = SuspendedPaletteConfirmation()
     let controller = CommandPaletteController(

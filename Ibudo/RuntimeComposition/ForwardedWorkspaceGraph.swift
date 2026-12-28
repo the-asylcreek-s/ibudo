@@ -465,10 +465,7 @@ final class ForwardedWorkspaceGraph {
       } else {
         files.pause()
         git?.pause()
-        browser.pendingWebViewFocusRequests.cancelAll()
-        browser.addressFocusRegistry.cancelPendingFocus()
-        pendingPreviewFocus = nil
-        surfaceRegistry.cancelPendingInteractionFocus()
+        cancelPendingPaneFocus()
         surfaceRegistry.surface(for: workspaceStore.selectedTabStore.selectedTabID)?.setActive(
           false)
       }
@@ -509,6 +506,24 @@ final class ForwardedWorkspaceGraph {
     surface?.setKeyboardFocusedPaneContentID(nil)
   }
 
+  private func cancelPendingPaneFocus() {
+    browser.pendingWebViewFocusRequests.cancelAll()
+    browser.addressFocusRegistry.cancelPendingFocus()
+    terminalRuntimeRegistry.cancelPendingFocus()
+    git?.cancelPendingDiffFocus()
+    pendingPreviewFocus = nil
+    surfaceRegistry.cancelPendingInteractionFocus()
+  }
+
+  /// The palette is about to open and takes the keyboard. A pane still marked as having it, or
+  /// waiting for it, would take it back when its view attaches. Closing the palette focuses the
+  /// selected pane again.
+  func yieldKeyboardToPalette() {
+    cancelPendingPaneFocus()
+    surfaceRegistry.surface(for: workspaceStore.selectedTabStore.selectedTabID)?
+      .setKeyboardFocusedPaneContentID(nil)
+  }
+
   func claimFocus(
     _ paneID: PaneContentID, in tabID: WorkspaceTabID, realizeFocus: Bool = true
   ) -> ActionDispatchResult {
@@ -531,7 +546,9 @@ final class ForwardedWorkspaceGraph {
     files.reconcile()
     tools.reconcile()
     git?.scheduleReconcile()
-    surface?.setKeyboardFocusedPaneContentID(paneID)
+    let paletteOpen = AppShellRouteContextProvider.isCommandPaletteOpen()
+    let realizeFocus = realizeFocus && !paletteOpen
+    surface?.setKeyboardFocusedPaneContentID(paletteOpen ? nil : paneID)
     // A focus request still pending for another pane would take the keyboard back on attach.
     pendingPreviewFocus = nil
     surfaceRegistry.cancelPendingInteractionFocus()
@@ -669,7 +686,8 @@ final class ForwardedWorkspaceGraph {
     restoreForwardedPasteLoading(in: tab, surface: surface)
     surface.setActive(true)
     surface.setKeyboardFocusedPaneContentID(
-      composerFocus?.tabID == tabID ? nil : focus.paneID(in: tabID))
+      composerFocus?.tabID == tabID || AppShellRouteContextProvider.isCommandPaletteOpen()
+        ? nil : focus.paneID(in: tabID))
     if let pending = pendingPreviewFocus, pending.tabID == tabID {
       pendingPreviewFocus = nil
       _ = surface.realizeInteractionFocus(paneContentID: pending.paneID)

@@ -319,8 +319,9 @@ struct LocalControlDispatchBridge {
       "pane_id": target.paneID?.rawValue,
     ]
     for key in LocalControlAddress.payloadFieldNames {
-      // A machine-qualified selection carries its destination separately from the origin address.
-      if key == "workspace_id", payload["server"] != nil,
+      // A machine-qualified action carries its destination workspace or pane separately from the
+      // origin address.
+      if key == "workspace_id" || key == "pane_id", payload["server"] != nil,
         RemoteServersRuntime.serverRoutedWorkspaceActionIDs.contains(descriptor.id)
       {
         continue

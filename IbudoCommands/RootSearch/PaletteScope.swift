@@ -150,6 +150,10 @@ public enum PaletteScopes {
       placeholder: "Search workspaces and servers…", emptyText: "No matching workspaces",
       unavailableReason: { _ in nil }),
     PaletteScope(
+      id: "panes", title: "Panes", symbol: "rectangle.split.2x1", actionID: "palette.scope.panes",
+      kinds: [.pane], placeholder: "Search open panes…", emptyText: "No matching panes",
+      unavailableReason: { _ in nil }),
+    PaletteScope(
       id: "comments", title: "Comments", symbol: "text.bubble",
       actionID: "palette.scope.comments", kinds: [.comment],
       placeholder: "Search comments…", emptyText: "No matching comments",

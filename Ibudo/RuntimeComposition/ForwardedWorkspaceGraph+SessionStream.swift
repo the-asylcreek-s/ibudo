@@ -71,10 +71,7 @@ extension ForwardedWorkspaceGraph {
         terminalBootstrap.managedSSHRuntime?.rowsChanged()
         if !result.changedWorkspaces.isEmpty { refreshManagedSSHViewers() }
         // Only a closed focused pane moves the keyboard; other remote changes must not steal it.
-        // An open palette keeps it: the selected pane is focused when the palette closes.
-        if commandPaletteController?.isOpen != true, let focused,
-          result.panes.removed.contains(where: { $0.content.id == focused })
-        {
+        if let focused, result.panes.removed.contains(where: { $0.content.id == focused }) {
           focusSelectedPane(realizeFocus: isDisplayed)
         }
         return outcome

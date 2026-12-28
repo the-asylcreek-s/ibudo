@@ -116,8 +116,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   }
 
   func nonFileRows(owner: any CommandPaletteOwner, context: RootSearchContext) -> [RootSearchRow] {
-    // The switcher and server rows name their server in their IDs and are the same in every workspace.
-    workspaceSwitcherRows() + remoteServerRows()
+    // The switcher, pane and server rows name their server in their IDs and are the same in every
+    // workspace.
+    workspaceSwitcherRows() + paneRows() + remoteServerRows()
       + (owner.actionRows(context: context) + owner.composerRows(context: context)
         + owner.toolRows(context: context) + owner.snippetRows(context: context)
         + owner.programRows(context: context) + owner.profileRows(context: context))

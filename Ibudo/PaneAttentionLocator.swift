@@ -63,30 +63,43 @@ extension IbudoRuntime {
   /// Shows the pane's workspace and tab, wherever it lives, and gives it the keyboard. Focusing a
   /// finished pane acknowledges it through the existing focus path.
   @discardableResult
-  func revealPane(_ paneID: PaneContentID) -> ActionDispatchResult {
-    let missing = ActionDispatchResult.unavailable(
-      ActionUnavailable(
-        reason: "The pane is no longer open.", diagnosticCode: "pane_reveal_target_missing"))
-    if let owner = workspaceStore.workspace(containingPaneContentID: paneID),
+  func revealPane(_ paneID: PaneContentID, server: String? = nil) -> ActionDispatchResult {
+    // Pane IDs are unique only within one server, so a named server limits the search to it.
+    let local: WorkspaceStore?
+    let graphs: [ForwardedWorkspaceGraph]
+    switch server.map(remoteServers.workspaceMachine(named:)) {
+    case nil: (local, graphs) = (workspaceStore, remoteServers.liveGraphs)
+    case .local?: (local, graphs) = (workspaceStore, [])
+    case .remote(let graph)?: (local, graphs) = (nil, [graph])
+    case .unavailable(let reason)?: return .unavailable(reason)
+    }
+    // The palette dispatches aimed at the server on screen, so aim the steps at the pane's owner.
+    if let owner = local?.workspace(containingPaneContentID: paneID),
       let tabID = owner.workspaceTabID
     {
-      return revealLocalPane(paneID, workspaceID: owner.workspaceID, tabID: tabID)
+      return RemoteServersRuntime.$actionTarget.withValue(.local) {
+        revealLocalPane(paneID, workspaceID: owner.workspaceID, tabID: tabID)
+      }
     }
-    for graph in remoteServers.liveGraphs {
+    for graph in graphs {
       if let owner = graph.workspaceStore.workspace(containingPaneContentID: paneID),
         let tabID = owner.workspaceTabID
       {
-        return revealForwardedPane(paneID, workspaceID: owner.workspaceID, tabID: tabID, in: graph)
+        return RemoteServersRuntime.$actionTarget.withValue(.forwarded(graph)) {
+          revealForwardedPane(paneID, workspaceID: owner.workspaceID, tabID: tabID, in: graph)
+        }
       }
     }
-    return missing
+    return .unavailable(
+      ActionUnavailable(
+        reason: "The pane is no longer open.", diagnosticCode: "pane_reveal_target_missing"))
   }
 
   private func revealLocalPane(
     _ paneID: PaneContentID, workspaceID: WorkspaceID, tabID: WorkspaceTabID
   ) -> ActionDispatchResult {
     let window = "main-window"
-    if remoteServers.activeGraph != nil { remoteServers.activateLocal() }
+    remoteServers.activateLocal()
     let selectedWorkspace = actionDispatcher.dispatch(
       ActionRequest(
         id: "workspace.select", payload: ["workspace_id": .string(workspaceID.rawValue)]),
