@@ -96,13 +96,19 @@ public struct WorkspaceTabActionHandlers: Sendable {
   public let select: ActionHandler
   public let rename: ActionHandler
   public let renameAsync: AsyncActionHandler?
+  public let openRenameModal: ActionHandler
   public let clearTitle: ActionHandler
   public let clearTitleAsync: AsyncActionHandler?
+  public let closeAvailability: ActionAvailabilityEvaluator
   public let close: ActionHandler
   public let closeAsync: AsyncActionHandler?
   public let reorderAvailability: ActionAvailabilityEvaluator
   public let reorder: ActionHandler
   public let reorderAsync: AsyncActionHandler?
+  /// Left or right, by the action's ID.
+  public let moveAvailability: ActionAvailabilityEvaluator
+  public let move: ActionHandler
+  public let moveAsync: AsyncActionHandler?
   public let toggleSnippetsSidebarAvailability: ActionAvailabilityEvaluator
   public let toggleSnippetsSidebar: ActionHandler
   public let toggleFilesSidebarAvailability: ActionAvailabilityEvaluator
@@ -144,8 +150,10 @@ public struct WorkspaceTabActionHandlers: Sendable {
     close: @escaping ActionHandler,
     createAsync: AsyncActionHandler? = nil,
     renameAsync: AsyncActionHandler? = nil,
+    openRenameModal: ActionHandler? = nil,
     clearTitle: ActionHandler? = nil,
     clearTitleAsync: AsyncActionHandler? = nil,
+    closeAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     closeAsync: AsyncActionHandler? = nil,
     reorderAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     reorder: @escaping ActionHandler = { _, _, _ in
@@ -155,6 +163,9 @@ public struct WorkspaceTabActionHandlers: Sendable {
           diagnosticCode: "missing_workspace_tab_runtime"))
     },
     reorderAsync: AsyncActionHandler? = nil,
+    moveAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    move: ActionHandler? = nil,
+    moveAsync: AsyncActionHandler? = nil,
     toggleSnippetsSidebarAvailability: @escaping ActionAvailabilityEvaluator,
     toggleSnippetsSidebar: @escaping ActionHandler,
     toggleFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
@@ -217,13 +228,18 @@ public struct WorkspaceTabActionHandlers: Sendable {
     self.select = select
     self.rename = rename
     self.renameAsync = renameAsync
+    self.openRenameModal = openRenameModal ?? Self.unavailableHandler
     self.clearTitle = clearTitle ?? Self.unavailableHandler
     self.clearTitleAsync = clearTitleAsync
+    self.closeAvailability = closeAvailability
     self.close = close
     self.closeAsync = closeAsync
     self.reorderAvailability = reorderAvailability
     self.reorder = reorder
     self.reorderAsync = reorderAsync
+    self.moveAvailability = moveAvailability
+    self.move = move ?? Self.unavailableHandler
+    self.moveAsync = moveAsync
     self.toggleSnippetsSidebarAvailability = toggleSnippetsSidebarAvailability
     self.toggleSnippetsSidebar = toggleSnippetsSidebar
     self.toggleFilesSidebarAvailability = toggleFilesSidebarAvailability

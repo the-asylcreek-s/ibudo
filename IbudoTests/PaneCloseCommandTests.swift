@@ -459,6 +459,14 @@ extension PaneCloseCommandTests {
     ) { _ = $0.selectedTabStore.closeTab("tab-b") }
   }
 
+  func testATabCloseWithoutAnIDClosesTheCurrentTab() async throws {
+    try await ownerClose(
+      ActionRequest(id: "workspace_tab.close"),
+      sends: .init(
+        operation: "tab.close", arguments: ["workspaceTabID": "tab-a", "acknowledged": "false"])
+    ) { _ = $0.selectedTabStore.closeTab("tab-a") }
+  }
+
   func testAPreviewRuntimeIsReleasedWhenTheStreamRemovesItsPane() async throws {
     let harness = try await StreamHarness()
     try await harness.start()

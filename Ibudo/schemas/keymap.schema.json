@@ -398,12 +398,32 @@
                       "description" : "Previous Workspace"
                     },
                     {
+                      "const" : "workspace_tab.clear_title",
+                      "description" : "Clear Tab Title"
+                    },
+                    {
+                      "const" : "workspace_tab.close",
+                      "description" : "Close Tab"
+                    },
+                    {
                       "const" : "workspace_tab.create",
                       "description" : "New Tab"
                     },
                     {
+                      "const" : "workspace_tab.move_left",
+                      "description" : "Move Tab Left"
+                    },
+                    {
+                      "const" : "workspace_tab.move_right",
+                      "description" : "Move Tab Right"
+                    },
+                    {
                       "const" : "workspace_tab.next",
                       "description" : "Next Tab"
+                    },
+                    {
+                      "const" : "workspace_tab.open_rename_modal",
+                      "description" : "Rename Tab…"
                     },
                     {
                       "const" : "workspace_tab.previous",
@@ -5883,7 +5903,7 @@
                               }
                             },
                             "required" : [
-                              "workspace_tab_id"
+
                             ],
                             "type" : "object"
                           }
@@ -5912,7 +5932,7 @@
                               }
                             },
                             "required" : [
-                              "workspace_tab_id"
+
                             ],
                             "type" : "object"
                           }
@@ -5979,6 +5999,64 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "workspace_tab.move_left"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "workspace_tab.move_right"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "workspace_tab.next"
                           }
                         ],
@@ -5993,6 +6071,35 @@
                             "additionalProperties" : false,
                             "properties" : {
 
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "workspace_tab.open_rename_modal"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
                             },
                             "required" : [
 
@@ -7041,8 +7148,20 @@
                           "description" : "Go to Tab"
                         },
                         {
+                          "const" : "workspace_tab.move_left",
+                          "description" : "Move Tab Left"
+                        },
+                        {
+                          "const" : "workspace_tab.move_right",
+                          "description" : "Move Tab Right"
+                        },
+                        {
                           "const" : "workspace_tab.next",
                           "description" : "Next Tab"
+                        },
+                        {
+                          "const" : "workspace_tab.open_rename_modal",
+                          "description" : "Rename Tab…"
                         },
                         {
                           "const" : "workspace_tab.previous",

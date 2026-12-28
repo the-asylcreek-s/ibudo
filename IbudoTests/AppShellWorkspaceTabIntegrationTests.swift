@@ -116,7 +116,7 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     let section = try XCTUnwrap(AppShellViewMenuDescriptor.sections.first {
       $0.items.contains { $0.actionID == "pane.rename" }
     })
-    XCTAssertEqual(section.items.prefix(2).map(\.actionID), ["pane.rename", "workspace_tab.rename"])
+    XCTAssertEqual(section.items.prefix(2).map(\.actionID), ["pane.rename", "workspace_tab.open_rename_modal"])
     XCTAssertEqual(section.items.dropFirst().first?.title, "Rename Tab...")
   }
 

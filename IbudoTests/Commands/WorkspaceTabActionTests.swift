@@ -83,6 +83,7 @@ final class WorkspaceTabActionTests: XCTestCase {
       title: "Close Tab",
       context: .workspaceTab,
       payloadFields: ["workspace_tab_id": .string],
+      required: false,
       mutatesSession: true
     )
   }
@@ -134,6 +135,51 @@ final class WorkspaceTabActionTests: XCTestCase {
     XCTAssertEqual(failure.diagnostic.diagnosticCode, "missing_workspace_tab_title")
   }
 
+  func testTheOnlyTabCannotBeClosedOrMoved() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let dispatcher = try workspaceTabDispatcher(store: store)
+    let actions: [ActionID] = [
+      "workspace_tab.close", "workspace_tab.move_left", "workspace_tab.move_right",
+    ]
+    for id in actions {
+      XCTAssertNotEqual(
+        dispatcher.availability(ActionRequest(id: id), context: ActionContextSnapshot()),
+        .available)
+    }
+    _ = store.createTab()
+    let offered = actions.filter {
+      dispatcher.availability(ActionRequest(id: $0), context: ActionContextSnapshot()) == .available
+    }
+    XCTAssertEqual(offered, ["workspace_tab.close", "workspace_tab.move_left"])
+  }
+
+  func testRenamingTheCurrentTabAsksForItsTitleOnceTheDispatchIsOver() async throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.renameTab("tab-1", title: "Old")
+    var asked: [String] = []
+    var answer: String?
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        workspaceTabActions: .storeBacked(
+          store, titleOrderSender: { TitleOrderCommand.applying(to: store) },
+          askForTitle: {
+            asked.append($0)
+            return answer
+          })))
+    let rename = ActionRequest(id: "workspace_tab.open_rename_modal")
+
+    XCTAssertEqual(
+      dispatcher.dispatch(rename, context: ActionContextSnapshot()),
+      .succeeded(ActionDispatchReceipt(actionID: rename.id)))
+    XCTAssertEqual(asked, [])
+    try await eventually { asked == ["Old"] }
+
+    answer = "New"
+    _ = dispatcher.dispatch(rename, context: ActionContextSnapshot())
+    try await eventually { store.tabs.first?.userTitleOverride == "New" }
+    XCTAssertEqual(asked, ["Old", "Old"])
+  }
+
   private func workspaceTabDispatcher(store: WorkspaceTabStore) throws -> ActionDispatcher {
     let registry = try ActionRegistry.builtIns(workspaceTabActions: .storeBacked(store))
     return ActionDispatcher(registry: registry)
@@ -144,6 +190,7 @@ final class WorkspaceTabActionTests: XCTestCase {
     title: String,
     context: ActionContext,
     payloadFields: [String: ActionPayloadValueType],
+    required: Bool = true,
     mutatesSession: Bool
   ) {
     XCTAssertEqual(descriptor.title, title)
@@ -153,7 +200,7 @@ final class WorkspaceTabActionTests: XCTestCase {
     XCTAssertEqual(descriptor.payloadSchema.fields.keys.sorted(), payloadFields.keys.sorted())
     for (key, valueType) in payloadFields {
       XCTAssertEqual(descriptor.payloadSchema.fields[key]?.valueType, valueType)
-      XCTAssertEqual(descriptor.payloadSchema.fields[key]?.isRequired, true)
+      XCTAssertEqual(descriptor.payloadSchema.fields[key]?.isRequired, required)
     }
     XCTAssertEqual(descriptor.sideEffects.contains(.mutatesSession), mutatesSession)
     XCTAssertEqual(

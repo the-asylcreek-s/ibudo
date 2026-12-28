@@ -36,7 +36,8 @@ final class GestureFailurePresenter {
   ]
   private static let actions: Set<ActionID> = [
     "workspace.create", "workspace.rename", "workspace_tab.create", "workspace_tab.rename",
-    "workspace_tab.clear_title", "workspace_tab.reorder", "terminal.new_pane", "pane.split_right",
+    "workspace_tab.clear_title", "workspace_tab.reorder", "workspace_tab.move_left",
+    "workspace_tab.move_right", "terminal.new_pane", "pane.split_right",
     "pane.split_down", "pane.move_left", "pane.move_right", "pane.move_up", "pane.move_down",
     "pane.reorder_in_slot", "pane.move_to_slot", "pane.split_with_pane", "pane.rename",
     "pane.clear_title", "file_preview.open",

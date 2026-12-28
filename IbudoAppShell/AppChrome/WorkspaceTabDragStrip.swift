@@ -334,25 +334,25 @@ private struct WorkspaceTabDragContent: View {
         .transition(.opacity)
         .ibudoContextMenu {
           [
-            .action(title: "Rename Tab...") {
-              guard let title = AppShellTitleRenamePrompt.title(for: "Tab", currentTitle: tab.title)
-              else { return }
-              _ = dispatch(WorkspaceTabStripModel.renameTabRequest(tab.id, title: title))
-            },
+            .action(title: "Rename Tab...") { run("workspace_tab.open_rename_modal", on: tab.id) },
             .action(title: "Close Tab", isEnabled: order.count > 1) {
               _ = model.closeTab(tab.id, dispatch: dispatch)
             },
             .separator,
             .action(title: "Move Tab Left", isEnabled: order.first != tab.id) {
-              move(tab.id, offset: -1)
+              run("workspace_tab.move_left", on: tab.id)
             },
             .action(title: "Move Tab Right", isEnabled: order.last != tab.id) {
-              move(tab.id, offset: 1)
+              run("workspace_tab.move_right", on: tab.id)
             },
           ]
         }
-        .accessibilityAction(named: Text("Move Tab Left")) { move(tab.id, offset: -1) }
-        .accessibilityAction(named: Text("Move Tab Right")) { move(tab.id, offset: 1) }
+        .accessibilityAction(named: Text("Move Tab Left")) {
+          run("workspace_tab.move_left", on: tab.id)
+        }
+        .accessibilityAction(named: Text("Move Tab Right")) {
+          run("workspace_tab.move_right", on: tab.id)
+        }
       }
       Spacer(minLength: 0)
     }
@@ -396,14 +396,8 @@ private struct WorkspaceTabDragContent: View {
     return nil
   }
 
-  private func move(_ id: WorkspaceTabID, offset: Int) {
-    let order = order
-    guard let index = order.firstIndex(of: id), order.indices.contains(index + offset) else {
-      return
-    }
-    let beforeIndex = offset < 0 ? index - 1 : index + 2
-    let beforeID = order.indices.contains(beforeIndex) ? order[beforeIndex] : nil
-    _ = model.reorderTab(id, before: beforeID, dispatch: dispatch)
+  private func run(_ action: ActionID, on id: WorkspaceTabID) {
+    _ = dispatch(ActionRequest(id: action, payload: ["workspace_tab_id": .string(id.rawValue)]))
   }
 }
 

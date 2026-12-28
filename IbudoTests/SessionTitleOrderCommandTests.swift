@@ -131,6 +131,19 @@ struct TitleOrderCase {
         payload: ["workspace_id": .string("feature"), "name": .string("Renamed")]),
       command: .init(
         operation: "workspace.rename", arguments: ["workspaceID": "feature", "name": "Renamed"])),
+    TitleOrderCase(
+      request: ActionRequest(
+        id: "workspace_tab.move_left", payload: ["workspace_tab_id": .string("tab-b")]),
+      command: .init(
+        operation: "tab.reorder",
+        arguments: ["workspaceTabID": "tab-b", "beforeWorkspaceTabID": "tab-a"])),
+    // Without a tab ID they are about the current tab, the first of two.
+    TitleOrderCase(
+      request: ActionRequest(id: "workspace_tab.move_right"),
+      command: .init(operation: "tab.reorder", arguments: ["workspaceTabID": "tab-a"])),
+    TitleOrderCase(
+      request: ActionRequest(id: "workspace_tab.clear_title"),
+      command: .init(operation: "tab.clear_title", arguments: ["workspaceTabID": "tab-a"])),
   ]
 
   /// Requests the handler refuses before it sends anything.
@@ -152,6 +165,11 @@ struct TitleOrderCase {
       id: "workspace.rename", payload: ["workspace_id": .string("nope"), "name": .string("X")]),
     ActionRequest(
       id: "workspace.rename", payload: ["workspace_id": .string("feature"), "name": .string(" ")]),
+    ActionRequest(id: "workspace_tab.move_left"),
+    ActionRequest(
+      id: "workspace_tab.move_right", payload: ["workspace_tab_id": .string("tab-b")]),
+    ActionRequest(
+      id: "workspace_tab.open_rename_modal", payload: ["workspace_tab_id": .string("nope")]),
   ]
 
   /// Moving the last tab to the end changes nothing, so nothing is sent.

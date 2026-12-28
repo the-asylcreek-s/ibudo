@@ -436,11 +436,6 @@ import SwiftUI
       case "pane.rename":
         guard let renameRequest = paneRenameRequest(context: context) else { return }
         request = renameRequest
-      case "workspace_tab.rename":
-        guard let tab = context.workspaceTab,
-          let title = AppShellTitleRenamePrompt.title(for: "Tab", currentTitle: tab.title)
-        else { return }
-        request = WorkspaceTabStripModel.renameTabRequest(tab.id, title: title)
       default:
         request = Self.viewMenuActionRequest(for: item, context: context)
       }
@@ -604,9 +599,6 @@ import SwiftUI
             "workspace_tab_id": .string(tabID.rawValue),
             "pane_id": .string(pane.id.rawValue),
           ])
-      }
-      if actionID == "workspace_tab.rename", let tab = context.workspaceTab {
-        return WorkspaceTabStripModel.renameTabRequest(tab.id, title: tab.title)
       }
       guard actionID.rawValue.hasPrefix("pane.") else {
         return ActionRequest(id: actionID)

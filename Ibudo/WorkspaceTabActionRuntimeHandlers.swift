@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
@@ -24,7 +25,10 @@ extension WorkspaceTabActionHandlers {
     closer: PaneCloser? = nil,
     creator: SessionCreator? = nil,
     reorderReporter: WorkspaceTabReorderReporter? = nil,
-    titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil }
+    titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil },
+    askForTitle: @escaping @MainActor (String) -> String? = {
+      AppShellTitleRenamePrompt.title(for: "Tab", currentTitle: $0)
+    }
   ) -> WorkspaceTabActionHandlers {
     storeBacked(
       storeProvider: { store },
@@ -34,7 +38,8 @@ extension WorkspaceTabActionHandlers {
       closer: closer,
       creator: creator,
       reorderReporter: reorderReporter,
-      titleOrderSender: titleOrderSender
+      titleOrderSender: titleOrderSender,
+      askForTitle: askForTitle
     )
   }
 
@@ -47,7 +52,10 @@ extension WorkspaceTabActionHandlers {
     closer: PaneCloser? = nil,
     creator: SessionCreator? = nil,
     reorderReporter: WorkspaceTabReorderReporter? = nil,
-    titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil }
+    titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil },
+    askForTitle: @escaping @MainActor (String) -> String? = {
+      AppShellTitleRenamePrompt.title(for: "Tab", currentTitle: $0)
+    }
   ) -> WorkspaceTabActionHandlers {
     let store: TabStoreForContext = {
       resolvedStore(storeProvider, storeProviderForContext: storeProviderForContext, context: $0)
@@ -55,6 +63,8 @@ extension WorkspaceTabActionHandlers {
     let rename = TitleOrderCommand.handlers(prepare: renamePreparation(store), sender: titleOrderSender)
     let clearTitle = TitleOrderCommand.handlers(
       prepare: clearTitlePreparation(store), sender: titleOrderSender)
+    let move = TitleOrderCommand.handlers(
+      prepare: movePreparation(store, reporter: reorderReporter), sender: titleOrderSender)
     let reorder = TitleOrderCommand.handlers(
       prepare: reorderPreparation(store, reporter: reorderReporter), sender: titleOrderSender)
     return WorkspaceTabActionHandlers(
@@ -72,13 +82,18 @@ extension WorkspaceTabActionHandlers {
         storeProvider, storeProviderForContext: storeProviderForContext, creator: creator,
         focusPaneKeyboardOwner: focusPaneKeyboardOwner),
       renameAsync: rename.async,
+      openRenameModal: openRenameModalHandler(store, rename: rename.sync, askForTitle: askForTitle),
       clearTitle: clearTitle.sync,
       clearTitleAsync: clearTitle.async,
-      closeAsync: closeAsyncHandler(closer),
+      closeAvailability: closeAvailability(store),
+      closeAsync: closeAsyncHandler(store, closer: closer),
       reorderAvailability: reorderAvailability(
         storeProvider, storeProviderForContext: storeProviderForContext),
       reorder: reorder.sync,
       reorderAsync: reorder.async,
+      moveAvailability: moveAvailability(store),
+      move: move.sync,
+      moveAsync: move.async,
       toggleSnippetsSidebarAvailability: { _, _ in .available },
       toggleSnippetsSidebar: toggleSnippetsSidebarHandler(
         storeProvider,
@@ -288,13 +303,7 @@ extension WorkspaceTabActionHandlers {
 
   private static func clearTitlePreparation(_ store: @escaping TabStoreForContext) -> TitleOrderPrepare {
     { request, context in
-      guard let id = payloadString("workspace_tab_id", in: request) else {
-        return .refused(
-          missingPayloadFailure(
-            actionID: request.id, message: "Missing workspace tab ID.",
-            diagnosticCode: "missing_workspace_tab_id"))
-      }
-      let tabID = WorkspaceTabID(id)
+      let tabID = targetTabID(request, context: context, in: store(context))
       guard store(context).tabs.contains(where: { $0.id == tabID }) else {
         return .refused(workspaceTabNotFound())
       }
@@ -360,6 +369,94 @@ extension WorkspaceTabActionHandlers {
     }
   }
 
+  /// The tab the request names, or else the current one.
+  private static func targetTabID(
+    _ request: ActionRequest, context: ActionContextSnapshot, in store: WorkspaceTabStore
+  ) -> WorkspaceTabID {
+    payloadString("workspace_tab_id", in: request).map { WorkspaceTabID($0) }
+      ?? context.workspaceTab?.id ?? store.selectedTabID
+  }
+
+  /// Asks for the title after the dispatch is over, so the palette has closed by then.
+  private static func openRenameModalHandler(
+    _ store: @escaping TabStoreForContext, rename: @escaping ActionHandler,
+    askForTitle: @escaping @MainActor (String) -> String?
+  ) -> ActionHandler {
+    { request, context, _ in
+      MainActor.assumeIsolated {
+        let store = store(context)
+        let tabID = targetTabID(request, context: context, in: store)
+        guard let tab = store.tabs.first(where: { $0.id == tabID }) else {
+          return workspaceTabNotFound()
+        }
+        whenRunLoopIsIdle {
+          guard let title = askForTitle(tab.actionContextTitle) else { return }
+          let renaming = ActionRequest(
+            id: "workspace_tab.rename",
+            payload: ["workspace_tab_id": .string(tabID.rawValue), "title": .string(title)])
+          GestureFailurePresenter.report(rename(renaming, context, .none))
+        }
+        return succeeded(request.id)
+      }
+    }
+  }
+
+  private static func moveAvailability(
+    _ store: @escaping TabStoreForContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, context in
+      MainActor.assumeIsolated {
+        let store = store(context)
+        let last = movesLeft(request) ? store.tabs.first : store.tabs.last
+        guard targetTabID(request, context: context, in: store) == last?.id else {
+          return .available
+        }
+        return .unavailable(
+          ActionUnavailable(
+            reason: "The tab is already at the end of the tab bar.",
+            diagnosticCode: "workspace_tab_at_edge"))
+      }
+    }
+  }
+
+  private static func movePreparation(
+    _ store: @escaping TabStoreForContext, reporter: WorkspaceTabReorderReporter?
+  ) -> TitleOrderPrepare {
+    let reorder = reorderPreparation(store, reporter: reporter)
+    return { request, context in
+      let tabs = store(context).tabs.map(\.id)
+      let tabID = targetTabID(request, context: context, in: store(context))
+      guard let index = tabs.firstIndex(of: tabID) else { return .refused(workspaceTabNotFound()) }
+      let destination = movesLeft(request) ? max(0, index - 1) : index + 2
+      var payload = ["workspace_tab_id": ActionPayload.string(tabID.rawValue)]
+      if tabs.indices.contains(destination) {
+        payload["before_workspace_tab_id"] = .string(tabs[destination].rawValue)
+      }
+      return reorder(ActionRequest(id: request.id, payload: payload), context)
+    }
+  }
+
+  private nonisolated static func movesLeft(_ request: ActionRequest) -> Bool {
+    request.id == "workspace_tab.move_left"
+  }
+
+  /// The server refuses to close the last tab. Said here too, so the palette does not offer it.
+  private static func closeAvailability(
+    _ store: @escaping TabStoreForContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, context in
+      MainActor.assumeIsolated {
+        // A named tab can be in another workspace.
+        guard request.payload["workspace_tab_id"] == nil, store(context).tabs.count < 2 else {
+          return .available
+        }
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Cannot close the last workspace tab.", diagnosticCode: "last_workspace_tab"))
+      }
+    }
+  }
+
   /// A close is a server command and so always dispatched async; the dispatch sites pick the
   /// async path from the descriptor.
   private static func closeHandler() -> ActionHandler {
@@ -370,19 +467,17 @@ extension WorkspaceTabActionHandlers {
     }
   }
 
-  private static func closeAsyncHandler(_ closer: PaneCloser?) -> AsyncActionHandler {
-    { request, _, confirmation, _ in
-      guard let id = payloadString("workspace_tab_id", in: request) else {
-        return missingPayloadFailure(
-          actionID: "workspace_tab.close", message: "Missing workspace tab ID.",
-          diagnosticCode: "missing_workspace_tab_id")
-      }
+  private static func closeAsyncHandler(
+    _ store: @escaping TabStoreForContext, closer: PaneCloser?
+  ) -> AsyncActionHandler {
+    { request, context, confirmation, _ in
       guard let closer else {
         return .unavailable(
           ActionUnavailable(
             reason: "Close is unavailable.", diagnosticCode: "close_unavailable"))
       }
-      return await closer.closeTab(WorkspaceTabID(id), confirmation: confirmation)
+      return await closer.closeTab(
+        targetTabID(request, context: context, in: store(context)), confirmation: confirmation)
     }
   }
 

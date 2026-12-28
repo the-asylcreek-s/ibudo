@@ -343,7 +343,7 @@ struct ActionRootSearchSourceSwiftPMTests {
   }
 
   @Test
-  func payloadFreeWorkspaceTabCreateIsVisibleWithUnavailablePaneRuntime() throws {
+  func payloadFreeWorkspaceTabActionsAreVisibleWithUnavailablePaneRuntime() throws {
     let registry = try ActionRegistry.builtIns()
     let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
 
@@ -356,7 +356,11 @@ struct ActionRootSearchSourceSwiftPMTests {
     expectNil(registry.descriptor(for: "workspace_tab.last"))
     expectEqual(
       workspaceTabRows.map(\.id),
-      ["action:workspace_tab.create"]
+      [
+        "action:workspace_tab.create", "action:workspace_tab.open_rename_modal",
+        "action:workspace_tab.clear_title", "action:workspace_tab.move_left",
+        "action:workspace_tab.move_right", "action:workspace_tab.close",
+      ]
     )
     let firstRow = try #require(workspaceTabRows.first)
     expectEqual(firstRow.title, "New Tab")
