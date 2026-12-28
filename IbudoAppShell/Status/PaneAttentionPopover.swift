@@ -37,7 +37,9 @@ struct PaneAttentionPopover: View {
       if !inbox.finished.isEmpty {
         Divider()
         Button {
-          store.requestAcknowledgement(of: inbox.finished.map(\.item.paneID))
+          store.requestAcknowledgement(
+            of: inbox.finished.filter { $0.item.gitRunID == nil }.map(\.item.paneID))
+          GitRunStore.shared.markSeen()
         } label: {
           Text("Mark finished as seen")
             .font(AppChromeStyle.labelFont(size: 11))
@@ -69,8 +71,13 @@ struct PaneAttentionPopover: View {
         .padding(.horizontal, 10)
         .padding(.top, 6)
         .padding(.bottom, 2)
-      ForEach(rows, id: \.item.paneID) { row in
-        PaneAttentionRowView(row: row, now: now, open: { open(row.item.paneID) })
+      ForEach(rows, id: \.item.id) { row in
+        PaneAttentionRowView(
+          row: row, now: now,
+          open: {
+            open(row.item.paneID)
+            if let run = row.item.gitRunID { GitRunStore.shared.markSeen(run) }
+          })
       }
     }
   }
@@ -108,7 +115,9 @@ private struct PaneAttentionRowView: View {
             Text(message)
               .font(AppChromeStyle.bodyFont(size: 11))
               .foregroundStyle(AppChromeStyle.secondaryText)
-              .lineLimit(1)
+              // A failed Git run's reason is only useful whole.
+              .lineLimit(row.item.gitRunID == nil ? 1 : 3)
+              .multilineTextAlignment(.leading)
               .truncationMode(.tail)
           }
         }
@@ -121,7 +130,7 @@ private struct PaneAttentionRowView: View {
     }
     .buttonStyle(.plain)
     .onHover { isHovered = $0 }
-    .accessibilityIdentifier("pane-attention-row-\(row.item.paneID.rawValue)")
+    .accessibilityIdentifier("pane-attention-row-\(row.item.id)")
     .pointingHandCursor()
   }
 }

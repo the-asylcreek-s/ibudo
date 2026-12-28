@@ -49,6 +49,28 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
     }
   }
 
+  /// What the bell says while the operation runs.
+  public static func runningTitle(
+    action: GitRemoteSyncAction, authority: GitRemoteSyncAuthority
+  ) -> String {
+    let branch = authority.localFullRef.map { shortName($0) }
+    switch action {
+    case .fetch(let remote), .fetchPrune(let remote):
+      return "Fetching \(remote.rawValue)…"
+    case .fetchAll:
+      return "Fetching all remotes…"
+    case .pull, .pullMerge, .pullRebase:
+      return authority.upstream.map { "Pulling from \($0.remoteName.rawValue)…" } ?? "Pulling…"
+    case .push:
+      return branch.map { "Pushing \($0)…" } ?? "Pushing…"
+    case .publish(let remote):
+      return branch.map { "Publishing \($0) to \(remote.rawValue)…" }
+        ?? "Publishing to \(remote.rawValue)…"
+    case .deleteRemoteBranch(let remote, let ref, _):
+      return "Deleting \(branchLabel(remote, ref))…"
+    }
+  }
+
   private static func successTitle(
     action: GitRemoteSyncAction, snapshot: GitRepositorySnapshot?
   ) -> String {
@@ -83,9 +105,13 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
   }
 
   private static func branchLabel(_ remote: GitRemoteName, _ ref: GitFullRef) -> String {
+    "\(remote.rawValue)/\(shortName(ref))"
+  }
+
+  private static func shortName(_ ref: GitFullRef) -> String {
     let prefix = "refs/heads/"
-    let name = ref.rawValue.hasPrefix(prefix) ? String(ref.rawValue.dropFirst(prefix.count)) : ref.rawValue
-    return "\(remote.rawValue)/\(name)"
+    return ref.rawValue.hasPrefix(prefix)
+      ? String(ref.rawValue.dropFirst(prefix.count)) : ref.rawValue
   }
 
   /// The current branch against its upstream, as it is after the operation.
@@ -186,10 +212,23 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
   }
 }
 
-/// Delivers a finished remote operation's notice to the user.
+/// Tells the user how a remote operation is going and how it ended.
 @MainActor
 public protocol GitRemoteSyncNotifying {
+  func began(
+    _ title: String, repositoryID: GitRepositoryID, operationID: GitOperationID,
+    paneID: PaneContentID)
+  /// The operation ended with nothing worth announcing.
+  func dropped(operationID: GitOperationID)
   func notify(
     _ notice: GitRemoteSyncNotice, repositoryID: GitRepositoryID, operationID: GitOperationID
   ) async
+}
+
+extension GitRemoteSyncNotifying {
+  public func began(
+    _ title: String, repositoryID: GitRepositoryID, operationID: GitOperationID,
+    paneID: PaneContentID
+  ) {}
+  public func dropped(operationID: GitOperationID) {}
 }

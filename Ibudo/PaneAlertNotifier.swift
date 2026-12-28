@@ -189,6 +189,7 @@ extension IbudoRuntime {
       },
       withdraw: { ImagePasteNotificationService.removePaneStatusNotification(for: $0) })
     paneAlertNotifier = notifier
+    GitRunStore.shared.onCountChanged = { [weak notifier] in notifier?.refreshBadge() }
     remoteServers.onGraphsChanged = { [weak notifier] in notifier?.withdrawUnreachable() }
     service.bindPaneStatusResponseHandler { [weak self] response in
       self?.revealPane(response.paneID)

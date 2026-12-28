@@ -156,10 +156,15 @@ public struct PaneAttentionItem: Sendable, Equatable {
   public var updatedAt: Int64
   /// For a finished record: what to acknowledge so the server drops it. Nil otherwise.
   public var ackThrough: Int64?
+  /// Set for a Git run, which sits beside whatever else its pane reports.
+  public var gitRunID: String?
+
+  /// One pane can have its own row and a Git run's.
+  public var id: String { gitRunID ?? paneID.rawValue }
 
   public init(
     paneID: PaneContentID, level: PaneAttentionLevel, app: String? = nil, message: String? = nil,
-    updatedAt: Int64, ackThrough: Int64? = nil
+    updatedAt: Int64, ackThrough: Int64? = nil, gitRunID: String? = nil
   ) {
     self.paneID = paneID
     self.level = level
@@ -167,6 +172,7 @@ public struct PaneAttentionItem: Sendable, Equatable {
     self.message = message
     self.updatedAt = updatedAt
     self.ackThrough = ackThrough
+    self.gitRunID = gitRunID
   }
 
   /// Nil when nothing in `sources` needs attention or reports work.
@@ -266,6 +272,7 @@ public struct PaneAttentionInbox: Sendable, Equatable {
   /// What the bell counts: panes that need the user or have finished.
   public var count: Int { needsYou.count + finished.count }
   public var needsYouCount: Int { needsYou.count }
+  public var hasFailure: Bool { finished.contains { $0.item.level == .finished(.failed) } }
   /// True when no pane needs the user, has finished or is working.
   public var isEmpty: Bool { needsYou.isEmpty && finished.isEmpty && working.isEmpty }
 
