@@ -395,9 +395,9 @@ extension ShortcutRouterSwiftPMTests {
       for: LeaderPendingState(activeContexts: [.workspace], enteredStrokes: []))
 
     expectEqual(top.map(\.key).sorted(), ["p", "w", "x"])
-    expectEqual(top.first { $0.key == "w" }?.actionID, "pane.focus_left")
+    expectEqual(top.first { $0.key == "w" }?.request?.id, "pane.focus_left")
     expectEqual(top.first { $0.key == "w" }?.followUpActionIDs, ["pane.focus_right"])
-    expectEqual(top.first { $0.key == "p" }?.actionID, nil)
+    expectEqual(top.first { $0.key == "p" }?.request, nil)
     expectEqual(top.first { $0.key == "p" }?.followUpActionIDs, ["workspace_tab.create"])
     expectEqual(top.first { $0.key == "x" }?.followUpActionIDs, [])
 

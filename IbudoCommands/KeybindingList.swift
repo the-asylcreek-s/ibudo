@@ -7,6 +7,7 @@ public enum KeybindingTopic: String, CaseIterable, Sendable {
   case tabs = "Tabs"
   case panes = "Panes"
   case terminal = "Terminal"
+  case programs = "Programs"
   case sendKeys = "Send keys"
   case browser = "Browser"
   case composer = "Composer"
@@ -24,7 +25,8 @@ public enum KeybindingTopic: String, CaseIterable, Sendable {
     case "workspace": self = .workspaces
     case "workspace_tab": self = .tabs
     case "pane": self = .panes
-    case "terminal", "program": self = .terminal
+    case "terminal": self = .terminal
+    case "program": self = .programs
     case "input": self = .sendKeys
     case "browser": self = .browser
     case "composer": self = .composer
@@ -171,29 +173,37 @@ public struct KeybindingRow: Identifiable, Equatable, Sendable {
 public struct KeybindingList: Sendable {
   /// Every row, whatever the page's filter and search show.
   let rows: [KeybindingRow]
+  let programs: [TerminalProgram]
 
   public init(
-    keymap: IbudoKeymap, registry: ActionRegistry,
+    keymap: IbudoKeymap, registry: ActionRegistry, programs: [TerminalProgram] = [],
     diagnostics: [ShortcutResolutionDiagnostic] = [], conflicts: [ShortcutConflictDiagnostic] = []
   ) {
     let live = Self.liveEntries(in: keymap, registry: registry)
     let problems = Self.problems(
-      in: live, registry: registry, diagnostics: diagnostics, conflicts: conflicts)
+      in: live, registry: registry, programs: programs, diagnostics: diagnostics,
+      conflicts: conflicts)
+    self.programs = programs
 
     func row(
       _ actionID: ActionID, id: String, title: String, entry: KeymapBindingEntry? = nil,
       value: KeymapBindingValue, problem: KeybindingProblem? = nil
     ) -> KeybindingRow {
-      KeybindingRow(
+      let command = Self.programIndex(actionID, value.payload, in: programs)
+        .map { programs[$0].command }
+      return KeybindingRow(
         id: "\(actionID.rawValue)\(id)", actionID: actionID, title: title,
         topic: registry.contains(id: actionID) ? KeybindingTopic(actionID) : .ibudo,
         entry: entry, value: value,
-        keywords: registry.descriptor(for: actionID)?.keywords ?? [], problem: problem)
+        keywords: (registry.descriptor(for: actionID)?.keywords ?? [])
+          + [command].compactMap { $0 },
+        problem: problem)
     }
 
     let bound = live.map { entry in
       row(
-        entry.actionID, id: "|\(entry.slot.name)", title: Self.title(of: entry, registry: registry),
+        entry.actionID, id: "|\(entry.slot.name)",
+        title: Self.title(of: entry, registry: registry, programs: programs),
         entry: entry.entry, value: entry.entry.value, problem: problems[entry.slot])
     }
     let boundIDs = Set(live.map(\.actionID))
@@ -213,11 +223,28 @@ public struct KeybindingList: Sendable {
         }
       }
 
-    // An action's keybindings keep the order of the file, or of their numbers.
-    func order(_ row: KeybindingRow) -> Int {
-      Self.number(row.actionID, row.value.payload).map { $0 == 0 ? .max : $0 } ?? 0
+    let unboundPrograms = programs.compactMap { program -> KeybindingRow? in
+      let payload: [String: ActionPayload] = ["program": .string(program.id)]
+      guard
+        !live.contains(where: {
+          $0.actionID == "program.open" && $0.entry.value.payload == payload
+        })
+      else { return nil }
+      return row(
+        "program.open", id: "|\(program.id)",
+        title: Self.title(
+          "program.open", payload: payload, registry: registry, programs: programs),
+        value: .action("program.open", payload: payload))
     }
-    rows = (bound + unbound + unboundNumbers).enumerated().sorted {
+
+    // An action's keybindings keep the order of the file, or of their numbers or programs.
+    func order(_ row: KeybindingRow) -> Int {
+      if row.actionID == "program.open" {
+        return Self.programIndex(row.actionID, row.value.payload, in: programs) ?? .max
+      }
+      return Self.number(row.actionID, row.value.payload).map { $0 == 0 ? .max : $0 } ?? 0
+    }
+    rows = (bound + unbound + unboundNumbers + unboundPrograms).enumerated().sorted {
       ($0.element.actionID.rawValue, order($0.element), $0.offset)
         < ($1.element.actionID.rawValue, order($1.element), $1.offset)
     }.map(\.element)
@@ -232,6 +259,13 @@ public struct KeybindingList: Sendable {
   static func number(_ actionID: ActionID, _ payload: [String: ActionPayload]) -> Int? {
     guard numbers[actionID] != nil, case .number(let number) = payload["index"] else { return nil }
     return Int(exactly: number)
+  }
+
+  private static func programIndex(
+    _ actionID: ActionID, _ payload: [String: ActionPayload], in programs: [TerminalProgram]
+  ) -> Int? {
+    guard actionID == "program.open" else { return nil }
+    return programs.firstIndex { payload["program"] == .string($0.id) }
   }
 
   private static func title(_ actionID: ActionID, number: Int) -> String {
@@ -254,24 +288,38 @@ public struct KeybindingList: Sendable {
     }
   }
 
-  static func title(of entry: LiveEntry, registry: ActionRegistry) -> String {
-    let payload = entry.entry.value.payload
-    if let number = number(entry.actionID, payload) {
-      return title(entry.actionID, number: number)
+  static func title(
+    of entry: LiveEntry, registry: ActionRegistry, programs: [TerminalProgram]
+  ) -> String {
+    title(
+      entry.actionID, payload: entry.entry.value.payload, registry: registry, programs: programs)
+  }
+
+  /// What a run of an action with these details is called.
+  public static func title(
+    _ actionID: ActionID, payload: [String: ActionPayload], registry: ActionRegistry,
+    programs: [TerminalProgram]
+  ) -> String {
+    if let number = number(actionID, payload) {
+      return title(actionID, number: number)
     }
-    if let key = keySent(by: entry.actionID, payload) {
+    if let key = keySent(by: actionID, payload) {
       return "Send \(ShortcutDisplay(sending: key).keysText)"
     }
-    let title = registry.descriptor(for: entry.actionID)?.title ?? entry.actionID.rawValue
-    if entry.actionID == "program.open", case .string(let program)? = payload["program"] {
-      return "\(title) \(program)"
+    if actionID == "program.open", case .string(let id)? = payload["program"] {
+      let index = programIndex(actionID, payload, in: programs)
+      let name = index.map { programs[$0].name } ?? id
+      guard case .string(let raw)? = payload["place"],
+        let place = TerminalProgram.Place(rawValue: raw)
+      else { return "Open \(name)" }
+      return "Open \(name) (\(place.title))"
     }
-    return title
+    return registry.descriptor(for: actionID)?.title ?? actionID.rawValue
   }
 
   /// The first reason found for an entry wins.
   private static func problems(
-    in live: [LiveEntry], registry: ActionRegistry,
+    in live: [LiveEntry], registry: ActionRegistry, programs: [TerminalProgram],
     diagnostics: [ShortcutResolutionDiagnostic], conflicts: [ShortcutConflictDiagnostic]
   ) -> [Slot: KeybindingProblem] {
     let entries = Dictionary(uniqueKeysWithValues: live.map { ($0.slot, $0) })
@@ -280,7 +328,8 @@ public struct KeybindingList: Sendable {
       if problems[slot] == nil { problems[slot] = problem }
     }
     func title(_ slot: Slot, _ actionID: ActionID) -> String {
-      entries[slot].map { Self.title(of: $0, registry: registry) } ?? actionID.rawValue
+      entries[slot].map { Self.title(of: $0, registry: registry, programs: programs) }
+        ?? actionID.rawValue
     }
 
     for diagnostic in diagnostics {

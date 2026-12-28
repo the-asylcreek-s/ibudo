@@ -414,14 +414,3 @@ extension TerminalProgram {
     set { folder = newValue.isEmpty ? nil : newValue }
   }
 }
-
-extension TerminalProgram.Place {
-  fileprivate var title: String {
-    switch self {
-    case .pane: "New Pane"
-    case .splitRight: "Split Right"
-    case .splitDown: "Split Down"
-    case .tab: "New Tab"
-    }
-  }
-}

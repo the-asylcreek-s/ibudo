@@ -69,7 +69,8 @@ final class KeybindingsEditor {
     let leader = routing.shortcutMap.configuredLeader?.shortcut
     guard let keymap = routing.shortcutState.keymap else { return nil }
     let list = KeybindingList(
-      keymap: keymap, registry: routing.registry, diagnostics: routing.diagnostics,
+      keymap: keymap, registry: routing.registry,
+      programs: configuration.current.config.terminal.programs, diagnostics: routing.diagnostics,
       conflicts: routing.conflictDiagnostics)
     return KeybindingEdits(
       list: list, keymap: keymap, defaults: .defaults, registry: routing.registry,

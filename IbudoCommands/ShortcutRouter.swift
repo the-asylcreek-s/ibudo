@@ -80,17 +80,17 @@ public enum ShortcutRouteEffect: Equatable, Sendable {
 public struct LeaderContinuation: Equatable, Sendable {
   public let key: String
   /// Set when this key completes a binding.
-  public let actionID: ActionID?
+  public let request: ActionRequest?
   /// Actions reached by pressing more keys after this one.
   public let followUpActionIDs: [ActionID]
   /// The keymap's name for the prefix this key opens, if it names one.
   public let groupName: String?
 
   public init(
-    key: String, actionID: ActionID?, followUpActionIDs: [ActionID], groupName: String? = nil
+    key: String, request: ActionRequest?, followUpActionIDs: [ActionID], groupName: String? = nil
   ) {
     self.key = key
-    self.actionID = actionID
+    self.request = request
     self.followUpActionIDs = followUpActionIDs
     self.groupName = groupName
   }
@@ -462,8 +462,8 @@ public struct ShortcutRouter: Sendable {
       let next = entered + [key]
       return LeaderContinuation(
         key: key,
-        actionID: map.leaderBinding(
-          for: LeaderSequence(keys: next), in: pendingState.activeContexts)?.request.id,
+        request: map.leaderBinding(
+          for: LeaderSequence(keys: next), in: pendingState.activeContexts)?.request,
         followUpActionIDs: longer
           .filter { $0.keys.count > next.count && $0.keys.starts(with: next) }
           .compactMap { map.leaderBinding(for: $0, in: pendingState.activeContexts)?.request.id },
