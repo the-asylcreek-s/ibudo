@@ -292,11 +292,6 @@ struct RightSidebarView: View {
   var workspaceActivityController: ActivityDiagnosticsPanelController?
   @State private var gitPanelSectionCache = GitPanelSectionProjectionCache()
 
-  private var gitDiffContext: GitFocusedRepoContext? {
-    guard case .resolved(let context) = gitState else { return nil }
-    return context
-  }
-
   var body: some View {
     ZStack {
       panelContent
@@ -327,7 +322,7 @@ struct RightSidebarView: View {
           GitPanelView(
             model: gitPanelSectionCache.model(state: gitState, transient: gitTransient),
             dispatch: dispatchGitAction,
-            diffContext: gitDiffContext,
+            diffContext: gitState.diffContext,
             diffProvider: gitSidebarDiffProvider,
             sourceComments: sourceComments,
             currentActionContext: currentActionContext,

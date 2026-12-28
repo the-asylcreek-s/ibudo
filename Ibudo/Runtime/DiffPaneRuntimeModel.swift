@@ -92,6 +92,8 @@ final class DiffPaneRuntimeModel: ObservableObject {
   var presentedCapturedSourceIdentity: CapturedDiffSourceIdentity?
   var presentedCapturedAcquisitionGeneration: Int?
   var capturedRefreshRequestID: GitRequestID?
+  /// The last read of a commit, branch or stash diff found no connection to its repository.
+  var missedCapturedSource = false
   private var stateObservation: DiffRendererRuntimeStateObservation?
   var hasLoaded = false
   var isClosed = false {

@@ -123,6 +123,7 @@ public struct FilePreviewPaneTextPresentation: Equatable {
 public struct FilePreviewPaneView: View {
   public let request: PaneContentRenderRequest
   public let state: FilePreviewPaneState
+  private let refreshFailed: Bool
   private let allowsViewerPaths: Bool
   private let downloadAvailable: Bool
   private let nativeSessionProvider: (PaneContentID) -> FilePreviewNativeSession
@@ -140,6 +141,8 @@ public struct FilePreviewPaneView: View {
   @State private var textPresentationMode = FilePreviewTextPresentationMode.source
   @State private var sourceCommentsPresentation: FilePreviewSourceCommentsPresentation?
   @State private var sourceCommentsContentID: String?
+  /// The text a new comment's lines were selected in.
+  @State private var sourceCommentsContent: FilePreviewTextContent?
   @State private var sourceCommentsTarget: TerminalContextTarget?
   @State private var sourceCommentsAnchorY: CGFloat?
   @State private var sourceFocusRequestNonce: UInt64 = 0
@@ -149,6 +152,7 @@ public struct FilePreviewPaneView: View {
     allowsViewerPaths: Bool = true,
     downloadAvailable: Bool = false,
     state: FilePreviewPaneState,
+    refreshFailed: Bool = false,
     composerProjection: WorkspaceTabComposerProjection? = nil,
     sourceCommentActions: FilePreviewSourceCommentActions = .unavailable,
     remoteCommentTarget: TerminalContextTarget? = nil,
@@ -169,6 +173,7 @@ public struct FilePreviewPaneView: View {
     self.allowsViewerPaths = allowsViewerPaths
     self.downloadAvailable = downloadAvailable
     self.state = state
+    self.refreshFailed = refreshFailed
     self.composerProjection = composerProjection
     self.sourceCommentActions = sourceCommentActions
     self.syntaxHighlight = syntaxHighlight
@@ -193,7 +198,7 @@ public struct FilePreviewPaneView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(Color.clear)
     .onChange(of: previewContentID) { _, _ in
-      closeSourceComments(restoreSourceFocus: false)
+      followReloadedSource()
     }
     .onChange(of: revealRequest) { _, request in
       // A line lives in the source text; rendered markdown has no lines to scroll to.
@@ -272,6 +277,20 @@ public struct FilePreviewPaneView: View {
         .help(path)
 
       Spacer(minLength: 0)
+
+      if refreshFailed {
+        Button {
+          dispatch(.refresh)
+        } label: {
+          Image(systemName: "exclamationmark.triangle")
+            .frame(width: IbudoTheme.scaled(20), height: IbudoTheme.scaled(20))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(IbudoTheme.warning)
+        .accessibilityLabel("Preview refresh failed")
+        .help("Preview refresh failed. Showing cached data. Retry")
+        .pointingHandCursor()
+      }
 
       HStack(spacing: 2) {
         if showsTextWrapToggle {
@@ -387,6 +406,7 @@ public struct FilePreviewPaneView: View {
         else { return }
         sourceCommentsTarget = remoteCommentTarget
         sourceCommentsContentID = previewContentID
+        sourceCommentsContent = content
         sourceCommentsPresentation = .entry(
           location: location,
           entry: FilePreviewSourceCommentEntry(
@@ -433,7 +453,6 @@ public struct FilePreviewPaneView: View {
     GeometryReader { geometry in
       if let currentLocation = eligibleSourceLocation,
         let sourceCommentsPresentation, sourceCommentsTarget == remoteCommentTarget,
-        sourceCommentsContentID == previewContentID,
         sourceCommentsPresentation.location.matchesSameFile(currentLocation)
       {
         Color.clear
@@ -466,8 +485,28 @@ public struct FilePreviewPaneView: View {
     }
   }
 
+  /// A reload keeps the open comment editor. A new comment moves with its lines; if those were
+  /// edited it keeps its old content ID, so the owner refuses it and the typed text stays.
+  private func followReloadedSource() {
+    guard case .ready(.text(let content)) = state, let location = eligibleSourceLocation,
+      let presentation = sourceCommentsPresentation, presentation.location.matchesSameFile(location)
+    else { return closeSourceComments(restoreSourceFocus: false) }
+    if case .entry(let location, let entry) = presentation {
+      guard let earlier = sourceCommentsContent,
+        let lineRange = content.lineRange(of: entry.lineRange, in: earlier)
+      else { return }
+      sourceCommentsContent = content
+      sourceCommentsPresentation = .entry(
+        location: location,
+        entry: FilePreviewSourceCommentEntry(
+          lineRange: lineRange, anchorY: entry.anchorY, selectedText: entry.selectedText))
+    }
+    sourceCommentsContentID = previewContentID
+  }
+
   private func closeSourceComments(restoreSourceFocus: Bool) {
     sourceCommentsPresentation = nil
+    sourceCommentsContent = nil
     sourceCommentsAnchorY = nil
     if restoreSourceFocus, eligibleSourceLocation != nil {
       sourceFocusRequestNonce &+= 1

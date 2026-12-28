@@ -112,6 +112,17 @@ extension GitFocusedRepoRuntimeModel {
       refreshFromUserAction()
     }
   }
+
+  /// An SSH session can end before the pane stops reporting its folder.
+  func keepsShownRepository(
+    after result: GitRepositoryResolution, for target: GitFocusedRepoTarget
+  ) -> Bool {
+    guard result.error?.focusedRepoUnavailableReason == .remoteGitUnavailable,
+      let shown = state.resolvedContext
+    else { return false }
+    return shown.sourcePaneContentID == target.sourcePaneContentID
+      && shown.repositoryID.endpoint == target.endpoint && shown.localCWD == target.localCWD
+  }
 }
 
 extension GitFocusedRepoContext {

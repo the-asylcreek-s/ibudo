@@ -3,6 +3,7 @@ import IbudoCore
 import IbudoDiffRuntime
 import IbudoServices
 import XCTest
+import os
 
 @testable import IbudoAppShell
 
@@ -72,6 +73,34 @@ final class CapturedDiffPaneRevalidationTests: XCTestCase {
     XCTAssertEqual(model.lastSafeDocument, document)
     XCTAssertEqual(model.generation, acceptedGeneration)
     XCTAssertEqual(model.requestID, request.requestID)
+  }
+
+  func testAReadyDiffOutlivesAnAutomaticRereadThatFails() async throws {
+    let harness = DiffPaneRuntimeHarness()
+    let isReachable = OSAllocatedUnfairLock(initialState: true)
+    let model = harness.makeModel(
+      repoRoot: "/captured/repo",
+      capturedSource: .commit(objectID: try GitObjectID(String(repeating: "c", count: 40))),
+      validateCapturedContext: { _ in isReachable.withLock { $0 } })
+    defer { model.cancel(); harness.cancelAll() }
+    model.load()
+    try await harness.waitForCapturedAcquisitionCount(1)
+    harness.completeNextCaptured(
+      with: harness.capturedSnapshot(generation: 1, paths: ["Retained.swift"]))
+    await harness.waitUntil { model.presentationState == .ready }
+    let identity = try XCTUnwrap(harness.sessionFactory.sessions.first?.renderedIdentities.last)
+
+    isReachable.withLock { $0 = false }
+    model.rereadCapturedSource()
+    await harness.waitUntil { model.capturedRefreshRequestID == nil }
+
+    XCTAssertEqual(model.presentationState, .ready)
+    XCTAssertNil(model.inlineFailure)
+    XCTAssertTrue(model.ownsPresentation(identity: identity))
+
+    isReachable.withLock { $0 = true }
+    model.readMissedCapturedSource()
+    try await harness.waitForCapturedAcquisitionCount(2)
   }
 
   func testSupersededRefreshCannotReplaceAcceptedPresentation() async throws {

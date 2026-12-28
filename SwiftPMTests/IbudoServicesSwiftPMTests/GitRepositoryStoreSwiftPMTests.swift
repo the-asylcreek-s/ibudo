@@ -385,6 +385,22 @@ struct GitRepositoryStoreSwiftPMTests {
   }
 
   @Test
+  func unreachableRemoteGitKeepsTheCurrentSnapshot() async throws {
+    let store = GitRepositoryStore(requestIDGenerator: TestRequestIDs(["good", "dropped"]).next)
+    let goodRequest = await store.beginRefresh(repoRoot: "/repo")
+    let good = await store.completeRefresh(
+      request: goodRequest, result: .success(Self.snapshot(root: "/repo", branch: "main")))
+
+    let droppedRequest = await store.beginRefresh(repoRoot: "/repo")
+    let dropped = GitErrorClassifier.remoteGitUnavailable(originalPath: "/repo")
+    let outcome = await store.completeRefresh(request: droppedRequest, result: .failure(dropped))
+
+    #expect(outcome.error?.code == .remoteGitUnavailable)
+    #expect(outcome.snapshot?.availability.state == .available)
+    #expect(outcome.snapshot?.workingTree == good.snapshot?.workingTree)
+  }
+
+  @Test
   func confirmedUnavailableSnapshotKeepsRemainingPendingOperationsAlignedWithModel() async throws {
     let clock = TestClock(Date(timeIntervalSince1970: 95))
     let store = GitRepositoryStore(

@@ -5,7 +5,9 @@ import SwiftUI
 
 struct CenterShellView: View {
   let composerModel: AppShellComposerModel?
-  let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
+  /// A value, not a closure: the copy SwiftUI is replacing on a Mac switch would read the next
+  /// Mac's panes and take their terminals from the copy on screen.
+  let surface: BonsplitWorkspaceTabSurface?
   let updateComposerDraft: (String) -> Void
   var removeComposerSourceComment: (WorkspaceTabID, ComposerSourceCommentID) -> Void = { _, _ in }
   var openComposerSourceComment: (WorkspaceTabID, ComposerSourceCommentID) -> Void = { _, _ in }
@@ -24,7 +26,7 @@ struct CenterShellView: View {
   var body: some View {
     ZStack(alignment: .bottom) {
       PaneCanvasView(
-        surface: currentBonsplitSurface(),
+        surface: surface,
         composerReservedHeight: visibleComposerModel?.drawerHeight ?? 0
       )
       .frame(maxWidth: .infinity, maxHeight: .infinity)
