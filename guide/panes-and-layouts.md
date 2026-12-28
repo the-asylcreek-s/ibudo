@@ -28,6 +28,32 @@ You can also **drag a pane tab** to reorder panes inside a slot, move a pane int
 
 ---
 
+## Programs
+
+A program is a named command you open often, such as Lazygit, Codex or a dev server. Add one in **Settings → Programs**, or in `~/.config/ibudo/config.toml`:
+
+```toml
+[terminal.programs.lazygit]
+name = "Lazygit"            # required
+command = "lazygit"         # required, one line
+folder = "~/Documents/site" # optional; without it, the focused pane's folder
+open_in = "split_right"     # optional: pane (default), split_right, split_down or tab
+close_on_quit = true        # optional, true by default
+```
+
+Type its name in the Command Palette (`⌘K`) and press `↩`. Press `⌘K` on its row to open it somewhere else this once. To give it a keybinding, add `program.open` to `keymap.jsonc`. `place` is optional:
+
+```jsonc
+"<leader> r g": ["program.open", { "program": "lazygit" }],
+"<leader> r t": ["program.open", { "program": "lazygit", "place": "tab" }]
+```
+
+ibùdó opens a shell and types the command at its prompt. If you type first, the command is not sent. When the command succeeds, its pane closes unless `close_on_quit` is off. When it fails, or you stop it with `⌃C`, the shell stays so you can read what happened. The command is never run again on its own: a restored pane, or one reopened after the terminal server restarts, is a plain shell.
+
+In another Mac's workspace you see that Mac's programs, and you edit them on that Mac. If none show, update ibùdó there.
+
+---
+
 ## Pane types
 
 ### Terminal panes
