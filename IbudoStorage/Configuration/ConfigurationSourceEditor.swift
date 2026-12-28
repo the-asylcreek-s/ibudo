@@ -32,6 +32,9 @@ public enum ConfigurationSourceEditError: Error, LocalizedError, Equatable {
   case notWritable(URL)
   case fileAlreadyExists
 
+  public static let programFolderNotAbsolute = Self.invalidValueMessage(
+    "Use a full folder path, or one that starts with ~/.")
+
   public var errorDescription: String? {
     switch self {
     case .missingFile: "The source file is missing. Create the selected default file explicitly."
@@ -238,7 +241,7 @@ public struct ConfigurationSourceEditor {
       throw refuse("Line breaks, control characters and ''' cannot be saved.")
     }
     if let folder = program.folder, folder != "~", !folder.hasPrefix("~/"), !folder.hasPrefix("/") {
-      throw refuse("Use a full folder path, or one that starts with ~/.")
+      throw ConfigurationSourceEditError.programFolderNotAbsolute
     }
   }
 

@@ -262,6 +262,7 @@ private struct ProgramEditorRow: View {
   let done: () -> Void
   let remove: () -> Void
   @FocusState private var focused: Field?
+  @State private var removeIsHovered = false
 
   private enum Field { case name, command, folder }
 
@@ -274,23 +275,18 @@ private struct ProgramEditorRow: View {
       }
       .buttonStyle(.plain)
       fields
-      if draft.isIncomplete {
-        SettingsHelpText("It is saved once it has a name and a command.")
-      }
-      if let error = draft.error {
+      if let error = draft.error, !folderIsRefused {
         HStack(alignment: .firstTextBaseline) {
           SettingsHelpText(error, color: IbudoTheme.error).textSelection(.enabled)
           Spacer()
           if draft.program != draft.saved {
-            Button("Reload and retry") { draft.reloadAndRetry() }
+            Button(action: draft.reloadAndRetry) {
+              Text("Reload and retry").font(IbudoTheme.swiftUIFont(size: 11))
+            }
           }
         }
       }
-      HStack {
-        Spacer()
-        Button("Remove", action: remove).accessibilityIdentifier("programs.remove")
-        Button("Done", action: done).accessibilityIdentifier("programs.done")
-      }
+      buttons
     }
     .font(IbudoTheme.swiftUIFont(size: 12))
     .padding(.vertical, IbudoTheme.scaledExtra(4))
@@ -300,6 +296,29 @@ private struct ProgramEditorRow: View {
       if new != nil { draft.beginEditing() }
     }
     .onExitCommand { draft.revert() }
+  }
+
+  private var folderIsRefused: Bool {
+    draft.error == ConfigurationSourceEditError.programFolderNotAbsolute.localizedDescription
+  }
+
+  /// Only Done has a background, so the two do not read as equal choices.
+  private var buttons: some View {
+    HStack(spacing: IbudoTheme.scaled(14)) {
+      Spacer()
+      Button(action: remove) {
+        Text(draft.isIncomplete ? "Cancel" : "Remove")
+          .foregroundStyle(removeIsHovered ? IbudoTheme.foreground : IbudoTheme.secondaryText)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .onHover { removeIsHovered = $0 }
+      .accessibilityIdentifier("programs.remove")
+      Button(action: done) {
+        Text("Done").font(IbudoTheme.swiftUIFont(size: 12))
+      }
+      .accessibilityIdentifier("programs.done")
+    }
   }
 
   /// A cleared name keeps the old title until another one is typed.
@@ -318,9 +337,10 @@ private struct ProgramEditorRow: View {
         "Command", field: .command, value: \.command,
         placeholder: "What you would type in a terminal")
       textRow(
-        "Folder", field: .folder, value: \.folderText, placeholder: "The focused pane's folder")
+        "Folder", field: .folder, value: \.folderText, placeholder: "The focused pane's folder",
+        refusal: folderIsRefused ? draft.error : nil)
       GridRow {
-        Text("Opens in")
+        Text("Opens in").fixedSize()
         IbudoPopUpButton(
           selection: draft.program.openIn.rawValue,
           options: TerminalProgram.Place.allCases.map { .option($0.rawValue, title: $0.title) },
@@ -334,46 +354,55 @@ private struct ProgramEditorRow: View {
         .fixedSize()
       }
       GridRow {
-        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-        Toggle(
-          isOn: Binding(
-            get: { draft.program.closeOnQuit },
-            set: { value in
-              draft.edit { $0.closeOnQuit = value }
-              draft.commit()
-            })
-        ) {
-          VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
-            Text("Close the pane when it quits")
-            SettingsHelpText("It stays open if the program ends with an error.")
-              .fixedSize(horizontal: false, vertical: true)
+        Text("On quit").fixedSize()
+        HStack(alignment: .firstTextBaseline, spacing: IbudoTheme.scaled(10)) {
+          IbudoPopUpButton(
+            selection: draft.program.closeOnQuit,
+            options: [
+              .option(true, title: "Close the Pane"), .option(false, title: "Keep the Pane"),
+            ],
+            sizesToSelection: true, accessibilityLabel: "On quit",
+            accessibilityIdentifier: "programs.closeOnQuit"
+          ) { value in
+            draft.edit { $0.closeOnQuit = value }
+            draft.commit()
           }
+          if draft.program.closeOnQuit { SettingsHelpText("Stays open after an error.") }
         }
-        .toggleStyle(.checkbox)
-        .accessibilityIdentifier("programs.closeOnQuit")
+        .fixedSize()
+      }
+      if draft.isIncomplete {
+        GridRow {
+          Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+          SettingsHelpText("It is saved once it has a name and a command.")
+        }
       }
     }
   }
 
   private func textRow(
     _ label: String, field: Field, value: WritableKeyPath<TerminalProgram, String>,
-    placeholder: String = ""
+    placeholder: String = "", refusal: String? = nil
   ) -> some View {
     GridRow {
-      Text(label)
-      TextField(
-        label,
-        text: Binding(
-          get: { draft.program[keyPath: value] },
-          set: { text in draft.edit { $0[keyPath: value] = text } }),
-        prompt: Text(placeholder)
-      )
-      .labelsHidden().textFieldStyle(.roundedBorder)
-      // Grid offers each column half the row; the minimum keeps the fields wider than the labels.
-      .frame(minWidth: IbudoTheme.scaled(300), maxWidth: IbudoTheme.scaled(360))
-      .focused($focused, equals: field)
-      .onSubmit { draft.commit() }
-      .accessibilityIdentifier("programs.\(label.lowercased())")
+      Text(label).fixedSize()
+      VStack(alignment: .leading, spacing: IbudoTheme.scaled(4)) {
+        TextField(
+          label,
+          text: Binding(
+            get: { draft.program[keyPath: value] },
+            set: { text in draft.edit { $0[keyPath: value] = text } }),
+          prompt: Text(placeholder)
+        )
+        .labelsHidden().textFieldStyle(.roundedBorder)
+        .frame(width: IbudoTheme.scaled(300))
+        .focused($focused, equals: field)
+        .onSubmit { draft.commit() }
+        .accessibilityIdentifier("programs.\(label.lowercased())")
+        if let refusal {
+          SettingsHelpText(refusal, color: IbudoTheme.error).textSelection(.enabled).fixedSize()
+        }
+      }
     }
   }
 }
