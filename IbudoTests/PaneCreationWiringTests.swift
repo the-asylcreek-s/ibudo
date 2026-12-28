@@ -100,6 +100,39 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertTrue(stream.holdsFocus(created))
   }
 
+  func testViewerProgramOpensWhereTheOwnersListSays() async throws {
+    let stream = try await startViewerStream(programs: [
+      TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit", openIn: .splitRight)
+    ])
+    defer { stream.graph.retire() }
+    let channel = RecordingCommandChannel.attach(
+      to: try XCTUnwrap(stream.graph.sessionWriter.sessionCommands))
+    let created = try StreamFixtures.split(stream.peer, tab: "tab-a")
+    channel.createdPaneID = created.rawValue
+    let request = ActionRequest(id: "program.open", payload: ["program": .string("lazygit")])
+
+    let creating = Task { @MainActor in try await stream.graph.dispatchAsync(request) }
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(
+      channel.sent,
+      [
+        .init(
+          operation: "pane.create",
+          arguments: [
+            "workspaceTabID": "tab-a", "sourcePaneID": "pane-a", "placement": "splitRight",
+            "kind": "terminal", "program": "lazygit",
+          ])
+      ])
+    try await stream.sendPeerChange()
+    let result = try await creating.value
+
+    XCTAssertEqual(
+      result,
+      .succeeded(
+        ActionDispatchReceipt(
+          actionID: "program.open", details: ["pane_id": .string(created.rawValue)])))
+  }
+
   func testViewerTerminalInAFolderSendsTheFolderToTheOwner() async throws {
     let stream = try await startViewerStream()
     defer { stream.graph.retire() }

@@ -41,6 +41,8 @@ The schema checks the static file contract. Ibudo still checks shortcut syntax, 
 
 This is a small example. Use an action string when no required payload is needed. For parameterized actions, start with `["", {}]` and request completion inside the first string, then inside the payload object. `null` disables the shortcut in that context.
 
+`program.open` needs `program`, the id of a `[terminal.programs.<id>]` section in `config.toml`. Its optional `place` is `pane`, `split_right`, `split_down` or `tab`.
+
 ## Layering over the defaults
 
 - A binding with the same shortcut (or leader sequence) in the same context replaces the default.

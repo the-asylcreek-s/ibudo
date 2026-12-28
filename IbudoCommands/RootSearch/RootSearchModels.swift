@@ -41,6 +41,7 @@ public struct RootSearchQuery: Equatable, Sendable, ExpressibleByStringLiteral {
 public enum RootSearchResultKind: Equatable, Sendable {
   case action
   case snippet
+  case program
   case file
   case ssh
   case pane
@@ -62,6 +63,8 @@ public enum RootSearchResultKind: Equatable, Sendable {
       "Command"
     case .snippet:
       "Snippet"
+    case .program:
+      "Program"
     case .file:
       "File"
     case .ssh:

@@ -50,6 +50,37 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(graph.ownerLastPaneExit, .newTerminal)
   }
 
+  func testViewedProgramsFollowTheOwnersList() async throws {
+    let lazygit = TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit")
+    let codex = TerminalProgram(id: "codex", name: "Codex", command: "codex")
+    let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
+    await owner.publishTerminalPolicy("new_terminal", programs: [lazygit])
+    let graph = try makeGraph(await load(owner))
+    defer { graph.retire() }
+    XCTAssertEqual(graph.ownerPrograms, [lazygit])
+    try await wait("policy observation") { await owner.terminalPolicyWaits >= 1 }
+
+    await owner.publishTerminalPolicy("new_terminal", programs: [codex, lazygit])
+
+    try await wait("the owner's new list") { graph.ownerPrograms == [codex, lazygit] }
+  }
+
+  func testServersWithoutProgramsAskForAnUpdateBeforeOpeningOne() async throws {
+    let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
+    let graph = try makeGraph(await load(owner))
+    defer { graph.retire() }
+    graph.isDisplayed = true
+
+    let availability = ActionDispatcher(registry: graph.actionRegistry).availability(
+      ActionRequest(id: "program.open", payload: ["program": .string("lazygit")]),
+      context: graph.actionContext())
+
+    guard case .unavailable(let refusal) = availability else {
+      return XCTFail("\(availability)")
+    }
+    XCTAssertEqual(refusal.diagnosticCode, "remote_workspace_update_required")
+  }
+
   func testServersWithoutThePolicyDomainKeepTheHandshakeValue() async throws {
     let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
     let graph = try makeGraph(await load(owner))

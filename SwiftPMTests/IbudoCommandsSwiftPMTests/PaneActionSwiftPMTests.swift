@@ -22,6 +22,43 @@ struct PaneActionSwiftPMTests {
       .unavailable(unavailableRuntime))
   }
 
+  @Test @MainActor
+  func programOpenUsesTheProgramsPlaceUnlessTheRequestNamesOne() async throws {
+    let opened = OpenedPlaces()
+    let program = TerminalProgram(
+      id: "lazygit", name: "Lazygit", command: "lazygit", openIn: .splitRight)
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        shellActions: .unavailable,
+        workspaceTabActions: WorkspaceTabActionHandlers(
+          create: testPaneUnavailableHandler, select: testPaneUnavailableHandler,
+          rename: testPaneUnavailableHandler, close: testPaneUnavailableHandler,
+          createAsync: opened.handler("tab"),
+          toggleSnippetsSidebarAvailability: { _, _ in .available },
+          toggleSnippetsSidebar: testPaneUnavailableHandler,
+          toggleFilesSidebarAvailability: { _, _ in .available },
+          toggleFilesSidebar: testPaneUnavailableHandler,
+          toggleGitSidebarAvailability: { _, _ in .available },
+          toggleGitSidebar: testPaneUnavailableHandler),
+        paneActions: paneActionHandlers(splitRightAsync: opened.handler("split_right")),
+        programs: { [program] }))
+    func open(_ payload: [String: ActionPayload]) async throws -> ActionDispatchResult {
+      try await dispatcher.dispatchAsync(
+        ActionRequest(id: "program.open", payload: payload), context: ActionContextSnapshot())
+    }
+
+    _ = try await open(["program": .string("lazygit")])
+    _ = try await open(["program": .string("lazygit"), "place": .string("tab")])
+    let unknown = try await open(["program": .string("htop")])
+
+    #expect(opened.places == ["split_right", "tab"])
+    guard case .unavailable(let refusal) = unknown else {
+      Issue.record("Expected a refusal, got \(unknown)")
+      return
+    }
+    #expect(refusal.diagnosticCode == "program_not_found")
+  }
+
   @Test
   func workspaceTabGotoRequiresNumericIndexPayload() throws {
     let registry = try ActionRegistry.builtIns(paneActions: .unavailable)
@@ -128,7 +165,20 @@ final class PaneActionExecutionProbe: @unchecked Sendable {
   }
 }
 
+@MainActor
+private final class OpenedPlaces {
+  var places: [String] = []
+
+  func handler(_ place: String) -> AsyncActionHandler {
+    { request, _, _, _ in
+      self.places.append(place)
+      return .succeeded(ActionDispatchReceipt(actionID: request.id))
+    }
+  }
+}
+
 private func paneActionHandlers(
+  splitRightAsync: AsyncActionHandler? = nil,
   splitRight: @escaping ActionHandler = testPaneUnavailableHandler,
   splitDown: @escaping ActionHandler = testPaneUnavailableHandler,
   close: @escaping ActionHandler = testPaneUnavailableHandler,
@@ -156,6 +206,7 @@ private func paneActionHandlers(
   PaneActionHandlers(
     splitRightAvailability: { _, _ in .available },
     splitRight: splitRight,
+    splitRightAsync: splitRightAsync,
     splitDownAvailability: { _, _ in .available },
     splitDown: splitDown,
     closeAvailability: { _, _ in .available },
