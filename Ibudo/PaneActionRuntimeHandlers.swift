@@ -626,10 +626,13 @@ extension PaneActionHandlers {
     _ runtime: PaneActionRuntimeContext
   ) -> ActionHandler {
     tracedPaneHandler(runtime, spanName: "pane.operation.toggle_maximize") {
-      _, target, runtime, _, _ in
+      _, target, runtime, context, _ in
       dispatchToggleMaximize(
         target: target,
+        context: context,
         store: runtime.store(),
+        arrangement: runtime.arrangement,
+        claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
         surfaceForTab: runtime.surfaceForTab
       )
     }

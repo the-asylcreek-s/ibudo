@@ -46,6 +46,7 @@ extension WorkspaceTabStore {
       )
       syncLayoutSelectionToFocusedPane(in: &tabs[index], now: now)
     }
+    tabs[index].syncMaximizedPaneToFocus()
     tabs[index].updatedAt = now
     recordFocusTransition(
       from: previousFocusedPaneID,
@@ -103,6 +104,7 @@ extension WorkspaceTabStore {
     )
     if case .focused = result {
       syncLayoutSelectionToFocusedPane(in: &tabs[index], now: now)
+      tabs[index].syncMaximizedPaneToFocus()
       tabs[index].updatedAt = now
       recordFocusTransition(from: previousFocusedPaneID, to: paneID, in: tabs[index], at: now)
     } else if case .notFound = result {
