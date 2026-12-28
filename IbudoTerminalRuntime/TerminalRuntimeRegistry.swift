@@ -70,6 +70,7 @@ public final class TerminalRuntimeRegistry {
   }
   internal var pendingFocusIntent: PendingFocusIntent?
   public private(set) weak var mainWindow: NSWindow?
+  public let popup = PanePopupMark()
   internal var focusRealizedHandler: (@MainActor (PaneContentID, String) -> Void)?
   internal var paneFocusedHandler: (@MainActor (PaneContentID) -> Void)?
   internal var observedFocusHandler: (@MainActor (PaneContentID) -> Void)?
@@ -393,6 +394,14 @@ public final class TerminalRuntimeRegistry {
     intendedWindowID: String? = nil,
     recordsLifecycleDiagnostics: Bool = true
   ) -> Bool {
+    // The popup owns this pane's keyboard, so selecting its slot only takes it from the main window.
+    if paneContentID == popup.paneID {
+      pendingFocusIntent = nil
+      blurFocusedPaneContent(replacingWith: paneContentID)
+      mainWindow?.makeFirstResponder(nil)
+      return true
+    }
+
     let pane = paneContentID.rawValue.prefix(8)
     guard isLive(paneContentID) else {
       let keepsIntent = entries[paneContentID] == nil && adapter is TerminalFocusRealizingAdapter
@@ -500,6 +509,16 @@ public final class TerminalRuntimeRegistry {
       return
     }
     focusRealizedHandler?(paneContentID, String(window.windowNumber))
+  }
+
+  public func popupHasKeyboard(_ paneContentID: PaneContentID) -> Bool {
+    popup.paneID == paneContentID && hostViews[paneContentID]?.window?.isKeyWindow == true
+  }
+
+  /// Set while the popup has the keyboard: what the user opens from there is shown in the app.
+  public var showFromPopup: (@MainActor (PaneContentID) -> Void)? {
+    guard let paneID = popup.paneID, popupHasKeyboard(paneID) else { return nil }
+    return popup.show
   }
 
   public func cancelPendingFocus() {

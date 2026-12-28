@@ -354,6 +354,14 @@
                       "description" : "Maximize or Restore Pane"
                     },
                     {
+                      "const" : "popup.open",
+                      "description" : "Open in Popup"
+                    },
+                    {
+                      "const" : "popup.put_back",
+                      "description" : "Put Back Popup"
+                    },
+                    {
                       "const" : "program.edit",
                       "description" : "Edit Programs…"
                     },
@@ -4678,6 +4686,60 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "popup.open"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "popup.put_back"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "program.edit"
                           }
                         ],
@@ -7298,6 +7360,14 @@
                         {
                           "const" : "pane.toggle_maximize",
                           "description" : "Maximize or Restore Pane"
+                        },
+                        {
+                          "const" : "popup.open",
+                          "description" : "Open in Popup"
+                        },
+                        {
+                          "const" : "popup.put_back",
+                          "description" : "Put Back Popup"
                         },
                         {
                           "const" : "program.edit",

@@ -107,6 +107,26 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(stream.adapter.destroyedPaneContentIDs, [Self.sshPane])
   }
 
+  func testHidingTheGraphKeepsTheSSHViewerOfThePopupPane() async throws {
+    let (stream, resource) = try await startSSHWorkspaceStream()
+    let graph = stream.graph
+    defer { graph.retire() }
+    let registry = graph.terminalRuntimeRegistry
+    select(Self.sshWorkspace, on: graph)
+    await stream.owner.publishSSH(state: "connected", milestones: [])
+    try await eventually { registry.managedSSHResource(for: Self.sshPane) == resource }
+    select("base", on: graph)
+    registry.popup.paneID = Self.sshPane
+
+    graph.isDisplayed = false
+
+    XCTAssertEqual(registry.managedSSHResource(for: Self.sshPane), resource)
+    XCTAssertEqual(stream.adapter.destroyedPaneContentIDs, [])
+    registry.popup.paneID = nil
+    graph.refreshManagedSSHViewers()
+    XCTAssertEqual(stream.adapter.destroyedPaneContentIDs, [Self.sshPane])
+  }
+
   /// A failed surface drops its managed binding but keeps its entry; hiding must still destroy it,
   /// or the next show would reuse the dead viewer instead of preparing a fresh one.
   func testHidingTheGraphDestroysAFailedSSHViewer() async throws {

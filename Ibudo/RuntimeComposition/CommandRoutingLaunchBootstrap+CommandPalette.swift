@@ -26,6 +26,7 @@ struct RuntimeLaunchShellActionInputs {
   var openSettings: @MainActor @Sendable () -> Void = {}
   var addServer: (@MainActor @Sendable () -> Void)?
   var editPrograms: (@MainActor @Sendable (String?) -> Void)?
+  var panePopup: (@MainActor @Sendable () -> PanePopupController?)?
   var showUsageReport: (@MainActor @Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
   var setServerEnabledAvailability: ActionAvailabilityEvaluator?
   var setServerEnabled: AsyncActionHandler?
@@ -147,8 +148,26 @@ extension CommandRoutingLaunchBootstrap {
           runOnMainActor { editPrograms(program) }
           return .succeeded(ActionDispatchReceipt(actionID: "program.edit"))
         }
-      }
+      },
+      panePopup: inputs.panePopup.map(panePopupActions)
     )
+  }
+
+  private nonisolated static func panePopupActions(
+    _ popup: @escaping @MainActor @Sendable () -> PanePopupController?
+  ) -> PanePopupActionHandlers {
+    PanePopupActionHandlers(
+      canOpen: {
+        Thread.isMainThread && MainActor.assumeIsolated { popup()?.openablePaneID != nil }
+      },
+      open: {
+        runOnMainActor {
+          guard let controller = popup(), let paneID = controller.openablePaneID else { return }
+          controller.open(paneID)
+        }
+      },
+      canPutBack: { Thread.isMainThread && MainActor.assumeIsolated { popup()?.paneID != nil } },
+      putBack: { runOnMainActor { popup()?.putBack() } })
   }
 
   private nonisolated static func openCommandPalette(
@@ -419,13 +438,14 @@ extension CommandRoutingLaunchBootstrap {
           request.id.rawValue == "settings.open"
             || request.id.rawValue == "servers.add"
             || request.id.rawValue == "program.edit"
+            || request.id.rawValue == "popup.open"
             || request.id.rawValue == "ssh.upload_files"
             || request.id.rawValue == GitBranchActionID.openRenameCurrentBranchModal.rawValue
             || request.id.rawValue
               == GitBranchActionID.openCheckoutRemoteBranchModal.rawValue
         },
         focusCoordinator: inputs.focusTransitionCoordinator,
-        currentFocusWindow: { NSApplication.shared.keyWindow ?? NSApplication.shared.mainWindow },
+        currentFocusWindow: { NSApplication.shared.keyWindowExceptPopup ?? NSApp.mainWindow },
         focusTraceRecorder: inputs.focusTraceRecorder,
         presentSuccessfulResult: { result in
           guard case .succeeded(let receipt) = result else { return }

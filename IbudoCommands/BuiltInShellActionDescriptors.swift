@@ -142,4 +142,34 @@ extension BuiltInActions {
       .unavailable(ActionUnavailable(reason: reason, diagnosticCode: diagnosticCode))
     }
   }
+
+  static func panePopupDescriptors(_ popup: PanePopupActionHandlers?) -> [ActionDescriptor] {
+    [
+      panePopupDescriptor(
+        id: "popup.open", title: "Open in Popup",
+        unavailable: ActionUnavailable(
+          reason: "Select a terminal pane to open in a popup.",
+          diagnosticCode: "popup_needs_terminal_pane"),
+        canRun: popup?.canOpen, run: popup?.open),
+      panePopupDescriptor(
+        id: "popup.put_back", title: "Put Back Popup",
+        unavailable: ActionUnavailable(
+          reason: "No pane is in a popup.", diagnosticCode: "popup_not_open"),
+        canRun: popup?.canPutBack, run: popup?.putBack),
+    ]
+  }
+
+  private static func panePopupDescriptor(
+    id: ActionID, title: String, unavailable: ActionUnavailable,
+    canRun: (@Sendable () -> Bool)?, run: (@Sendable () -> Void)?
+  ) -> ActionDescriptor {
+    descriptor(
+      id: id, title: title, category: .terminal, context: .workspace,
+      availability: { _, _ in canRun?() == true ? .available : .unavailable(unavailable) },
+      handler: { _, _, _ in
+        guard let run else { return .unavailable(unavailable) }
+        run()
+        return .succeeded(ActionDispatchReceipt(actionID: id))
+      })
+  }
 }

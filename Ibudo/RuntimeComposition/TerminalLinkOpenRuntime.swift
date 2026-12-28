@@ -262,7 +262,9 @@ extension IbudoRuntime {
         self?.filePreviewRuntimeStore.requestReveal(line: line, in: paneID)
       },
       focus: { [weak self] paneID, tabID in
-        guard let self, let context = actionContext(tabID: tabID) else { return }
+        guard let self else { return }
+        if let show = terminalRuntimeRegistry.showFromPopup { return show(paneID) }
+        guard let context = actionContext(tabID: tabID) else { return }
         _ = focusPaneKeyboardOwner(
           paneID, tabID: tabID, context: context, reason: .paneFocusAction,
           scheduleFileWatchReconcile: false)
@@ -314,6 +316,10 @@ extension IbudoRuntime {
   /// The click keeps the focus while this window shows the tab and the keyboard stays on the pane
   /// it was on. A pane arriving on the stream does not move the keyboard.
   func terminalLinkFocusGuard(in tabID: WorkspaceTabID) -> TerminalLinkOpener.FocusGuard {
+    // A click in the popup is followed for as long as the popup keeps the keyboard.
+    if terminalRuntimeRegistry.showFromPopup != nil {
+      return { [weak self] in self?.terminalRuntimeRegistry.showFromPopup != nil }
+    }
     let keyboardOwner = paneKeyboardOwner(in: tabID)
     return { [weak self] in
       guard let self else { return false }
@@ -338,8 +344,10 @@ extension ForwardedWorkspaceGraph {
         self?.files.previews.requestReveal(line: line, in: paneID)
       },
       focus: { [weak self] paneID, tabID in
+        guard let self else { return }
+        if let show = terminalRuntimeRegistry.showFromPopup { return show(paneID) }
         // Every claim ends the focus guard of a later click still waiting for its reply.
-        guard let self, !paneHasKeyboardFocus(paneID, in: tabID) else { return }
+        guard !paneHasKeyboardFocus(paneID, in: tabID) else { return }
         _ = claimFocus(paneID, in: tabID)
       },
       claimReveal: { [weak self] in self?.files.tree.store.claimReveal() ?? { false } },
@@ -388,6 +396,9 @@ extension ForwardedWorkspaceGraph {
   /// The click keeps the focus while this graph is shown on the same workspace and tab and no
   /// focus claim was made since.
   func terminalLinkFocusGuard(in tabID: WorkspaceTabID) -> TerminalLinkOpener.FocusGuard {
+    if terminalRuntimeRegistry.showFromPopup != nil {
+      return { [weak self] in self?.terminalRuntimeRegistry.showFromPopup != nil }
+    }
     let workspaceID = workspaceStore.selectedWorkspaceID
     let focusRevision = focusRevision
     return { [weak self] in

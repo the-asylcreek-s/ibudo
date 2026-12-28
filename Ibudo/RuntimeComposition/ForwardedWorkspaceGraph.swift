@@ -328,7 +328,10 @@ final class ForwardedWorkspaceGraph {
     bindForwardedPasteLoading()
     terminalRuntimeRegistry.bindForwardedPaste(
       client: serviceClient, identity: handshake.cursor.identity, methods: Set(handshake.info.methods),
-      isDisplayed: { [weak self] in self?.isDisplayed == true },
+      // Only a pane on screen can be pasted into: a displayed graph's, or the popup's.
+      isDisplayed: { [weak self] in
+        self?.isDisplayed == true || self?.terminalRuntimeRegistry.popup.paneID != nil
+      },
       isCurrent: { [weak self] pane in
         guard let self, servicesAvailable,
           let tabStore = workspaceStore.workspace(containingPaneContentID: pane)?.tabStore
@@ -797,27 +800,42 @@ final class ForwardedWorkspaceGraph {
     }
   }
 
+  /// Whether the pane can be on screen: its graph is, or it is in the popup.
+  func views(_ paneID: PaneContentID) -> Bool {
+    isDisplayed || terminalRuntimeRegistry.popup.paneID == paneID
+  }
+
   /// A viewer with a paste still running stays until it ends, while the server is reachable. The
-  /// owner's connections stay observed that long, so a dropped one still ends the paste.
+  /// owner's connections stay observed that long, so a dropped one still ends the paste. The
+  /// popup's viewer stays, and keeps its screen through a drop.
   func releaseHiddenSSHViewers() {
     // A shown graph keeps its viewers, and so their screens, through a drop.
     let keepsViewers = isDisplayed && suspended && !retired && !sessionWriter.hidesContent
     var pasting = false
+    var popupPane: PaneContentRecord?
     for pane in workspaceStore.workspaces.flatMap({ $0.tabStore.tabs }).flatMap(\.paneContents)
-    where pane.kind == .sshTerminal && terminalRuntimeRegistry.hasLiveEntry(pane.id) {
-      if keepsViewers {
+    where pane.kind == .sshTerminal {
+      let inPopup =
+        !retired && !sessionWriter.hidesContent
+        && terminalRuntimeRegistry.popup.paneID == pane.id
+      if inPopup { popupPane = pane }
+      guard terminalRuntimeRegistry.hasLiveEntry(pane.id) else { continue }
+      if keepsViewers || (inPopup && !servicesAvailable) {
         // The paste must not arrive after the reconnect.
         terminalRuntimeRegistry.cancelImagePaste(for: pane.id)
       } else if servicesAvailable && terminalRuntimeRegistry.isImagePasteLoading(for: pane.id) {
         pasting = true
-      } else {
+      } else if !inPopup {
         terminalRuntimeRegistry.destroy(pane.id)
       }
     }
-    if !pasting { terminalBootstrap.managedSSHRuntime?.cancelPreparations() }
+    if !pasting {
+      terminalBootstrap.managedSSHRuntime?.cancelPreparations()
+      if let popupPane { terminalBootstrap.managedSSHRuntime?.prepare(popupPane) }
+    }
   }
 
-  private func forwardedPane(
+  func forwardedPane(
     hasStrip: Bool = true, content: @escaping () -> AnyView
   ) -> AnyView {
     AnyView(

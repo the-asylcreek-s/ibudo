@@ -44,6 +44,25 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(decision(firstResponder: NSTextView()), .appKitPassthrough)
   }
 
+  func testAKeyInThePopupDoesNotRunItsBindingOnTheMainWindow() throws {
+    let counter = DispatchCounter()
+    let runtime = try runtimeWithCountingAction(
+      actionID: "test.background", shortcut: Shortcut("cmd-t"), context: .workspace,
+      counter: counter)
+    defer { CommandRoutingLaunchBootstrap.resetForTesting() }
+    let popup = PanePopupPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100))
+    let event = keyEvent(
+      characters: "t", modifierFlags: .command, keyCode: 17, windowNumber: popup.windowNumber)
+
+    let consumed = CommandRoutingLaunchBootstrap.dispatchNativeKeyEquivalent(
+      event: event, keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-t"), isTextInput: false),
+      runtime: runtime,
+      routeContext: AppShellRouteContextProvider.freshRouteContext(for: event))
+
+    XCTAssertTrue(consumed)
+    XCTAssertEqual(counter.count, 0)
+  }
+
   /// The route used while another Mac's workspace is shown.
   func testTerminalShortcutsStayOffWhileAPanelHasTheKeyboard() {
     let previousCoordinator = AppShellRouteContextProvider.focusTransitionCoordinator

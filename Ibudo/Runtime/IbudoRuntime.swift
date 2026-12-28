@@ -37,6 +37,7 @@ final class IbudoRuntime {
   var uploadPickerCoordinator: UploadPickerCoordinator?
   var imagePasteActivityPanels: [String: ActivityDiagnosticsPanelController] = [:]
   lazy var activityDiagnostics = makeActivityDiagnosticsOwner()
+  private(set) lazy var panePopup = PanePopupController(runtime: self)
   var readStorageDiagnostics: (@Sendable () async throws -> DatabaseDiagnosticsReport)?
   var diagnosticsWriter: RuntimeTraceFileWriter?
   var settingsConfiguration: AppConfigurationOwner?

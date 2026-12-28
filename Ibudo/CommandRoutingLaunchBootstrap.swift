@@ -298,6 +298,7 @@ enum CommandRoutingLaunchBootstrap {
       firstResponderHasMarkedText: routeContext.firstResponderHasMarkedText,
       paneKeyboardFocused: routeContext.paneKeyboardFocused,
       terminalFocused: routeContext.terminalFocused,
+      popupFocused: routeContext.popupFocused,
       actionContext: actionContext
     )
 

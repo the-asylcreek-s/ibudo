@@ -143,7 +143,7 @@ final class GitBranchInputModalCoordinator: NSObject {
       return .invalidated
     }
     guard
-      let parentWindow = parentWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+      let parentWindow = parentWindow ?? NSApp.keyWindowExceptPopup ?? NSApp.mainWindow
         ?? NSApp.windows.first(where: \.isVisible)
     else {
       focusCompletion?()

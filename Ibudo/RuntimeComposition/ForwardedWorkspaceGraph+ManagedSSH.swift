@@ -70,9 +70,11 @@ extension ForwardedWorkspaceGraph {
         }
       },
       didPrepare: { [weak self] paneID in
-        guard let self, isDisplayed else { return }
+        guard let self, views(paneID) else { return }
         terminalBootstrap.repairPreparedTerminalHost(paneID)
-        if workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID == paneID {
+        if isDisplayed,
+          workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID == paneID
+        {
           terminalRuntimeRegistry.focus(paneID)
         }
       }, didConnect: { [weak self] in self?.panels.refreshProfiles() },
@@ -81,7 +83,10 @@ extension ForwardedWorkspaceGraph {
         bootstrap?.managedSSHConfiguration()
       },
       supportsClose: handshake.info.methods.contains("ssh.close"),
-      isActive: { [weak self] in self?.isDisplayed == true && self?.servicesAvailable == true })
+      isActive: { [weak self] in
+        guard let self, servicesAvailable else { return false }
+        return isDisplayed || terminalRuntimeRegistry.popup.paneID != nil
+      })
     terminalRuntimeRegistry.bindSSHStartupProgressHandler { [weak self] paneID, progress in
       self?.updateSSHPane(paneID) { $0.updateSSHStartupProgress(progress, for: paneID) }
       self?.surfaceRegistry.refreshSSHAttention()
@@ -90,11 +95,11 @@ extension ForwardedWorkspaceGraph {
       self?.updateSSHPane(paneID) { $0.updateSSHTerminalProcessState(snapshot.state, for: paneID) }
     }
     terminalBootstrap.reconnectSSHPane = { [weak self] paneID in
-      guard let self, isDisplayed, servicesAvailable, !retired else { return false }
+      guard let self, views(paneID), servicesAvailable, !retired else { return false }
       return await terminalBootstrap.managedSSHRuntime?.reconnect(paneID) ?? false
     }
     terminalBootstrap.canReconnectSSHPane = { [weak self] paneID in
-      guard let self, isDisplayed, servicesAvailable, !retired else { return false }
+      guard let self, views(paneID), servicesAvailable, !retired else { return false }
       return terminalBootstrap.managedSSHRuntime?.canReconnect(paneID) ?? false
     }
   }

@@ -665,7 +665,7 @@ final class IbudoAppLaunch {
       windowMetadataProvider: {
         SessionPersistenceWindowSnapshotContext(
           metadata: windowMetadataCache.snapshot {
-            SessionWindowMetadata(nsWindow: NSApp.mainWindow ?? NSApp.keyWindow)
+            SessionWindowMetadata(nsWindow: NSApp.mainWindow ?? NSApp.keyWindowExceptPopup)
           }
         )
       },

@@ -32,6 +32,7 @@ extension IbudoRuntime {
           eventOrigin: origin)
       },
       isOriginSelected: { [weak self] origin in
+        if self?.panePopup.hasKeyboard(origin.eventOrigin.paneContentID) == true { return true }
         let window = origin.window
         return !SSHImagePasteOwner.shouldNotifySuccess(appActive: NSApp.isActive,
           windowVisible: window?.isVisible == true && window?.isMiniaturized == false,

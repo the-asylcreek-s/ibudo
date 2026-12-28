@@ -136,6 +136,7 @@ public enum BuiltInActions {
       setServerEnabledAvailability: shellActions.setServerEnabledAvailability,
       setServerEnabledHandler: shellActions.setServerEnabled
     )
+      + panePopupDescriptors(shellActions.panePopup)
       + workspaceActionDescriptors(actions: workspaceActions)
       + workspaceTabDescriptors(actions: workspaceTabActions)
       + paneActionDescriptors(actions: paneActions)

@@ -14,6 +14,7 @@ func terminalHostView(
   isVisible: Bool = true,
   sshContext: SSHTerminalPaneContext? = nil,
   allowsSSHReplacement: Bool = true,
+  isPopup: Bool = false,
   reconnectSSHPane: @escaping @MainActor (PaneContentID) async -> Bool = { _ in false }
 ) -> some View {
   VStack(spacing: 0) {
@@ -33,7 +34,8 @@ func terminalHostView(
         repairCoordinator: repairCoordinator,
         paneContentID: paneContentID,
         isFocused: isFocused,
-        isVisible: isVisible
+        isVisible: isVisible,
+        isPopup: isPopup
       )
       .modifier(
         SSHPaneConnectionStatusModifier(
@@ -160,6 +162,7 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
   private var paneContentID: PaneContentID
   private var isFocused: Bool
   private var isVisible: Bool
+  private let isPopup: Bool
   private var focusedPaneContentID: PaneContentID?
   private var focusPresentation: TerminalHostFocusPresentation?
   private var hostedView: NSView?
@@ -174,8 +177,10 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     repairCoordinator: TerminalHostRepairCoordinator = TerminalHostRepairCoordinator(),
     paneContentID: PaneContentID,
     isFocused: Bool,
-    isVisible: Bool = true
+    isVisible: Bool = true,
+    isPopup: Bool = false
   ) {
+    self.isPopup = isPopup
     self.registry = registry
     self.repairCoordinator = repairCoordinator
     self.paneContentID = paneContentID
@@ -415,6 +420,14 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
       return
     }
 
+    // The registry's focus belongs to the main window, so the popup only sets its own responder.
+    if isPopup {
+      guard let window else { return }
+      window.makeFirstResponder(hostedView)
+      focusPresentation = desiredPresentation
+      return
+    }
+
     if case .active(let previousPaneContentID) = focusPresentation,
       case .inactive(let nextPaneContentID) = desiredPresentation,
       previousPaneContentID != nextPaneContentID
@@ -460,6 +473,7 @@ private struct TerminalHostView: NSViewRepresentable {
   let paneContentID: PaneContentID
   let isFocused: Bool
   let isVisible: Bool
+  let isPopup: Bool
 
   func makeNSView(context: Context) -> TerminalHostContainerView {
     return TerminalHostContainerView(
@@ -467,7 +481,8 @@ private struct TerminalHostView: NSViewRepresentable {
       repairCoordinator: repairCoordinator,
       paneContentID: paneContentID,
       isFocused: isFocused,
-      isVisible: isVisible
+      isVisible: isVisible,
+      isPopup: isPopup
     )
   }
 

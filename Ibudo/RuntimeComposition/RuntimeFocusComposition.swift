@@ -311,6 +311,7 @@ enum RuntimeFocusComposition {
                 : nil
           if paneKind?.isTerminalLike == true {
             return terminalRuntimeRegistry.focusedPaneID == paneID
+              || terminalRuntimeRegistry.popup.paneID == paneID
           }
           if paneKind == .browser {
             let windowID =

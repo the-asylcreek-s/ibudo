@@ -192,9 +192,14 @@ final class TerminalMetadataCoordinator {
   private func acknowledgeSeenProgramStatus(
     of paneIDs: some Sequence<PaneContentID>, requiringVisibleFocus: Bool = true
   ) {
-    guard let statusAcknowledger, statusAcknowledger.isDisplayed(), isAppActive() else { return }
+    guard let statusAcknowledger else { return }
+    let appIsSeen = statusAcknowledger.isDisplayed() && isAppActive()
     acknowledgeProgramStatus(
-      of: paneIDs.filter { !requiringVisibleFocus || isFocusedAndVisible($0) })
+      of: paneIDs.filter {
+        // The popup is used with the app in the background.
+        terminalRuntimeRegistry.popupHasKeyboard($0)
+          || appIsSeen && (!requiringVisibleFocus || isFocusedAndVisible($0))
+      })
   }
 
   /// Acknowledges the finished records of the panes this coordinator owns. It clears nothing: the
@@ -244,10 +249,11 @@ final class TerminalMetadataCoordinator {
     terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
       snapshot.reportedCWD = cwd
     }
-    // A terminal without a title is named after its folder.
-    if isSelected(ownerStore),
+    // A terminal without a title is named after its folder. The popup's header shows both.
+    let isInPopup = terminalRuntimeRegistry.popup.paneID == paneContentID
+    if isSelected(ownerStore) || isInPopup,
       let record = terminalPaneRecord(for: paneContentID, in: ownerStore),
-      record.pane.effectiveTitle != previousTitle
+      record.pane.effectiveTitle != previousTitle || isInPopup
     {
       syncVisiblePaneContent?(record.tab.id, record.pane)
       onProjectionInvalidated()
@@ -290,7 +296,9 @@ final class TerminalMetadataCoordinator {
       titleSource: paneContent?.pane.terminalTitleSource ?? .fallback,
       hasUserTitleOverride: paneContent?.pane.titleOverride != nil
     )
-    if let paneContent, isSelected(ownerStore) {
+    if let paneContent,
+      isSelected(ownerStore) || terminalRuntimeRegistry.popup.paneID == paneContentID
+    {
       syncVisiblePaneContent?(paneContent.tab.id, paneContent.pane)
     }
     if didMutateStore {
@@ -506,9 +514,11 @@ final class TerminalMetadataCoordinator {
       unreadNotifications[pane.id] = unread.first
       let unreadCount: Int
       // Only a user looking at the pane has seen it; in the background it waits for activation.
-      if isDisplayed, isAppActive(), terminalRuntimeRegistry.focusedPaneID == pane.id,
-        isSelected(pane.store),
-        pane.store.selectedTabID == pane.tab.id,
+      let isSeen =
+        terminalRuntimeRegistry.popupHasKeyboard(pane.id)
+        || isDisplayed && isAppActive() && terminalRuntimeRegistry.focusedPaneID == pane.id
+          && isSelected(pane.store) && pane.store.selectedTabID == pane.tab.id
+      if isSeen,
         let through = unread.firstIndex(where: { $0.metadata["active"] != .bool(false) }),
         !failedNotificationAcknowledgements.contains(unread[through].id)
       {

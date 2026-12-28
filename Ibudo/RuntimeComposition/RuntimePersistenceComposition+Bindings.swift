@@ -29,12 +29,16 @@ extension RuntimePersistenceComposition {
       dependencies.inputs.presentation.workspaceProjectionInvalidationObserver
     let traceRecorder = dependencies.foundation.traceRecorder
     let bootstrap = dependencies.terminal.bootstrap
+    // A pane of this Mac can be reconnected from the popup while another Mac is on screen.
+    let views: @MainActor (PaneContentID) -> Bool = { paneID in
+      runtimeReference.runtime?.remoteServers.activeGraph == nil || registry.popup.paneID == paneID
+    }
     bootstrap.reconnectSSHPane = { [weak bootstrap] paneID in
-      guard runtimeReference.runtime?.remoteServers.activeGraph == nil else { return false }
+      guard views(paneID) else { return false }
       return await bootstrap?.managedSSHRuntime?.reconnect(paneID) ?? false
     }
     bootstrap.canReconnectSSHPane = { [weak bootstrap] paneID in
-      guard runtimeReference.runtime?.remoteServers.activeGraph == nil else { return false }
+      guard views(paneID) else { return false }
       return bootstrap?.managedSSHRuntime?.canReconnect(paneID) ?? false
     }
     registry.bindSSHStartupProgressHandler { paneContentID, progress in

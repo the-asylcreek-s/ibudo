@@ -1,12 +1,32 @@
 import Foundation
 import IbudoCore
 
+/// "Open in Popup" and "Put Back Popup". The availability checks take no context, as the palette
+/// passes none for actions that stay on this app.
+public struct PanePopupActionHandlers: Sendable {
+  public let canOpen: @Sendable () -> Bool
+  public let open: @Sendable () -> Void
+  public let canPutBack: @Sendable () -> Bool
+  public let putBack: @Sendable () -> Void
+
+  public init(
+    canOpen: @escaping @Sendable () -> Bool, open: @escaping @Sendable () -> Void,
+    canPutBack: @escaping @Sendable () -> Bool, putBack: @escaping @Sendable () -> Void
+  ) {
+    self.canOpen = canOpen
+    self.open = open
+    self.canPutBack = canPutBack
+    self.putBack = putBack
+  }
+}
+
 public struct ShellActionHandlers: Sendable {
   public let addServer: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
   public let setServerEnabledAvailability: ActionAvailabilityEvaluator?
   public let setServerEnabled: AsyncActionHandler?
   public let openSettings: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
   public let editPrograms: (@Sendable (String?) -> ActionDispatchResult)?
+  public let panePopup: PanePopupActionHandlers?
   public let openCommandPaletteAvailability: ActionAvailabilityEvaluator
   public let openCommandPalette: @Sendable (ActionContextSnapshot) -> ActionDispatchResult
   public let openPaletteScope: (@Sendable (ActionContextSnapshot, PaletteScope) -> ActionDispatchResult)?
@@ -25,10 +45,12 @@ public struct ShellActionHandlers: Sendable {
     addServer: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
     setServerEnabledAvailability: ActionAvailabilityEvaluator? = nil,
     setServerEnabled: AsyncActionHandler? = nil,
-    editPrograms: (@Sendable (String?) -> ActionDispatchResult)? = nil
+    editPrograms: (@Sendable (String?) -> ActionDispatchResult)? = nil,
+    panePopup: PanePopupActionHandlers? = nil
   ) {
     self.openSettings = openSettings
     self.editPrograms = editPrograms
+    self.panePopup = panePopup
     self.addServer = addServer
     self.setServerEnabledAvailability = setServerEnabledAvailability
     self.setServerEnabled = setServerEnabled

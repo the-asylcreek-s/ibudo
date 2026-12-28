@@ -130,13 +130,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     _ sender: NSApplication,
     hasVisibleWindows flag: Bool
   ) -> Bool {
-    if !flag {
+    // The popup counts as a visible window, so with nothing else open the main one still returns.
+    let shown = sender.windows.filter(\.isVisible)
+    let onlyPopup = !shown.isEmpty && shown.allSatisfy { $0 is PanePopupPanel }
+    let visible = flag && !onlyPopup
+    if !visible {
       let restoredMainWindow = restoreMainWindow(from: sender.windows)
       if restoredMainWindow {
         sender.activate()
       }
       return shouldLetSystemHandleReopen(
-        hasVisibleWindows: flag,
+        hasVisibleWindows: visible,
         restoredMainWindow: restoredMainWindow
       )
     }
@@ -194,7 +198,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
   @discardableResult
   public func restoreMainWindow(from windows: [NSWindow]) -> Bool {
-    guard let window = windows.first(where: { $0.canBecomeMain || $0.canBecomeKey }) else {
+    guard
+      let window = windows.first(where: {
+        ($0.canBecomeMain || $0.canBecomeKey) && !($0 is PanePopupPanel)
+      })
+    else {
       return false
     }
 

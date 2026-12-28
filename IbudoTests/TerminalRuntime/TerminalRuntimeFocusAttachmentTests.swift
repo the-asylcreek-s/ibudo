@@ -59,6 +59,35 @@ final class TerminalRuntimeFocusAttachmentTests: XCTestCase {
     }
   }
 
+  func testPopupPaneFocusStaysInThePopupWindow() {
+    let registry = TerminalRuntimeRegistry(adapter: AttachmentFocusTerminalRuntimeAdapter())
+    let other: PaneContentID = "other"
+    let popped: PaneContentID = "popped"
+    for paneID in [other, popped] {
+      _ = registry.prepareLocalTerminal(
+        LocalTerminalLaunchRequest(
+          workspaceTabID: "tab", paneContentID: paneID, paneIndex: 1, requestedCWD: "/"))
+    }
+    let mainWindow = NSWindow()
+    registry.bindMainWindow(mainWindow)
+    mainWindow.contentView = TerminalHostContainerView(
+      registry: registry, paneContentID: other, isFocused: true)
+    registry.popup.paneID = popped
+    let popupWindow = NSWindow()
+    popupWindow.contentView = TerminalHostContainerView(
+      registry: registry, paneContentID: popped, isFocused: true, isPopup: true)
+
+    XCTAssertIdentical(popupWindow.firstResponder, registry.hostView(for: popped))
+    registry.adapterObservedFocusChanged(popped, focused: true)
+    XCTAssertEqual(registry.focusedPaneID, other)
+
+    // Selecting the pane's slot takes the keyboard from the main window's terminal.
+    XCTAssertTrue(registry.focus(popped, intendedWindowID: "main-window"))
+    XCTAssertIdentical(mainWindow.firstResponder, mainWindow)
+    XCTAssertNil(registry.focusedPaneID)
+    XCTAssertIdentical(popupWindow.firstResponder, registry.hostView(for: popped))
+  }
+
   func testRealizedFocusRequiresExpectedHostWindowIdentity() {
     let adapter = AttachmentFocusTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)

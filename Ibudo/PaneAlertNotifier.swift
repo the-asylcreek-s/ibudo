@@ -204,7 +204,7 @@ extension IbudoRuntime {
       config: config,
       isPaneOnScreen: { [weak self] in
         guard let self else { return false }
-        return isInFront && isPaneDisplayed($0)
+        return panePopup.hasKeyboard($0) || isInFront && isPaneDisplayed($0)
       },
       isInFront: { service.isInFront() },
       locate: { [weak self] in self?.paneAttentionLocator().locate($0) },
@@ -226,7 +226,10 @@ extension IbudoRuntime {
         $0.workspaceStore.workspace(containingPaneContentID: paneID) != nil
       }?.serverID
     }
-    remoteServers.onGraphsChanged = { [weak notifier] in notifier?.withdrawUnreachable() }
+    remoteServers.onGraphsChanged = { [weak self, weak notifier] in
+      notifier?.withdrawUnreachable()
+      self?.panePopup.reconcile()
+    }
     service.isInFront = { [weak self] in self?.isInFront == true }
     service.isMacOSEnabled = { config().macosEnabled }
     remoteServers.notices = service

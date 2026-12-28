@@ -118,7 +118,9 @@ extension IbudoRuntime {
       isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
       focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
       focus: { [weak self] paneID, tabID in
-        guard let self, let context = actionContext(tabID: tabID) else { return }
+        guard let self else { return }
+        if let show = terminalRuntimeRegistry.showFromPopup { return show(paneID) }
+        guard let context = actionContext(tabID: tabID) else { return }
         _ = focusPaneKeyboardOwner(paneID, tabID: tabID, context: context, reason: .paneFocusAction)
       },
       layoutChanges: layoutChanges)
@@ -135,7 +137,11 @@ extension ForwardedWorkspaceGraph {
       },
       isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
       focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
-      focus: { [weak self] paneID, tabID in _ = self?.claimFocus(paneID, in: tabID) },
+      focus: { [weak self] paneID, tabID in
+        guard let self else { return }
+        if let show = terminalRuntimeRegistry.showFromPopup { return show(paneID) }
+        _ = claimFocus(paneID, in: tabID)
+      },
       layoutChanges: layoutChanges)
   }
 }
