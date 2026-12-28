@@ -1,5 +1,6 @@
 import AppKit
 import IbudoCore
+import IbudoServices
 import XCTest
 
 @testable import IbudoAppShell
@@ -102,5 +103,23 @@ final class PaneAlertCoordinatorTests: XCTestCase {
     XCTAssertEqual(alert.kind, .blocked)
     XCTAssertEqual(alert.app, "Done")
     XCTAssertEqual(alert.message, "Tests passed")
+  }
+
+  func testAnUnreadNotificationReturnsWhenAReleasedCoordinatorObservesAgain() async throws {
+    let fixture = try await ProgramStatusFixture(isActive: false)
+    defer { fixture.stop() }
+    await fixture.owner.addNotification("waiting", terminal: fixture.pane.rawValue)
+    try await waitUntil("the notification") { fixture.statuses.attentionItems.count == 1 }
+
+    fixture.stop()
+    fixture.coordinator.releasePaneStatus()
+    XCTAssertTrue(fixture.statuses.attentionItems.isEmpty)
+    fixture.coordinator.observeNotifications(
+      service: ServerActivityService(
+        client: .init(transport: fixture.owner), owner: fixture.owner.identity),
+      ownerID: fixture.owner.identity.serverID, workspaceStore: fixture.runtime.workspaceStore,
+      isDisplayed: { true })
+
+    try await waitUntil("the same notification") { fixture.statuses.attentionItems.count == 1 }
   }
 }

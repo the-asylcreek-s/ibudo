@@ -26,6 +26,7 @@ extension GitFocusedRepoRuntimeStore {
         guard let self else { return "The repository context is unavailable." }
         return self.performSidebarFileAction(context, path: path, action: action)
       })
+    provider.memory = panelMemory.sidebarDiffs
     provider.allowsViewerFiles = allowsViewerFiles
     provider.allowsOwnerFilePreview = openSidebarFilePreview != nil
     provider.conflictFile = { [weak self] context, path in
@@ -155,7 +156,7 @@ extension GitFocusedRepoRuntimeStore {
     let isCurrent = model(for: context.workspaceTabID)?.executionBundle
       .map { executionRuntime?.isCurrent($0) != false }
     if context.repositoryID.endpoint != .local, isCurrent != true {
-      return "Can't reach this repository's Git session. Reconnect and try again."
+      return GitFocusedRepoPanelState.remoteSessionLostDetail
     }
     if isCurrent == false {
       return "Can't reach this repository's server. Try again once it is connected."

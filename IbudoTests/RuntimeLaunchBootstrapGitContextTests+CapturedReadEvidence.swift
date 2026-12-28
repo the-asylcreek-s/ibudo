@@ -355,6 +355,41 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ])
   }
 
+  func testACommitDiffThatFoundNoRepositoryIsReadAgainByALaterReconcile() async throws {
+    let probe = CapturedDiffAcquisitionProbe()
+    let objectID = try GitObjectID("8080808080808080808080808080808080808080")
+    let setup = try await makeCapturedStashRuntime(
+      history: [GitHistoryEntry(objectID: objectID, authorName: "Author", subject: "Private")],
+      capturedDiffAcquisition: probe.acquire
+    )
+    let away = setup.repo.appendingPathExtension("away")
+    defer {
+      try? FileManager.default.removeItem(at: setup.repo)
+      try? FileManager.default.removeItem(at: away)
+      probe.cancelAll()
+    }
+    let target = try await presentedHistoryTarget(in: setup.runtime)
+    guard
+      case .succeeded = await setup.runtime.openServedNativeGitDiff(
+        actionContext: setup.runtime.currentActionContext(), targetID: target.id, stash: false)
+    else {
+      return XCTFail("Expected commit pane creation")
+    }
+    let diffPane = try XCTUnwrap(
+      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    try FileManager.default.moveItem(at: setup.repo, to: away)
+    try renderCapturedPane(in: setup.runtime)()
+    let refused = await waitUntilGitContext {
+      setup.runtime.diffRuntimeCoordinator.diffPanePresentationState(for: diffPane.id) == .unavailable
+    }
+    XCTAssertTrue(refused)
+
+    try FileManager.default.moveItem(at: away, to: setup.repo)
+    await setup.runtime.reconcileGitFocusedRepoRuntime()
+
+    try await probe.waitForCount(1)
+  }
+
   private func presentedHistoryTarget(
     in runtime: IbudoRuntime
   ) async throws -> GitFocusedRepoHistoryActionTarget {

@@ -88,6 +88,7 @@ struct GitSidebarFileHeader: View {
       } else if row.checkboxState != .unavailable {
         GitPanelCheckbox(title: row.path, state: row.checkboxState,
           action: checkboxAction)
+          .disabled(!isEnabled)
       }
       Button(action: expand) {
         HStack(spacing: 6) {

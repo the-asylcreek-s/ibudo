@@ -243,6 +243,7 @@ public struct WorkspaceTabComposerProjection: Equatable, Sendable {
   public var commentsReady = true
   /// The last attempt to load the comments failed; another follows.
   public var commentsFailed = false
+  public var serverOffline = false
   public let workspaceTabID: WorkspaceTabID
   public let composerDraft: ComposerDraft
   public let presentation: ComposerPresentationState

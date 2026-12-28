@@ -117,7 +117,10 @@ struct AppShellComposerModel: Equatable {
     switch projection.targetAvailability {
     case .available(let target):
       self.targetLabel = target.displayName
-      if projection.presentation.sendPending {
+      if projection.serverOffline {
+        self.targetDetail = "Remote server offline."
+        self.canSend = false
+      } else if projection.presentation.sendPending {
         self.targetDetail = "Sending…"
         self.canSend = false
       } else {

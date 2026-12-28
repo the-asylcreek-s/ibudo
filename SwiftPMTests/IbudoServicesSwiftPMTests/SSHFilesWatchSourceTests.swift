@@ -52,16 +52,17 @@ struct SSHFilesWatchSourceTests {
   }
 
   @Test
-  func theBaselineStartsTheWatchWithoutRescanningTheTree() async {
-    // The coordinator has just listed the tree, so the first answer is not a change.
+  func theBaselineRescansTheTree() async {
+    // Opening the panel lists only the root, so expanded folders may have changed unwatched.
     let found = await events(
       [
         .success(.init(after: 5)),
         .success(.init(after: 6, changed: true, directories: [".", "src"], invalidatedDirectories: ["src/new"])),
-      ], count: 1)
-    #expect(found.map(\.kind) == [.directoryChanges])
-    #expect(found.first?.changedPaths == ["/srv/app", "/srv/app/src"])
-    #expect(found.first?.invalidatedDirectories == ["/srv/app/src/new"])
+      ], count: 2)
+    #expect(found.map(\.kind) == [.rescan, .directoryChanges])
+    #expect(found.first?.changedPaths == ["/srv/app"])
+    #expect(found.last?.changedPaths == ["/srv/app", "/srv/app/src"])
+    #expect(found.last?.invalidatedDirectories == ["/srv/app/src/new"])
   }
 
   @Test

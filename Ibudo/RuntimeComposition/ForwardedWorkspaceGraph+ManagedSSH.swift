@@ -23,6 +23,10 @@ extension ForwardedWorkspaceGraph {
       of: handshake.info.methods)
     else { return }
     let service = managedSSHService
+    files.tree.store.configurePanes { [workspaceStore] paneID in
+      workspaceStore.workspace(containingPaneContentID: paneID)?.tabStore.tabs
+        .flatMap(\.paneContents).first { $0.id == paneID }
+    }
     terminalRuntimeRegistry.bindManagedSSHFileTransfers(to: service)
     if handshake.info.methods.contains("ssh.retry_remote_helper") {
       terminalRuntimeRegistry.bindManagedSSHHelperRetry { resource in

@@ -255,6 +255,97 @@ struct LocalServerTerminalSessionTests {
     #expect(deliveries == 2)
   }
 
+  @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)))
+  func followerKeepsItsGridThroughAForwardedDropAndReattaches() async throws {
+    let peer = try ForwardedPeer()
+    let controller = TerminalController()
+    let session = LocalServerTerminalSession(
+      serverConnection: .forwarded(peer.endpoint), terminalID: "shared", cwd: nil, environment: [:])
+    session.controller = controller
+    session.retryDelayUnit = .milliseconds(10)
+    defer {
+      session.retire()
+      withExtendedLifetime(controller) {}
+    }
+    try await peer.finishDetachedList()
+    let pane = TerminalGridMetrics(
+      columns: 80, rows: 24, widthPixels: 0, heightPixels: 0,
+      cellWidthPixels: 0, cellHeightPixels: 0)
+    session.attachSurface()
+    session.resizeRequested(pane)
+    session.acknowledge(columns: 80, rows: 24)
+    let fd = try await peer.accept()
+    try await peer.answerHello(fd)
+    #expect(try await readFrame(fd)?.op == "attach")
+    session.receive(
+      Data(#"{"type":"snapshot","sizeOwner":false,"cols":60,"rows":20,"data":""}"#.utf8))
+
+    // The surface never reports the owner's grid: Ghostty can skip it.
+    close(fd)
+    try await waitUntil { session.forwardedStatus == .offline }
+
+    // The surface keeps the owner's grid, so nothing on it reflows.
+    #expect(session.presentationGrid == .init(columns: 60, rows: 20))
+    let retryFD = try await peer.accept()
+    defer { close(retryFD) }
+    try await peer.answerHello(retryFD)
+    #expect(try await readFrame(retryFD)?.op == "attach")
+
+    session.detachSurface()
+    #expect(session.presentationGrid == nil)
+  }
+
+  @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)))
+  func droppedForwardedTerminalKeepsAShownScreenUnderTheStrip() async throws {
+    let peer = try ForwardedPeer()
+    var cards = 0
+    var strips = 0
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .forwarded(peer.endpoint),
+      makeServerStatusView: { _, _, _ in
+        cards += 1
+        return NSView()
+      },
+      makeServerStatusStripView: { _, _, _ in
+        strips += 1
+        return NSView()
+      })
+    let paneID = PaneContentID("pane-dropped")
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1", paneContentID: paneID, paneIndex: 0, requestedCWD: "/"))
+    let session = try #require(adapter.handles[paneID]?.localServerSession)
+    session.retryDelayUnit = .seconds(60)
+    defer { session.retire() }
+    try await peer.finishDetachedList()
+    let pane = TerminalGridMetrics(
+      columns: 80, rows: 24, widthPixels: 0, heightPixels: 0,
+      cellWidthPixels: 0, cellHeightPixels: 0)
+    adapter.terminalDidAttachSurface(paneID)
+    session.resizeRequested(pane)
+    session.acknowledge(columns: 80, rows: 24)
+    let fd = try await peer.accept()
+    try await peer.answerHello(fd)
+    #expect(try await readFrame(fd)?.op == "attach")
+    session.receive(Data(#"{"type":"snapshot","data":""}"#.utf8))
+
+    close(fd)
+    try await waitUntil { session.forwardedStatus == .offline }
+    #expect(strips == 1 && cards == 0)
+    #expect(!adapter.hostView(for: paneID).isHidden)
+    var answer: Bool?
+    let delegate = try #require(adapter.handles[paneID]?.delegate)
+    delegate.capturePasteConfirmation = { _ in Issue.record("Asked to confirm an offline paste") }
+    delegate.terminalDidRequestClipboardConfirmation(
+      TerminalClipboardConfirmationRequest(contents: "a\nb", kind: .paste) { answer = $0 })
+    #expect(answer == false)
+
+    // A freed surface has no screen left to show.
+    adapter.terminalDidDetachSurface(paneID)
+    #expect(strips == 1 && cards == 1)
+    #expect(adapter.hostView(for: paneID).isHidden)
+  }
+
   @Test func recreateUsesThePanesCurrentDirectory() throws {
     let current = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-recreate-cwd-\(UUID().uuidString)").path
