@@ -108,6 +108,9 @@ extension IbudoKeymap {
       context: .workspaceTab, shortcut: Shortcut("cmd-shift-t"),
       value: .action("terminal.new_pane", payload: [:])),
     KeymapBinding(
+      context: .workspaceTab, shortcut: Shortcut("cmd-shift-e"),
+      value: .action("workspace_tab.focus_sidebar", payload: [:])),
+    KeymapBinding(
       context: .pane, shortcut: Shortcut("cmd-d"),
       value: .action("pane.split_right", payload: [:])),
     KeymapBinding(

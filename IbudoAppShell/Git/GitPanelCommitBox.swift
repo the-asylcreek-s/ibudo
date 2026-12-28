@@ -38,6 +38,7 @@ struct GitPanelCommitBox: View {
         .padding(.vertical, 8)
         .lineLimit(3...5)
         .accessibilityLabel("Commit message")
+        .sidebarKeyboardTarget()
       }
       .frame(minHeight: 64, alignment: .topLeading)
 

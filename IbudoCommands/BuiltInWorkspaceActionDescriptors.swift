@@ -113,6 +113,14 @@ extension BuiltInActions {
         availability: actions.revealPaneAvailability,
         handler: actions.revealPane
       ),
+      descriptor(
+        id: "workspace_tab.focus_sidebar",
+        title: "Focus Sidebar",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        availability: actions.focusSidebarAvailability,
+        handler: actions.focusSidebar
+      ),
     ]
   }
 }

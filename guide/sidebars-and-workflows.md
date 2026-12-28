@@ -4,6 +4,8 @@ The right sidebar switches between **Files**, **Git**, **Snippets**, **Ports**, 
 
 **Files** and **Git** follow the working directory of whichever local terminal or managed SSH pane you focus, and **Ports** follows its host.
 
+Opening a panel or clicking in its lists leaves the cursor in your pane. Press **`⌘⇧E`** to move it into the Files, Git, Snippets or SSH panel, and `⌘⇧E` again or **`Esc`** to go back. Keybindings that belong to a panel run only while the cursor is in it.
+
 ---
 
 ## Files
@@ -22,7 +24,7 @@ Follows the nearest Git repository for the focused terminal or SSH pane (includi
 
 - **Changes & staging:** view changed files, inspect inline diffs, or open a dedicated **Diff pane** pinned to the repo. Stage or unstage individual files, entire folders, or specific hunks, and revert changes (with confirmation).
 - **Merge conflicts:** resolve conflicted regions inline with **Use current**, **Use incoming**, or **Use both** (with undo); staging is blocked until conflict markers are cleared.
-- **Commits:** write a commit message and press **`⌘↩`** in the Git panel to commit, or amend the last commit.
+- **Commits:** write a commit message and press **`⌘↩`** with the cursor in the Git panel to commit, or amend the last commit.
 - **Branches & worktrees:** create, switch, rename, fast-forward, delete local or remote branches, check out remote branches, set/unset upstreams, compare directly against a branch, and open a terminal in a branch's worktree.
 - **Remote sync:** Fetch (including Fetch & Prune and Fetch All), Pull (Merge, Rebase, or Fast-Forward), Push, Publish Branch, and Copy Remote URL — all also available from `⌘K`.
 - **Stashes & History:** create, apply, pop, and drop stashes; inspect stash diffs and commit history diffs (with optional GitHub author photos in **Settings → Files & Git**).

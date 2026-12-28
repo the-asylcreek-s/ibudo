@@ -97,6 +97,7 @@ public struct SSHProfilesPanelView: View {
 
         TextField("", text: $state.query)
           .focused($searchFocused)
+          .sidebarKeyboardTarget()
           .textFieldStyle(.plain)
           .font(AppChromeStyle.bodyFont(size: 12))
           .foregroundStyle(AppChromeStyle.primaryText)

@@ -63,7 +63,24 @@ extension WorkspaceActionHandlers {
       openRenameModalAvailability: openRenameModalAvailability(runtime),
       openRenameModal: openRenameModalHandler(runtime),
       revealPaneAvailability: runtimeAvailability(runtime),
-      revealPane: revealPaneHandler(runtime)
+      revealPane: revealPaneHandler(runtime),
+      focusSidebarAvailability: { _, context in
+        switch context.activePanelMode {
+        case .ports, .activity:
+          .unavailable(
+            ActionUnavailable(
+              reason: "This sidebar has nothing to type in.",
+              diagnosticCode: "sidebar_focus_unavailable"))
+        case .files, .git, .snippets, .ssh, nil: .available
+        }
+      },
+      focusSidebar: { request, _, _ in
+        MainActor.assumeIsolated {
+          guard let runtime = runtime.runtime() else { return missingRuntime(request) }
+          runtime.sidebarFocusRequest.send()
+          return succeeded(request.id)
+        }
+      }
     )
   }
 

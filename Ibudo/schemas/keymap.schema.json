@@ -434,6 +434,10 @@
                       "description" : "New Tab"
                     },
                     {
+                      "const" : "workspace_tab.focus_sidebar",
+                      "description" : "Focus Sidebar"
+                    },
+                    {
                       "const" : "workspace_tab.move_left",
                       "description" : "Move Tab Left"
                     },
@@ -6167,6 +6171,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "workspace_tab.focus_sidebar"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "workspace_tab.goto"
                           }
                         ],
@@ -7363,6 +7394,10 @@
                         {
                           "const" : "workspace_tab.create",
                           "description" : "New Tab"
+                        },
+                        {
+                          "const" : "workspace_tab.focus_sidebar",
+                          "description" : "Focus Sidebar"
                         },
                         {
                           "const" : "workspace_tab.goto",

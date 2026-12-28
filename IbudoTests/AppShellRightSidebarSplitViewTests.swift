@@ -1,4 +1,7 @@
 import AppKit
+import IbudoCommands
+import IbudoCore
+import IbudoStorage
 import SwiftUI
 import XCTest
 
@@ -146,6 +149,120 @@ final class AppShellRightSidebarSplitViewTests: XCTestCase {
     let sidebar = SidebarFixture()
     sidebar.configure(ideal: 1200)
     XCTAssertEqual(sidebar.width, 600, accuracy: 1)
+  }
+}
+
+@MainActor
+final class SidebarKeyboardTests: XCTestCase {
+  private struct Terminal: NSViewRepresentable {
+    final class Surface: NSView {
+      override var acceptsFirstResponder: Bool { true }
+    }
+    let surface: Surface
+    func makeNSView(context: Context) -> Surface { surface }
+    func updateNSView(_ nsView: Surface, context: Context) {}
+  }
+
+  private struct Panel: View {
+    let target: Target
+    enum Target { case none, field, list }
+
+    var body: some View {
+      VStack {
+        TextField("Message", text: .constant("")).sidebarKeyboardTarget(target == .field)
+        if target == .list {
+          ScrollView { Text("Row") }.focusable().sidebarKeyboardTarget()
+        }
+      }
+    }
+  }
+
+  private typealias Split = AppShellRightSidebarSplitView<Terminal, AnyView>
+
+  private let surface = Terminal.Surface()
+  private var window: NSWindow!
+  private var split: Split.SplitContainerView!
+
+  override func setUp() async throws {
+    split = Split.SplitContainerView(
+      leading: Terminal(surface: surface), sidebar: AnyView(EmptyView()))
+    window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 900, height: 500), styleMask: .titled,
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = split
+  }
+
+  override func tearDown() async throws {
+    window.close()
+  }
+
+  private func show(_ target: Panel.Target, takesKeyboard: Bool) {
+    split.configure(
+      leading: Terminal(surface: surface),
+      sidebar: AnyView(Panel(target: target).environment(\.sidebarTakesKeyboard, takesKeyboard)),
+      minimumSidebarWidth: 250, idealSidebarWidth: 300, maximumSidebarWidth: 400)
+    split.layoutSubtreeIfNeeded()
+  }
+
+  private func waitForSidebarKeyboard() {
+    let deadline = Date().addingTimeInterval(2)
+    while !split.sidebarContentOwnsKeyboardFocus, Date() < deadline {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+    }
+    XCTAssertTrue(split.sidebarContentOwnsKeyboardFocus)
+  }
+
+  func testPanelKeysRunOnlyWhileTheSidebarHasTheKeyboard() throws {
+    let pane = PaneActionContext(id: "pane", index: 1, kind: .terminal, title: "Terminal")
+    let base = ActionContextSnapshot(
+      keyboardOwnerPane: pane, selectedPane: pane, activePanelMode: .git)
+    let coordinator = FocusTransitionCoordinator()
+    let router = ShortcutRouter(
+      map: EffectiveShortcutMap.build(
+        keymap: .defaults, registry: try ActionRegistry.builtIns()).map)
+    func commits() throws -> Bool {
+      let event = try XCTUnwrap(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 1,
+          windowNumber: window.windowNumber, context: nil, characters: "\r",
+          charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+      let context = coordinator.routeContext(
+        for: event, actionContext: base, firstResponder: window.firstResponder,
+        focusedWindowID: "\(window.windowNumber)", windowHasModalSurface: false)
+      let decision = router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("cmd-return"), isTextInput: false), context: context)
+      guard case .dispatch(let request, _) = decision else { return false }
+      return request.id == "git.commit"
+    }
+
+    for target in [Panel.Target.field, .list] {
+      show(target, takesKeyboard: false)
+      window.makeFirstResponder(surface)
+      XCTAssertFalse(try commits(), "the terminal has the keyboard")
+
+      show(target, takesKeyboard: true)
+      waitForSidebarKeyboard()
+      XCTAssertTrue(try commits(), "\(target)")
+      show(target, takesKeyboard: false)
+    }
+
+    // The palette gives the keyboard back to the list it was opened from.
+    let list = window.firstResponder
+    let captured = coordinator.captureCurrentFocus(
+      window: window, actionContext: base, reason: .commandPaletteOpened)
+    window.makeFirstResponder(surface)
+    coordinator.restore(captured, reason: .commandPaletteClosed)
+    XCTAssertTrue(window.firstResponder === list)
+  }
+
+  func testAPanelThatAppearsAfterTheRequestTakesTheKeyboard() {
+    show(.none, takesKeyboard: true)
+    window.makeFirstResponder(surface)
+
+    show(.list, takesKeyboard: true)
+
+    waitForSidebarKeyboard()
   }
 }
 

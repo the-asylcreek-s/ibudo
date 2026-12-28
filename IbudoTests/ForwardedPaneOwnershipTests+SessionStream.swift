@@ -280,6 +280,17 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertTrue(surface.isKeyboardFocusedPaneContentID("pane-b"))
   }
 
+  func testOnlyAnActionThatFocusesAPaneMovesFocusWhileThePaletteIsUsed() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+
+    stream.graph.yieldKeyboardToPalette()
+    XCTAssertTrue(stream.graph.keepsFocusFromBeforePalette)
+
+    _ = stream.graph.claimFocus("pane-b", in: "tab-a")
+    XCTAssertFalse(stream.graph.keepsFocusFromBeforePalette)
+  }
+
   func testATabFirstShownUnderAnOpenPaletteLeavesItTheKeyboard() async throws {
     let stream = try await startViewerStream()
     defer { stream.graph.retire() }

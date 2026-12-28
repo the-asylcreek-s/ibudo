@@ -145,6 +145,7 @@ struct FileTreePanelView: View {
         model: model,
         searchQuery: $state.searchQuery,
         searchBlurRequestToken: searchBlurRequestToken,
+        isKeyboardTarget: !isShowingTree,
         moveSearchSelection: moveSearchSelection,
         submitSearchSelection: submitSearchSelection,
         refresh: { _ = dispatch(model.refreshRequest()) },
@@ -224,6 +225,11 @@ struct FileTreePanelView: View {
     model.showsSearchField && state.hasActiveSearch
   }
 
+  private var isShowingTree: Bool {
+    guard !isShowingSearch, case .rows = model.content else { return false }
+    return true
+  }
+
   private func moveSearchSelection(_ offset: Int) {
     state.moveSearchSelection(by: offset, model: model)
   }
@@ -249,6 +255,7 @@ private struct FileTreePanelToolbar: View {
   let model: FileTreePanelModel
   @Binding var searchQuery: String
   let searchBlurRequestToken: Int
+  let isKeyboardTarget: Bool
   let moveSearchSelection: (Int) -> Void
   let submitSearchSelection: () -> Void
   let refresh: () -> Void
@@ -334,6 +341,7 @@ private struct FileTreePanelToolbar: View {
               onSubmit: submitSearchSelection,
               onMoveSelection: moveSearchSelection
             )
+            .sidebarKeyboardTarget(isKeyboardTarget)
             .frame(height: AppChromeStyle.smallControlHeight)
           }
           .padding(.horizontal, IbudoTheme.scaled(7))
@@ -585,6 +593,7 @@ private struct FileTreePanelRows: View {
     }
     .focusable()
     .focusEffectDisabled()
+    .sidebarKeyboardTarget()
     .onKeyPress(.return) {
       state.performKeyboardIntent(
         .primaryAction,

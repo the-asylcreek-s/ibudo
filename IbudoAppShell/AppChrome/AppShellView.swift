@@ -68,6 +68,7 @@ struct AppShellView: View {
   private let loadConfiguredSSHCredentials:
     (UUID) async throws -> [SSHCredentialPurpose: SSHCredentialPresentation]
   private let focusTransitionCoordinator: FocusTransitionCoordinator?
+  private let sidebarFocusRequest: SidebarFocusRequest?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshProfileActionPresentationState: SSHProfileActionPresentationState?
   private let sshImportPreviewState: SSHImportPreviewState
@@ -88,6 +89,7 @@ struct AppShellView: View {
   @State private var rightSidebarWasPresented = false
   @State private var rightSidebarOpenedContext: ActionContextSnapshot?
   @State private var rightSidebarSplitController = AppShellRightSidebarSplitController()
+  @State private var sidebarTakesKeyboard = false
   private let commandPaletteController: CommandPaletteController?
   private let paneAttention: PaneAttentionInputs?
   private let serverNotice: () -> LocalServerOutdatedToastOverlay?
@@ -188,6 +190,7 @@ struct AppShellView: View {
     self.cancelSSHCredentialSaveAuthorization = {}
     self.loadConfiguredSSHCredentials = { _ in [:] }
     self.focusTransitionCoordinator = nil
+    self.sidebarFocusRequest = nil
     self.snippetEditIntentState = nil
     self.sshProfileActionPresentationState = nil
     self.sshImportPreviewState = SSHImportPreviewState()
@@ -333,6 +336,7 @@ struct AppShellView: View {
     loadConfiguredSSHCredentials:
       @escaping (UUID) async throws -> [SSHCredentialPurpose: SSHCredentialPresentation] = { _ in [:] },
     focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
+    sidebarFocusRequest: SidebarFocusRequest? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshProfileActionPresentationState: SSHProfileActionPresentationState? = nil,
     sshImportPreviewState: SSHImportPreviewState = SSHImportPreviewState(),
@@ -403,6 +407,7 @@ struct AppShellView: View {
     self.cancelSSHCredentialSaveAuthorization = cancelSSHCredentialSaveAuthorization
     self.loadConfiguredSSHCredentials = loadConfiguredSSHCredentials
     self.focusTransitionCoordinator = focusTransitionCoordinator
+    self.sidebarFocusRequest = sidebarFocusRequest
     self.snippetEditIntentState = snippetEditIntentState
     self.sshProfileActionPresentationState = sshProfileActionPresentationState
     self.sshImportPreviewState = sshImportPreviewState
@@ -515,12 +520,20 @@ struct AppShellView: View {
             syncRightSidebarPresentationForSelectedTab()
           }
           .onChange(of: rightSidebarState()) { old, new in
+            if old.isVisible, old.activeMode != new.activeMode { sidebarTakesKeyboard = false }
             rightSidebarFocusRestorer.restorePaneFocusAfterModeSwap(
               from: old, to: new,
               sidebarOwnsKeyboard: rightSidebarSplitController.sidebarContentOwnsKeyboardFocus,
               context: sidebarActionContext(),
               commandPaletteIsOpen: commandPaletteController?.isOpen == true)
             recordRightSidebarPresentation(isRightSidebarPresented)
+          }
+          .onChange(of: sidebarFocusRequest?.count) { _, _ in toggleSidebarKeyboardFocus() }
+          .task(id: sidebarTakesKeyboard) {
+            // Long enough for a panel that is still opening, so one that appears later, while the
+            // user types somewhere else, does not take the keyboard.
+            guard sidebarTakesKeyboard, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+            sidebarTakesKeyboard = false
           }
       }
     }
@@ -707,6 +720,8 @@ struct AppShellView: View {
       workspaceActivityController: workspaceActivityController
     )
     .id(workspacePanelOwner)
+    .environment(\.sidebarTakesKeyboard, sidebarTakesKeyboard)
+    .onExitCommand(perform: returnKeyboardToPane)
     .frame(maxHeight: .infinity)
     .background(AppChromeStyle.regionSunkenFill)
     .overlay(alignment: .leading) {
@@ -833,6 +848,22 @@ struct AppShellView: View {
     _ = dispatchWorkspaceTabAction(ActionRequest(id: actionID))
     sidebarPresentationRevision += 1
     recordRightSidebarPresentation(isRightSidebarPresented)
+  }
+
+  private func toggleSidebarKeyboardFocus() {
+    if rightSidebarSplitController.sidebarContentOwnsKeyboardFocus { return returnKeyboardToPane() }
+    if !isRightSidebarPresented { selectSidebarMode(presentedSidebarMode) }
+    sidebarTakesKeyboard = isRightSidebarPresented
+  }
+
+  private func returnKeyboardToPane() {
+    sidebarTakesKeyboard = false
+    var context = sidebarActionContext()
+    // Another Mac's workspace still says so after the sidebar took the keyboard from the composer.
+    context.composerFocused = false
+    rightSidebarFocusRestorer.restorePaneFocusAfterSidebarClose(
+      openedContext: context, currentContext: context,
+      commandPaletteIsOpen: commandPaletteController?.isOpen == true)
   }
 
   private func syncRightSidebarPresentationForSelectedTab() {

@@ -53,6 +53,7 @@ Change the leader key or hint delay in **Settings → Keybindings** (or `keymap.
 | `⌘T` | New workspace tab |
 | `⌘1`–`⌘9` / `⌘0` | Go to workspace tab 1–9 / last tab |
 | `⌃Tab` / `⌃⇧Tab` | Next / previous tab |
+| `⌘⇧E` | Move the cursor into the sidebar, or back to the pane |
 | `⌘,` | Open Settings |
 
 ### Panes & splits
@@ -150,6 +151,7 @@ In **Settings → Keybindings**, go to **Send keys** and click **＋ Add a key**
 - `key` accepts standard modifier + key combinations (for example `ctrl-l`, `alt-b`, `ctrl-shift-tab`, `escape`/`esc`, `return`/`enter`, `tab`, `backspace`, `delete`, `space`, arrow keys, `home`, `end`, `page-up`, `page-down`).
 - Bind in `TerminalPane` to cover every terminal, SSH included. Use `SshPane` only when a key should differ in SSH terminals.
 - `input.send_key` only runs when a terminal or SSH pane has keyboard focus; it does not fire inside modals, settings, or non-terminal panes.
+- Keys bound in `GitPanel`, `FileTreePanel` or `SnippetsPanel` run only while the cursor is in that panel.
 
 ### Available contexts
 

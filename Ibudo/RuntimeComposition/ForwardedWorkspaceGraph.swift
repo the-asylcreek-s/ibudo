@@ -107,6 +107,9 @@ final class ForwardedWorkspaceGraph {
   }
   private let focus = PaneKeyboardFocusState()
   private(set) var focusRevision: UInt64 = 0
+  private var focusRevisionAtPaletteOpen: UInt64 = 0
+  /// False once an action run from the palette has focused a pane.
+  var keepsFocusFromBeforePalette: Bool { focusRevision == focusRevisionAtPaletteOpen }
   let trace: RuntimeTraceRecorder
   private let lifecycle: WorkspaceTabTraceRecorder
   private let restoredWindow: RestoredSessionWindow?
@@ -509,8 +512,9 @@ final class ForwardedWorkspaceGraph {
 
   /// The palette is about to open and takes the keyboard. A pane still marked as having it, or
   /// waiting for it, would take it back when its view attaches. Closing the palette focuses the
-  /// selected pane again.
+  /// selected pane again, or the panel it was opened from.
   func yieldKeyboardToPalette() {
+    focusRevisionAtPaletteOpen = focusRevision
     cancelPendingPaneFocus()
     surfaceRegistry.surface(for: workspaceStore.selectedTabStore.selectedTabID)?
       .setKeyboardFocusedPaneContentID(nil)

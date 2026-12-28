@@ -50,6 +50,7 @@ extension CommandPaletteRowIcon {
     "workspace_tab.open_rename_modal": "pencil",
     "workspace_tab.clear_title": "pencil.slash",
     "workspace_tab.close": "xmark.rectangle",
+    "workspace_tab.focus_sidebar": "sidebar.right",
     "workspace.create": "plus.square.on.square",
     "terminal.reload_config": "arrow.clockwise",
     "browser.back": "chevron.backward",
