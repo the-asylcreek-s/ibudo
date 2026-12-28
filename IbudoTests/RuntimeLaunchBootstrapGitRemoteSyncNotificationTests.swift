@@ -74,6 +74,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncNotificationTests: XCTestCase {
     try await waitForGitTest("notification") { !notifier.calls.isEmpty }
 
     let notice = try XCTUnwrap(notifier.calls.first?.notice)
+    XCTAssertEqual(notice.title, "Push not confirmed")
     XCTAssertEqual(notice.subtitle, "The remote result could not be confirmed.")
     XCTAssertEqual(notice.body, "Fetch from the remote to see whether it went through.")
   }
@@ -94,6 +95,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncNotificationTests: XCTestCase {
 
     XCTAssertEqual(
       notifier.calls.map(\.repositoryID), [GitRepositoryID(root: "/tmp/notify-marker")])
+    XCTAssertTrue(notifier.running.isEmpty)
   }
 
   func testOperationFinishingWhileTerminatingDoesNotNotify() async throws {
@@ -103,12 +105,14 @@ final class RuntimeLaunchBootstrapGitRemoteSyncNotificationTests: XCTestCase {
 
     XCTAssertTrue(coordinator.start(Self.request(root: "/tmp/notify-terminating")).accepted)
     try await gate.waitUntilSuspended()
+    XCTAssertEqual(notifier.running.count, 1)
     coordinator.beginTermination()
     await gate.resume()
     await coordinator.waitForIdle()
     for _ in 0..<20 { await Task.yield() }
 
     XCTAssertTrue(notifier.calls.isEmpty)
+    XCTAssertTrue(notifier.running.isEmpty)
   }
 
   // MARK: - Helpers
@@ -188,13 +192,25 @@ private final class RecordingNotifier: GitRemoteSyncNotifying {
   }
 
   private(set) var calls: [Call] = []
+  private(set) var running: Set<GitOperationID> = []
   private let log: Log?
 
   init(log: Log? = nil) { self.log = log }
 
+  func began(
+    _ title: String, action: GitRemoteSyncAction, repositoryID: GitRepositoryID,
+    operationID: GitOperationID, paneID: PaneContentID
+  ) {
+    running.insert(operationID)
+  }
+
+  func dropped(operationID: GitOperationID) { running.remove(operationID) }
+
   func notify(
-    _ notice: GitRemoteSyncNotice, repositoryID: GitRepositoryID, operationID: GitOperationID
+    _ notice: GitRemoteSyncNotice, action: GitRemoteSyncAction, repositoryID: GitRepositoryID,
+    operationID: GitOperationID
   ) async {
+    running.remove(operationID)
     log?.events.append("notify")
     calls.append(Call(notice: notice, repositoryID: repositoryID, operationID: operationID))
   }

@@ -410,7 +410,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       } catch {
         await checkoutCancellation.record()
       }
-      return .commandFailed
+      return .commandNotStarted
     }
     first.gitHubProductionWorkflowCoordinator.activeCheckoutTasks[UUID()] = checkoutTask
 

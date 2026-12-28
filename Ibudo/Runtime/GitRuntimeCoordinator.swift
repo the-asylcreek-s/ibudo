@@ -42,6 +42,12 @@ final class GitRuntimeCoordinator {
     self.remoteSyncWorkflowCoordinator = remoteSyncWorkflowCoordinator
     self.acquireRemoteSyncAuthority = acquireRemoteSyncAuthority
     self.copyText = copyText
+    gitFocusedRepoRuntimeStore.visibleGitPanelTabID = { [weak self] in
+      guard let context = self?.latestFocusedContext, context.activePanelMode == .git else {
+        return nil
+      }
+      return context.workspaceTab?.id
+    }
   }
 
   func actionContextWithRepoContext(

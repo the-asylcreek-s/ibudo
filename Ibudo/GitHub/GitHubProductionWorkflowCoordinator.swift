@@ -44,7 +44,10 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
         return .unavailable(GitHubActionHandlers.unavailableRuntime())
       }
       do {
-        return try await dispatchModal(request, context, confirmation)
+        let result = try await dispatchModal(request, context, confirmation)
+        // Losing the other Mac cancels this task, and a cancelled task reports nothing.
+        if discarded { Task { GestureFailurePresenter.reportAfterReturn(result) } }
+        return result
       } catch {
         return .unavailable(
           ActionUnavailable(

@@ -31,6 +31,7 @@ final class GitFocusedRepoRuntimeStore {
   var stashMutationModelOwners: [GitOperationID: Set<WorkspaceTabID>] = [:]
   var issuedStashConfirmations: [String: GitFocusedRepoIssuedStashConfirmation] = [:]
   var followedWorkspaceTabID: WorkspaceTabID?
+  @ObservationIgnored var visibleGitPanelTabID: @MainActor () -> WorkspaceTabID? = { nil }
   @ObservationIgnored let resolver: GitFocusedRepoRuntimeResolver
   @ObservationIgnored let cacheLookup: GitFocusedRepoRuntimeCacheLookup
   @ObservationIgnored let refresher: GitFocusedRepoRuntimeRefresher
@@ -448,6 +449,7 @@ final class GitFocusedRepoRuntimeStore {
         result: "started",
         diagnosticCode: nil
       )
+      GitBellRun(stash: "git.create_stash", operationID: operationID, context: resolved).began()
       let result = await stashMutationService.create(
         request,
         authorization: stashMutationAuthorization(for: originatingReceipt)
@@ -569,6 +571,7 @@ final class GitFocusedRepoRuntimeStore {
             originatingPresentationGeneration: target.presentationGeneration
           )
         }
+        GitBellRun(stash: action.actionID, operationID: operationID, context: resolved).began()
         let result = await stashMutationService.perform(
           request,
           confirmationID: GitStashConfirmationID(rawValue: id),
@@ -600,15 +603,17 @@ final class GitFocusedRepoRuntimeStore {
             actionID: action.actionID,
             diagnosticCode: error.diagnosticCode,
             title: stashRefusalTitle(action),
-            message:
-              "The repository changed before Git could start. Review the current changes and try again."
+            message: stashRepositoryChanged
           )
           _ = await model.revalidateNativeSlices(
             [.workingTree, .stash],
             trigger: .mutation,
             originatingReceipt: evidence.originatingReceipt
           )
-          return .failed(stashFailure(actionID: action.actionID, error: error))
+          return .failed(
+            toldStashFailure(
+              error, actionID: action.actionID, operationID: operationID, model: model,
+              context: resolved))
         }
         return await finishStashMutationDispatch(
           result,
@@ -783,8 +788,7 @@ final class GitFocusedRepoRuntimeStore {
           actionID: actionID,
           diagnosticCode: error.diagnosticCode,
           title: stashFailureTitle(actionID),
-          message:
-            "The repository changed before Git could start. Review the current changes and try again."
+          message: stashRepositoryChanged
         )
       } else {
         publishStashFailure(
@@ -805,7 +809,9 @@ final class GitFocusedRepoRuntimeStore {
           originatingReceipt: evidence.originatingReceipt
         )
       }
-      return .failed(stashFailure(actionID: actionID, error: error))
+      return .failed(
+        toldStashFailure(
+          error, actionID: actionID, operationID: operationID, model: model, context: resolved))
     case .commandStarted(let disposition, let refreshDomains),
       .possiblyDispatched(let disposition, let refreshDomains):
       let effect = GitRefreshRoutingPolicy.effect(
@@ -851,7 +857,10 @@ final class GitFocusedRepoRuntimeStore {
           recordStashActivity(
             actionID: actionID, operationID: operationID, evidence: evidence, succeeded: false,
             error: error, finished: true, context: resolved)
-          return .failed(stashFailure(actionID: actionID, error: error, finished: true))
+          return .failed(
+            toldStashFailure(
+              error, actionID: actionID, operationID: operationID, model: model, context: resolved,
+              finished: true))
         }
         recordStashTrace(
           actionID: actionID,
@@ -866,6 +875,7 @@ final class GitFocusedRepoRuntimeStore {
         recordStashActivity(
           actionID: actionID, operationID: operationID, evidence: evidence, succeeded: true,
           error: nil, context: resolved)
+        GitBellRun(stash: actionID, operationID: operationID, context: resolved).succeeded()
         return .succeeded
       case .failed(let error):
         publishStashFailure(
@@ -887,7 +897,9 @@ final class GitFocusedRepoRuntimeStore {
         recordStashActivity(
           actionID: actionID, operationID: operationID, evidence: evidence, succeeded: false,
           error: error, context: resolved)
-        return .failed(stashFailure(actionID: actionID, error: error))
+        return .failed(
+          toldStashFailure(
+            error, actionID: actionID, operationID: operationID, model: model, context: resolved))
       }
     }
   }

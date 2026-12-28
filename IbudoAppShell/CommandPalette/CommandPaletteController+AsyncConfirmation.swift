@@ -60,6 +60,29 @@ extension CommandPaletteController {
     waiters.forEach { $0.resume() }
   }
 
+  /// For a result the palette no longer waits for: the action left its workspace or tab, as a switch
+  /// or a new tab does, or the palette was opened again while it ran. What is shown stays as it is,
+  /// but the use counts and the user is still told about a failure.
+  func settleStaleResult(
+    _ result: ActionDispatchResult, of request: ActionRequest, sourceRow: RootSearchRow?
+  ) {
+    if case .succeeded(let receipt) = result {
+      recordUsageIfNeeded(receipt.actionID, sourceRow: sourceRow)
+    } else {
+      reportFailure(result, of: request)
+    }
+  }
+
+  func reportFailure(_ result: ActionDispatchResult, of request: ActionRequest) {
+    switch result {
+    case .unavailable(let refusal) where !refusal.isAlreadyTold:
+      reportRefusal(of: request, refusal.reason, refusal.diagnosticCode)
+    case .failed(let failure) where !failure.isAlreadyTold:
+      reportRefusal(of: request, failure.message, failure.diagnostic.diagnosticCode)
+    default: break
+    }
+  }
+
   func makeDynamicConfirmationRetry(
     prompt: ActionConfirmationPrompt,
     request: ActionRequest,
@@ -127,19 +150,19 @@ extension CommandPaletteController {
           return
         }
         guard retry.enterDispatch() else { return }
+        pendingDispatchTask = nil
         let result = try await dispatchAfterPreflight(
           request,
           context,
           .confirmed(prompt.id)
         )
-        try Task.checkCancellation()
         guard
           dispatchSessionIsCurrent(
             dispatchSessionGeneration,
             canceling: focusRestorationHandle
           )
         else {
-          if let result { recordUsage(of: result, sourceRow: sourceRow) }
+          if let result { settleStaleResult(result, of: request, sourceRow: sourceRow) }
           return
         }
         if let result {

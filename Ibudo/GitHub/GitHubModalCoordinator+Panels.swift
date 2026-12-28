@@ -41,7 +41,8 @@ extension GitHubModalCoordinator {
       state: state,
       submit: { [weak self] in self?.submitForTesting() },
       cancel: { [weak self] in self?.cancelForTesting() })
-    return panel(title: request.prompt.title, width: 520, height: 240, rootView: view)
+    return panel(
+      title: request.prompt.title, width: 520, height: 240, rootView: view, fitsContent: true)
   }
 
   func createValue() -> GitHubCreatePullRequestFormValue {

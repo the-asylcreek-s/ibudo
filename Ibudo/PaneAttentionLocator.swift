@@ -44,8 +44,11 @@ extension IbudoRuntime {
   }
 
   /// What the bell and the status-bar count show: only panes that are still in a workspace.
-  func paneAttentionInbox(store: PaneStatusStore = .shared) -> PaneAttentionInbox {
-    PaneAttentionInbox(items: store.attentionItems, locate: paneAttentionLocator().locate)
+  func paneAttentionInbox(
+    store: PaneStatusStore = .shared, bell: BellStore = .shared
+  ) -> PaneAttentionInbox {
+    PaneAttentionInbox(
+      items: store.attentionItems + bell.items, locate: paneAttentionLocator().locate)
   }
 
   /// True when the displayed server, workspace and tab show the pane. A pane behind another one in

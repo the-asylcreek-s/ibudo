@@ -566,13 +566,14 @@ public final class CommandPaletteController {
           )
           return
         }
+        // Started now, so the next action must not cancel it.
+        pendingDispatchTask = nil
         if let result = try await dispatchAfterPreflight(request, context, .none) {
-          try Task.checkCancellation()
           guard
             dispatchSessionIsCurrent(
               dispatchSessionGeneration,
               canceling: preservedFocusRestorationHandle)
-          else { return recordUsage(of: result, sourceRow: sourceRow) }
+          else { return settleStaleResult(result, of: request, sourceRow: sourceRow) }
           handleDispatchResult(
             result,
             request: request,
@@ -646,7 +647,7 @@ public final class CommandPaletteController {
     sourceRow: RootSearchRow?
   ) {
     guard dispatchSessionIsCurrent(paletteSessionGeneration, canceling: focusRestorationHandle)
-    else { return recordUsage(of: result, sourceRow: sourceRow) }
+    else { return settleStaleResult(result, of: request, sourceRow: sourceRow) }
     switch result {
     case .succeeded(let receipt):
       presentSuccessfulResult(result)
@@ -657,7 +658,7 @@ public final class CommandPaletteController {
         handle: focusRestorationHandle,
         focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch
       )
-    case .unavailable(let unavailable):
+    case .unavailable:
       restoreOpenState(
         context: context,
         query: preservedQuery,
@@ -668,7 +669,7 @@ public final class CommandPaletteController {
           context: context,
           previousHandle: focusRestorationHandle,
           focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch))
-      reportRefusal(of: request, unavailable.reason, unavailable.diagnosticCode)
+      reportFailure(result, of: request)
     case .requiresConfirmation(let prompt):
       let generation = paletteSessionGeneration
       let confirmed = confirmAction(prompt, request, context)
@@ -713,7 +714,7 @@ public final class CommandPaletteController {
           reason: .commandPaletteActionCompleted
         )
       }
-    case .failed(let failure):
+    case .failed:
       restoreOpenState(
         context: context,
         query: preservedQuery,
@@ -724,13 +725,13 @@ public final class CommandPaletteController {
           context: context,
           previousHandle: focusRestorationHandle,
           focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch))
-      reportRefusal(of: request, failure.message, failure.diagnostic.diagnosticCode)
+      reportFailure(result, of: request)
     }
   }
 
   /// Send Composer reports its own failures, except that the last send is still going or that the
   /// remote workspace refused before the composer was asked.
-  private func reportRefusal(of request: ActionRequest, _ message: String, _ code: String) {
+  func reportRefusal(of request: ActionRequest, _ message: String, _ code: String) {
     guard request.id != "composer.send" || code == ComposerSendDiagnosticCode.sendPending.rawValue
       || ActionUnavailable(reason: message, diagnosticCode: code).isRemoteWorkspaceRefusal
     else { return }
@@ -772,14 +773,7 @@ public final class CommandPaletteController {
     )
   }
 
-  /// An action still counts as used when it leaves the palette's workspace or tab, as a switch or a
-  /// new tab does. Nothing else about its result applies there.
-  func recordUsage(of result: ActionDispatchResult, sourceRow: RootSearchRow?) {
-    guard case .succeeded(let receipt) = result else { return }
-    recordUsageIfNeeded(receipt.actionID, sourceRow: sourceRow)
-  }
-
-  private func recordUsageIfNeeded(_ actionID: ActionID, sourceRow: RootSearchRow?) {
+  func recordUsageIfNeeded(_ actionID: ActionID, sourceRow: RootSearchRow?) {
     // Pane IDs die with their pane, and a Recent section would reorder the panes.
     guard !SSHSecretInsertionActionID.contains(actionID), sourceRow?.kind != .pane else { return }
     // Dynamic results share dispatch commands, but their usage belongs to the selected item.

@@ -671,15 +671,15 @@ struct GitStashMutationServiceSwiftPMTests {
   }
 
   @Test
-  func commandFailureDoesNotExposeRawGitStderr() async {
-    let sensitive = "secret-stash /Users/person/project/private.txt file-content-token"
+  func commandFailureCarriesGitsRedactedReason() async {
+    let stderr = "error: could not restore untracked files: token=hunter2"
     let runner = StashRecordingCommandRunner(
       result: GitCommandResult(
         stdout: Data(),
-        stderr: Data(sensitive.utf8),
+        stderr: Data(stderr.utf8),
         exitCode: 1,
         commandSummary: "git stash apply repo=repo",
-        stderrPreview: sensitive
+        stderrPreview: stderr
       ))
     let objectID = try! GitObjectID(String(repeating: "a", count: 40))
     let service = GitStashMutationService(
@@ -701,8 +701,8 @@ struct GitStashMutationServiceSwiftPMTests {
       Issue.record("Expected command-started failure")
       return
     }
-    #expect(error.message == "Git stash mutation failed.")
-    #expect(!error.message.contains(sensitive))
+    #expect(error.message.hasPrefix("error: could not restore untracked files: token="))
+    #expect(!error.message.contains("hunter2"))
     #expect(error.redactedCommandSummary == "git stash apply repo=repo")
   }
 

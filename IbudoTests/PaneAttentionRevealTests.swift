@@ -182,7 +182,7 @@ extension ForwardedFilesOwnershipTests {
     store.setRecords([ProgramStatusRecord(state: .blocked, updatedAt: 3)], for: localPane)
     store.setRecords([ProgramStatusRecord(state: .done, updatedAt: 2)], for: "files-terminal")
     store.setRecords([ProgramStatusRecord(state: .blocked, updatedAt: 1)], for: "closed-pane")
-    let inbox = viewer.paneAttentionInbox(store: store)
+    let inbox = viewer.paneAttentionInbox(store: store, bell: BellStore())
     XCTAssertEqual(inbox.needsYou.map(\.item.paneID), [localPane])
     XCTAssertEqual(inbox.finished.map(\.item.paneID), ["files-terminal"])
     XCTAssertEqual(inbox.count, 2)

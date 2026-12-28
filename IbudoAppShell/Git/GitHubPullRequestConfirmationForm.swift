@@ -75,7 +75,8 @@ public struct GitHubPullRequestConfirmationFormView: View {
       .overlay(alignment: .top) { SeparatorLine(axis: .horizontal) }
     }
     .font(AppChromeStyle.bodyFont(size: 12))
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .frame(width: 520)
+    .frame(minHeight: 240, maxHeight: .infinity)
     .background {
       WindowGlassBackground()
         .ignoresSafeArea()
