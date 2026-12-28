@@ -73,7 +73,8 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
       GestureFailurePresenter.reportPaletteRefusal("Check the branch.", "github_checkout_cancelled")
       GestureFailurePresenter.reportPaletteRefusal("Still open?", "close_not_applied")
     }
-    XCTAssertEqual(reports, ["Action failed: Check the branch.", "Action not confirmed: Still open?"])
+    XCTAssertEqual(
+      reports, ["Action not confirmed: Check the branch.", "Action not confirmed: Still open?"])
   }
 
   func testUnwaitedWorkSaysWhatFailedUnlessOnlyTheReplyWasLost() async {
@@ -147,16 +148,31 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
       messages, ["The workspace connection is unavailable.", "The action could not be completed."])
   }
 
-  func testARefusedCommitShowsItsReason() {
+  func testARefusedCommitOrPushShowsItsReason() {
     var messages: [String] = []
     let presenter = GestureFailurePresenter { _, message in messages.append(message) }
     GestureFailurePresenter.$override.withValue(presenter) {
-      GestureFailurePresenter.reportDispatch(
-        .unavailable(ActionUnavailable(
-          reason: "A Git file operation is pending.", diagnosticCode: "git_file_operation_pending")),
-        action: "git.commit", source: "git_panel", reportsRemoteRefusal: false)
+      for action: ActionID in ["git.commit", "git.push"] {
+        GestureFailurePresenter.reportDispatch(
+          .unavailable(ActionUnavailable(
+            reason: "A Git file operation is pending.", diagnosticCode: "git_file_operation_pending")),
+          action: action, source: "git_panel", reportsRemoteRefusal: false)
+      }
     }
-    XCTAssertEqual(messages, ["A Git file operation is pending."])
+    XCTAssertEqual(
+      messages, ["A Git file operation is pending.", "A Git file operation is pending."])
+  }
+
+  func testAnUnconfirmedPullRequestResultIsNotCalledAFailure() {
+    var titles: [String] = []
+    let presenter = GestureFailurePresenter { title, _ in titles.append(title) }
+    GestureFailurePresenter.$override.withValue(presenter) {
+      for code in ["github_merge_unresolved", "github_checkout_uncertain", "github_merge_not_applied"] {
+        GestureFailurePresenter.reportAfterReturn(
+          .unavailable(ActionUnavailable(reason: "Reason.", diagnosticCode: code)))
+      }
+    }
+    XCTAssertEqual(titles, ["Action not confirmed", "Action not confirmed", "Action failed"])
   }
 
   func testGestureCompletionReportsOnceOnOwnerAndViewer() async throws {

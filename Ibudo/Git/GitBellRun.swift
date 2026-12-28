@@ -60,12 +60,13 @@ struct GitBellRun {
       detail: error.message, shownElsewhere: shownElsewhere)
   }
 
-  /// True when the user has been told or can see it.
+  /// True when the user has been told or can see it. A sheet still has to show it, and reports it
+  /// if it closes first.
   @discardableResult
   func report(_ title: String, detail: String, shownElsewhere: Bool) -> Bool {
     if shownElsewhere {
       dropped()
-      return true
+      return !Self.sheetShowsFailure()
     }
     guard notices != nil else { return false }
     let detail = GitDiagnosticText.domainMessage(detail)

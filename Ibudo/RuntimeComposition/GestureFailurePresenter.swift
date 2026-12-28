@@ -199,7 +199,15 @@ final class GestureFailurePresenter {
     if code == "github_merge_cleanup_incomplete" {
       return GitHubModalCoordinator.mergeCleanupIssuesTitle
     }
-    return unconfirmed(code) == nil && code != "close_not_applied" ? "Action failed" : unconfirmedTitle
+    let isUnconfirmed =
+      switch code {
+      case "close_not_applied", "github_owner_receipt_pending", "github_checkout_uncertain",
+        "github_checkout_cancelled":
+        true
+      default:
+        code.hasPrefix("github_") && code.hasSuffix("_unresolved") || unconfirmed(code) != nil
+      }
+    return isUnconfirmed ? unconfirmedTitle : "Action failed"
   }
 
   /// The server may still have done these, so they are not called failures.
