@@ -143,6 +143,28 @@ struct PaneAttentionSwiftPMTests {
     #expect(inbox.needsYouCount == 2)
   }
 
+  @Test func aNoticeOutlivesItsPaneAndNamesItsPlace() {
+    let items = [
+      PaneAttentionItem(
+        paneID: "gone", level: .finished(.done), updatedAt: 2, noticeID: "n", place: "repo"),
+      PaneAttentionItem(paneID: "gone", level: .finished(.done), updatedAt: 1),
+    ]
+    let inbox = PaneAttentionInbox(items: items) { _ in nil }
+    #expect(inbox.finished.map(\.item.id) == ["n"])
+    #expect(inbox.finished.map(\.location.path) == ["repo"])
+  }
+
+  @Test func theBellStaysBrightForAFailureOrAQuestionButNotForDone() {
+    func bright(_ level: PaneAttentionLevel) -> Bool {
+      PaneAttentionInbox(items: [PaneAttentionItem(level: level, updatedAt: 1, noticeID: "n")]) {
+        _ in nil
+      }.keepsBellBright
+    }
+    #expect(bright(.needsYou))
+    #expect(bright(.finished(.failed)))
+    #expect(!bright(.finished(.done)))
+  }
+
   @Test func workspaceSummaryTakesTheTopGlyphAndCountsNeedsYou() {
     let items = [
       PaneAttentionItem(paneID: "a", level: .needsYou, updatedAt: 1),

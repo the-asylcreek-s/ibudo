@@ -58,9 +58,9 @@ Shell commands, build tools, and coding agents running inside your panes can sur
 - **Progress bars:** supports **OSC 9;4** progress reports.
 - **Program status:** supports **OSC 7501** (`idle`, `working`, `blocked`, `done`, `error`), including blocked kinds (`permission`, `question`, `auth`).
 
-ibùdó displays these in the **notifications bell** on the bottom bar, workspace and tab attention indicators, the macOS Dock badge, and macOS notification banners when a pane you aren't currently viewing finishes or needs attention. Finished panes stay marked unread while the window is closed, and status syncs across every Mac viewing the same remote workspace.
+ibùdó displays these in the **notifications bell** on the bottom bar, workspace and tab attention indicators, and the macOS Dock badge. When a pane you aren't currently viewing finishes or needs attention, the bell says so in words while ibùdó is in front, and you get a macOS notification when it isn't. Finished panes stay marked unread while the window is closed, and status syncs across every Mac viewing the same remote workspace.
 
-Configure banners, sounds, and the Dock badge in **Settings → Notifications**.
+Configure macOS notifications, sounds, and the Dock badge in **Settings → Notifications**. With macOS notifications off, everything waits in the bell and there is no sound.
 
 ---
 

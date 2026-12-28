@@ -77,7 +77,6 @@ final class SSHImagePasteOwner {
     if event.phase == .captured {
       let origin = capture(event.origin)
       origins[id.uuidString] = origin
-      notifications.preparePermission(eventID: id.uuidString)
       let span = trace.startSpan(name: "ssh.image_paste", category: .externalOperation,
         attributes: attributes(event), startedAt: event.capturedAt)
       operations[id] = Operation(origin: origin, span: span, phase: .captured,
@@ -145,9 +144,10 @@ final class SSHImagePasteOwner {
     if event.phase == .cancelled { operation.span.cancel() }
     else { operation.span.finish(status: failed ? .failed : .succeeded) }
     if failed || !isOriginSelected(operation.origin) {
+      let paneID = operation.origin.eventOrigin.paneContentID
       Task { [notifications] in
         await notifications.notify(eventID: id.uuidString, failed: failed, uploaded: uploaded, fileCount: event.isFilePaste ? event.fileCount : nil,
-          cancelled: event.phase == .cancelled)
+          cancelled: event.phase == .cancelled, paneID: paneID)
       }
     }
   }

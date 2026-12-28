@@ -10,12 +10,15 @@ private final class NotifierFixture {
   let pane: PaneContentID = "p1"
   var now = Date(timeIntervalSince1970: 1000)
   var onScreen: Set<PaneContentID> = []
+  var inFront = false
   var config = IbudoConfig.defaults.notifications
   var locations: [PaneContentID: PaneAttentionLocation] = [
     "p1": PaneAttentionLocation(workspaceName: "api", tabTitle: "server", paneTitle: "server")
   ]
   var inboxCount = 0
   private(set) var banners: [PaneAlertNotifier.Banner] = []
+  private(set) var said: [String] = []
+  private(set) var saidLevels: [PaneAttentionLevel] = []
   private(set) var withdrawn: [PaneContentID] = []
   private(set) var badges: [String?] = []
   private(set) var notifier: PaneAlertNotifier!
@@ -25,8 +28,13 @@ private final class NotifierFixture {
     notifier = PaneAlertNotifier(
       store: store, config: { [unowned self] in config },
       isPaneOnScreen: { [unowned self] in onScreen.contains($0) },
+      isInFront: { [unowned self] in inFront },
       now: { [unowned self] in now }, locate: { [unowned self] in locations[$0] },
       inboxCount: { [unowned self] in inboxCount }, post: { [unowned self] in banners.append($0) },
+      say: { [unowned self] in
+        said.append($0)
+        saidLevels.append($1)
+      },
       withdraw: { [unowned self] in withdrawn.append($0) },
       setBadge: { [unowned self] in badges.append($0) }, badgeDelay: .milliseconds(1))
   }
@@ -95,6 +103,48 @@ final class PaneAlertNotifierTests: XCTestCase {
     XCTAssertTrue(fixture.banners.isEmpty)
   }
 
+  func testInFrontWhenTheWindowEndsSaysTheAlertInsteadOfPostingIt() {
+    let fixture = NotifierFixture()
+    fixture.store.setRecords(
+      [.init(state: .blocked, kind: .permission, app: "claude", updatedAt: 5)], for: fixture.pane)
+    fixture.store.raise(
+      PaneAlert(
+        paneID: fixture.pane, kind: .blocked, source: .record, app: "claude",
+        blockedKind: .permission, updatedAt: 5))
+    fixture.inFront = true
+    fixture.flushAfterTheWindow()
+
+    XCTAssertEqual(fixture.said, ["claude needs permission"])
+    XCTAssertEqual(fixture.saidLevels, [.needsYou])
+    XCTAssertTrue(fixture.banners.isEmpty)
+  }
+
+  func testInFrontTheSoundIsPostedOnItsOwn() {
+    let fixture = NotifierFixture()
+    fixture.inFront = true
+    fixture.config.soundEnabled = true
+    fixture.finish()
+    fixture.flushAfterTheWindow()
+
+    XCTAssertEqual(fixture.said, ["make finished"])
+    XCTAssertEqual(fixture.saidLevels, [.finished(.done)])
+    XCTAssertEqual(fixture.banners.map(\.soundOnly), [true])
+    XCTAssertEqual(fixture.banners.map(\.sound), [true])
+    XCTAssertTrue(fixture.notifier.isBannerWanted(for: fixture.pane))
+  }
+
+  func testInFrontWithMacOSNotificationsOffOnlyTheWordsRemain() {
+    let fixture = NotifierFixture()
+    fixture.inFront = true
+    fixture.config.macosEnabled = false
+    fixture.config.soundEnabled = true
+    fixture.finish()
+    fixture.flushAfterTheWindow()
+
+    XCTAssertEqual(fixture.said, ["make finished"])
+    XCTAssertTrue(fixture.banners.isEmpty)
+  }
+
   func testTheBannerIsWithdrawnOnceThePaneNoLongerNeedsTheUser() {
     let fixture = NotifierFixture()
     fixture.finish()
@@ -150,12 +200,13 @@ final class PaneAlertNotifierTests: XCTestCase {
     XCTAssertFalse(fixture.notifier.isBannerWanted(for: fixture.pane))
   }
 
-  func testDisabledMacOSNotificationsPostNothing() {
+  func testAwayWithMacOSNotificationsDisabledNothingIsPostedOrSaid() {
     let fixture = NotifierFixture()
     fixture.config.macosEnabled = false
     fixture.finish()
     fixture.flushAfterTheWindow()
     XCTAssertTrue(fixture.banners.isEmpty)
+    XCTAssertTrue(fixture.said.isEmpty)
   }
 
   func testAPaneThatNoLongerNeedsAttentionIsDropped() {

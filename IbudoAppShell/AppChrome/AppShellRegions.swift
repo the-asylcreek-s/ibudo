@@ -393,6 +393,8 @@ struct BottomBarContent {
 
 struct StatusBarView: View {
   let content: BottomBarContent
+  /// Too narrow for words beside the bell: they would push the bar wider than the window.
+  @State private var isNarrow = false
 
   private var workspaceNavigation: StatusBarWorkspaceNavigationView? { content.workspaceNavigation }
   private var modes: [RightSidebarModeDescriptor] { content.modes }
@@ -403,6 +405,8 @@ struct StatusBarView: View {
   private var paneAttention: PaneAttentionInputs? { content.paneAttention }
 
   var body: some View {
+    let words = paneAttention == nil ? nil : BellStore.shared.words
+    let wordsFloat = isNarrow || words?.wraps == true
     HStack(spacing: 10) {
       if let workspaceNavigation {
         workspaceNavigation
@@ -412,7 +416,16 @@ struct StatusBarView: View {
       Spacer(minLength: 0)
 
       if let paneAttention {
-        PaneAttentionBellButton(inbox: paneAttention.inbox(), reveal: paneAttention.reveal)
+        HStack(spacing: 6) {
+          if let words, !wordsFloat {
+            CappedWidth(maximum: BellWordsView.maxWidth, shrinks: true) {
+              BellWordsView(words: words, showsSpinner: true)
+            }
+            .transition(ChromeMotion.fade)
+          }
+          PaneAttentionBellButton(inbox: paneAttention.inbox(), reveal: paneAttention.reveal)
+        }
+        .chromeAnimation(value: words)
       }
 
       if let toggleComposer {
@@ -469,6 +482,26 @@ struct StatusBarView: View {
     .background(AppChromeStyle.activityFill)
     .overlay(alignment: .top) {
       SeparatorLine(axis: .horizontal)
+    }
+    .onGeometryChange(for: Bool.self) { [width = IbudoTheme.scaled(640)] in
+      $0.size.width < width
+    } action: { isNarrow = $0 }
+    // A sentence sits above the bar: a taller bar would resize the terminals. It hangs from a
+    // zero-height line on the top edge, as an alignment guide does not apply from inside a group.
+    .overlay(alignment: .top) {
+      Color.clear.frame(height: 0).overlay(alignment: .bottomTrailing) {
+        Group {
+          if let words, wordsFloat {
+            BellWordsBubble(words: words, showsSpinner: true)
+              .frame(maxWidth: BellWordsView.maxWidth, alignment: .trailing)
+              .padding(.trailing, AppChromeStyle.innerPadding)
+              .padding(.bottom, 4)
+              .allowsHitTesting(false)
+              .transition(ChromeMotion.fade)
+          }
+        }
+        .chromeAnimation(value: words)
+      }
     }
     .accessibilityElement(children: .contain)
   }

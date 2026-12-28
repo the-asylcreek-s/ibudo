@@ -90,6 +90,10 @@ extension GitFocusedRepoRuntimeStore {
       memory: panelMemory.tab(workspaceTabID)
     )
     model.executionRuntime = executionRuntime
+    model.isPanelInFront = { [weak self] in
+      GitRuntimeComposition.notices?.isInFront() == true
+        && self?.visibleGitPanelTabID() == workspaceTabID
+    }
     models[workspaceTabID] = model
     return model
   }

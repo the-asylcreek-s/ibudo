@@ -10,11 +10,12 @@ public struct PaneStatusNotificationResponse: Sendable, Equatable {
 extension ImagePasteNotificationService {
   nonisolated static let paneStatusCategory = "pane-status"
   nonisolated static let paneStatusPaneIDKey = "pane_status_pane_id"
+  nonisolated static let paneStatusSoundOnlyKey = "pane_status_sound_only"
 
   /// One banner per pane: a repeat replaces the earlier one. Asks for permission the first time.
   public func notifyPaneStatus(
     title: String, subtitle: String, body: String, paneID: PaneContentID, sound: Bool,
-    isStillWanted: @MainActor () -> Bool
+    soundOnly: Bool = false, isStillWanted: @MainActor () -> Bool
   ) async {
     preparePermission(eventID: nil, record: { _, _ in })
     _ = await permission?.value
@@ -27,9 +28,17 @@ extension ImagePasteNotificationService {
     content.body = body
     if sound { content.sound = .default }
     content.userInfo = [Self.paneStatusPaneIDKey: paneID.rawValue]
+    if soundOnly { content.userInfo[Self.paneStatusSoundOnlyKey] = true }
     try? await client.add(
       UNNotificationRequest(
         identifier: Self.paneStatusIdentifier(paneID), content: content, trigger: nil))
+  }
+
+  /// How macOS shows a notification that arrives while ibùdó is active.
+  nonisolated static func paneStatusPresentation(_ content: UNNotificationContent)
+    -> UNNotificationPresentationOptions
+  {
+    content.userInfo[paneStatusSoundOnlyKey] == nil ? [.banner, .list, .sound] : [.sound]
   }
 
   nonisolated static func paneStatusIdentifier(_ paneID: PaneContentID) -> String {

@@ -82,7 +82,12 @@ extension PaneActionHandlers {
         request, store: store, claimPaneKeyboardFocus: claimPaneKeyboardFocus)
       {
         request.creation.failed(request.source, unavailable.diagnosticCode)
-        GestureFailurePresenter.report(unavailable.diagnosticCode)
+        if unavailable.diagnosticCode == "folder_missing" {
+          // Its reason names the folder.
+          GestureFailurePresenter.report(unavailable.diagnosticCode, unavailable.reason)
+        } else {
+          GestureFailurePresenter.report(unavailable.diagnosticCode)
+        }
       }
     }
     return succeeded(actionID)
@@ -109,7 +114,7 @@ extension PaneActionHandlers {
       created = try await request.send(
         request.tabID, request.source, request.placement, request.cwd)
     } catch {
-      return .unavailable(unavailable(TerminalLinkOpener.reason(error)))
+      return .unavailable(unavailable(TerminalLinkOpener.reason(error), cwd: request.cwd))
     }
     guard
       await request.creation.layoutChanges.wait(
@@ -130,10 +135,10 @@ extension PaneActionHandlers {
     Refused(result: .unavailable(unavailable(code)))
   }
 
-  private static func unavailable(_ code: String) -> ActionUnavailable {
+  private static func unavailable(_ code: String, cwd: String? = nil) -> ActionUnavailable {
     ActionUnavailable(
       reason: code == "folder_missing"
-        ? GestureFailurePresenter.folderMissing
+        ? GestureFailurePresenter.folderMissing(cwd)
         : GestureFailurePresenter.unconfirmed(code) ?? "The pane could not be created.",
       diagnosticCode: code)
   }

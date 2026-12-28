@@ -194,6 +194,10 @@ final class GitRemoteSyncWorkflowCoordinator {
       unresolvedBlock: previous?.unresolvedBlock)
     projections[repositoryID] = projection
     notify(repositoryID, projection)
+    notifier?.began(
+      GitRemoteSyncNotice.runningTitle(action: request.action, authority: request.authority),
+      action: request.action, repositoryID: repositoryID, operationID: operationID,
+      paneID: request.sourcePaneContentID)
     let requestID = GitRequestID(UUID().uuidString)
     request.executionRuntime?.bindOperation(
       operationID, bundle: request.refreshBundle ?? request.bundle)
@@ -289,6 +293,7 @@ final class GitRemoteSyncWorkflowCoordinator {
       await refreshGitHub(repositoryID, gitHubEffect)
     }
     guard !isTerminating else {
+      notifier?.dropped(operationID: operationID)
       tasks[repositoryID] = nil
       if let startedAt {
         activityRecorder?.finish(
@@ -332,15 +337,20 @@ final class GitRemoteSyncWorkflowCoordinator {
         commandStartDisposition: result.commandStartDisposition,
         startedAt: startedAt)
     }
-    if let notifier,
-      let notice = GitRemoteSyncNotice.make(
-        action: request.action, outcome: presentationOutcome,
-        commandSucceeded: outcome == .succeeded,
-        diagnosticCode: diagnosticCode, diagnosticMessage: diagnosticMessage,
-        snapshot: refreshAcceptance?.snapshot)
+    guard let notifier else { return }
+    if let notice = GitRemoteSyncNotice.make(
+      action: request.action, outcome: presentationOutcome,
+      commandSucceeded: outcome == .succeeded,
+      diagnosticCode: diagnosticCode, diagnosticMessage: diagnosticMessage,
+      snapshot: refreshAcceptance?.snapshot)
     {
       // Unawaited: a first-run permission prompt must not hold the operation or app quit.
-      Task { await notifier.notify(notice, repositoryID: repositoryID, operationID: operationID) }
+      Task {
+        await notifier.notify(
+          notice, action: request.action, repositoryID: repositoryID, operationID: operationID)
+      }
+    } else {
+      notifier.dropped(operationID: operationID)
     }
   }
 

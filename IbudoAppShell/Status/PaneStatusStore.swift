@@ -112,7 +112,7 @@ public final class PaneStatusStore: Observable {
   public var attentionItems: [PaneAttentionItem] {
     self[observingEveryPane: EveryPane()]
       .compactMap { PaneAttentionItem(paneID: $0.key, sources: $0.value) }
-      .sorted { ($0.updatedAt, $0.paneID.rawValue) > ($1.updatedAt, $1.paneID.rawValue) }
+      .sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
   }
 
   public func summary(for paneIDs: some Sequence<PaneContentID>) -> WorkspaceAttentionSummary {
