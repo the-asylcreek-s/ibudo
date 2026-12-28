@@ -445,6 +445,42 @@ final class RuntimeLaunchBootstrapGitStaleResultsTests: RuntimeLaunchBootstrapGi
     }
     XCTAssertTrue(gitActivity.isEmpty)
   }
+
+  func testCommitFailureStartedFromThePaletteIsAnnounced() async throws {
+    let notifier = RecordingGitNotifier()
+    GitRuntimeComposition.remoteSyncNotifier = notifier
+    defer { GitRuntimeComposition.remoteSyncNotifier = nil }
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let staged = snapshot(
+      repoRoot: canonicalPath(repo),
+      files: [GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)])
+    let refresher = RecordingGitRefreshService(snapshots: Array(repeating: staged, count: 6))
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitRepositoryRefresh: { await refresher.refresh($0) },
+      gitCommit: { _ in throw GitFailureOperation.commit.error(for: repo.path) })
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let model = try focusedGitModel(in: runtime)
+
+    // The Git panel draws this one next to its button.
+    XCTAssertEqual(model.commitFromUserAction(message: "ship it"), .succeeded)
+    let shownInPanel = await waitUntilGitContext { model.lastInlineFailure != nil }
+    XCTAssertTrue(shownInPanel)
+    XCTAssertTrue(notifier.notices.isEmpty)
+
+    GestureFailurePresenter.$silence.withValue(.untilReturn) {
+      XCTAssertEqual(model.commitFromUserAction(message: "ship it"), .succeeded)
+    }
+    let announced = await waitUntilGitContext { !notifier.notices.isEmpty }
+    XCTAssertTrue(announced)
+    XCTAssertEqual(
+      notifier.notices,
+      [
+        GitRemoteSyncNotice(
+          title: "Commit failed", subtitle: "", body: "Commit failed.", isFailure: true)
+      ])
+  }
 }
 
 private enum GitFailureOperation: CaseIterable {
@@ -579,5 +615,16 @@ private actor QueueingGitRefreshService {
 
   func requests() -> [GitRefreshRequest] {
     recordedRequests
+  }
+}
+
+@MainActor
+private final class RecordingGitNotifier: GitRemoteSyncNotifying {
+  private(set) var notices: [GitRemoteSyncNotice] = []
+
+  func notify(
+    _ notice: GitRemoteSyncNotice, repositoryID: GitRepositoryID, operationID: GitOperationID
+  ) async {
+    notices.append(notice)
   }
 }

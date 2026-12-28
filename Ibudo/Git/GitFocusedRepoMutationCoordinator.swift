@@ -147,19 +147,25 @@ enum GitFocusedRepoMutation {
     }
   }
 
+  var name: String {
+    switch self {
+    case .file(let mutation): mutation.operation == .stage ? "Stage" : "Unstage"
+    case .fileBatch(let mutation): mutation.operation == .stage ? "Stage folder" : "Unstage folder"
+    case .bulk(let mutation): mutation.operation == .stage ? "Stage all" : "Unstage all"
+    case .revert: "Revert"
+    case .hunk(let mutation): mutation.file.lane == .staged ? "Unstage hunk" : "Stage hunk"
+    case .commit(let mutation): mutation.amend ? "Amend" : "Commit"
+    }
+  }
+
   var failureMessage: String {
     switch self {
-    case .file(let mutation):
-      "\(mutation.operation == .stage ? "Stage" : "Unstage") failed. Retry after refreshing Git status."
-    case .fileBatch(let mutation):
-      "\(mutation.operation == .stage ? "Stage folder" : "Unstage folder") failed. Retry after refreshing Git status."
-    case .bulk(let mutation):
-      "\(mutation.operation == .stage ? "Stage all" : "Unstage all") failed. Refresh Git status and retry."
-    case .revert: "Revert failed. Refresh Git status before retrying."
+    case .file, .fileBatch: "\(name) failed. Retry after refreshing Git status."
+    case .bulk: "\(name) failed. Refresh Git status and retry."
+    case .revert: "\(name) failed. Refresh Git status before retrying."
     case .hunk(let mutation):
       "Could not \(mutation.file.lane == .staged ? "unstage" : "stage") the hunk. Refresh the diff before retrying."
-    case .commit(let mutation):
-      "\(mutation.amend ? "Amend" : "Commit") failed. Fix the reported issue and retry."
+    case .commit: "\(name) failed. Fix the reported issue and retry."
     }
   }
 
@@ -884,8 +890,9 @@ extension GitFocusedRepoRuntimeModel {
         publishStaleMutation(mutation)
       }
       await refreshAfterMutation(mutation, completion: completion)
-      if case .failed(let error) = completion.commandStartedDisposition, mutationIsCurrent(mutation) {
-        publishFailedMutation(mutation, error: error)
+      if case .failed(let error) = completion.commandStartedDisposition {
+        if mutationIsCurrent(mutation) { publishFailedMutation(mutation, error: error) }
+        announcePaletteFailure(mutation, error: error)
       }
       await endCoordinatedMutation?(mutation.context.repositoryID, mutation.operationID)
       mutationCoordinator.finish(mutation)
@@ -897,6 +904,25 @@ extension GitFocusedRepoRuntimeModel {
       } else {
         publishStaleMutation(mutation)
       }
+      announcePaletteFailure(mutation, error: error)
+    }
+  }
+
+  /// The palette closed when the operation started, and only the Git panel draws the inline failure.
+  private func announcePaletteFailure(_ mutation: GitFocusedRepoMutation, error: GitContractError) {
+    guard GestureFailurePresenter.silence == .untilReturn, error.code != .cancelled,
+      let notifier = GitRuntimeComposition.remoteSyncNotifier
+    else { return }
+    let outcome = error.diagnosticCode == "git_outcome_uncertain" ? "not confirmed" : "failed"
+    let notice = GitRemoteSyncNotice(
+      title: "\(mutation.name) \(outcome)", subtitle: "",
+      body: GitDiagnosticText.domainMessage(error.message), isFailure: true)
+    let repositoryID = mutation.context.repositoryID
+    Task {
+      notifier.began(
+        notice.title, repositoryID: repositoryID, operationID: mutation.operationID,
+        paneID: mutation.context.sourcePaneContentID)
+      await notifier.notify(notice, repositoryID: repositoryID, operationID: mutation.operationID)
     }
   }
 }
