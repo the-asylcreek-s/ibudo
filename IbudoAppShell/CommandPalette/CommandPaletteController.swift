@@ -572,7 +572,7 @@ public final class CommandPaletteController {
             dispatchSessionIsCurrent(
               dispatchSessionGeneration,
               canceling: preservedFocusRestorationHandle)
-          else { return }
+          else { return recordUsage(of: result, sourceRow: sourceRow) }
           handleDispatchResult(
             result,
             request: request,
@@ -645,7 +645,8 @@ public final class CommandPaletteController {
     preservedResults: RootSearchResult,
     sourceRow: RootSearchRow?
   ) {
-    guard searchState.workspaceIsCurrent else { return }
+    guard dispatchSessionIsCurrent(paletteSessionGeneration, canceling: focusRestorationHandle)
+    else { return recordUsage(of: result, sourceRow: sourceRow) }
     switch result {
     case .succeeded(let receipt):
       presentSuccessfulResult(result)
@@ -769,6 +770,13 @@ public final class CommandPaletteController {
       reason: .commandPaletteOpened,
       recordsDiagnostics: !SSHSecretInsertionActionID.contains(request.id)
     )
+  }
+
+  /// An action still counts as used when it leaves the palette's workspace or tab, as a switch or a
+  /// new tab does. Nothing else about its result applies there.
+  func recordUsage(of result: ActionDispatchResult, sourceRow: RootSearchRow?) {
+    guard case .succeeded(let receipt) = result else { return }
+    recordUsageIfNeeded(receipt.actionID, sourceRow: sourceRow)
   }
 
   private func recordUsageIfNeeded(_ actionID: ActionID, sourceRow: RootSearchRow?) {

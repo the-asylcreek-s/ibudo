@@ -210,8 +210,6 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertNotEqual(viewer.workspaceStore.selectedWorkspaceID, defaultID)
   }
 
-  /// A reveal on the same Mac is where the palette records use and restores focus; one that
-  /// switches Macs ends its session first.
   func testRunningAPaneRowOnTheShownMacMovesTheKeyboardAndRecordsNoUsage() async throws {
     let (viewer, _) = try await makeRuntime(owner: try paneScopeOwner())
     viewer.remoteServers.activateLocal()
@@ -230,6 +228,28 @@ extension ForwardedFilesOwnershipTests {
     assertViewerShowsItsOwn(first, viewer)
     XCTAssertNil(try viewer.commandUsageStore.usageEntry(actionID: row.usageID))
     XCTAssertNil(try viewer.commandUsageStore.usageEntry(actionID: "pane.reveal"))
+  }
+
+  func testSwitchingWorkspacesRecordsUsageWhicheverMacIsShownBeforeAndAfter() async throws {
+    let (viewer, graph) = try await makeRuntime(owner: try paneScopeOwner())
+    let local = viewer.workspaceStore.selectedWorkspaceID.rawValue
+    let palette = viewer.commandPaletteController
+    // Each step starts on the Mac the step before it ended on; the first starts on the owner's `base`.
+    for rowID in [
+      "workspace:\(graph.serverID):infra", "workspace:local:\(local)",
+      "workspace:\(graph.serverID):base",
+    ] {
+      palette.open(context: viewer.activeActionContext(focusedWindowID: "main-window"))
+      palette.updateQuery("Switch to")
+      await palette.waitForPendingSearchForTesting()
+      let row = try XCTUnwrap(palette.flatRows.first { $0.id == rowID }, rowID)
+
+      try await runRow(rowID, in: palette)
+      await viewer.waitForPendingCommandUsageWrites()
+
+      XCTAssertEqual(
+        try viewer.commandUsageStore.usageEntry(actionID: row.usageID)?.useCount, 1, rowID)
+    }
   }
 
   func testAnOwnerPaneThatAttachesUnderAnOpenPaletteLeavesItTheKeyboard() async throws {

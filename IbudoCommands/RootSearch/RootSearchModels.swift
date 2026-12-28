@@ -346,7 +346,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
   /// Local rows (nil owner) keep their IDs, so history recorded before servers were told apart still counts.
   /// Scoping again is a no-op, so rows that were already scoped pass through unchanged.
   public static func scopedUsageID(_ id: ActionID, toOwner owner: String?) -> ActionID {
-    guard let owner, id.rawValue.hasPrefix(itemUsagePrefix), !isOwnerScopedUsageID(id) else { return id }
+    guard let owner, isItemUsageID(id), !isOwnerScopedUsageID(id) else { return id }
     return ActionID(ownerUsagePrefix(owner) + id.rawValue.dropFirst(itemUsagePrefix.count))
   }
 
@@ -357,7 +357,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     return ActionID(itemUsagePrefix + id.rawValue.dropFirst(prefix.count))
   }
 
-  /// Whether the ID already names its server, which is what lets a forwarded workspace record it.
+  public static func isItemUsageID(_ id: ActionID) -> Bool { id.rawValue.hasPrefix(itemUsagePrefix) }
+
   public static func isOwnerScopedUsageID(_ id: ActionID) -> Bool {
     id.rawValue.hasPrefix(itemUsageID("owner").rawValue)
   }

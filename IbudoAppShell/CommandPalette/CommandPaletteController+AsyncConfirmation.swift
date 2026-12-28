@@ -139,6 +139,7 @@ extension CommandPaletteController {
             canceling: focusRestorationHandle
           )
         else {
+          if let result { recordUsage(of: result, sourceRow: sourceRow) }
           return
         }
         if let result {
