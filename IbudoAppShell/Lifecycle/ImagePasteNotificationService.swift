@@ -281,8 +281,10 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
 
   /// `keepsRow` is for an action the server may still have done.
   public func notifyGestureFailure(title: String, message: String, keepsRow: Bool) async {
+    // The id is the sentence, so a repeat replaces the earlier row and banner.
     await deliver(
-      Self.notice(title, message, idPrefix: "gesture-action-failure"), .refused, keepsRow: keepsRow)
+      BellNotice(id: "gesture-action-failure-\(message)", title: title, detail: message), .refused,
+      keepsRow: keepsRow)
   }
 
   public func notifyPasteFailure(message: String) async {

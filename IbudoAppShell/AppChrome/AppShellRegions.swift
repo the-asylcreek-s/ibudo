@@ -403,6 +403,7 @@ struct StatusBarView: View {
   private var paneAttention: PaneAttentionInputs? { content.paneAttention }
 
   var body: some View {
+    let words = paneAttention == nil ? nil : BellStore.shared.words
     HStack(spacing: 10) {
       if let workspaceNavigation {
         workspaceNavigation
@@ -412,11 +413,12 @@ struct StatusBarView: View {
       Spacer(minLength: 0)
 
       if let paneAttention {
-        let words = BellStore.shared.words
         HStack(spacing: 6) {
-          if let words {
-            BellWordsView(words: words, showsSpinner: true)
-              .transition(ChromeMotion.fade)
+          if let words, !words.wraps {
+            BellWordsWidthCap(maximum: BellWordsView.maxWidth) {
+              BellWordsView(words: words, showsSpinner: true)
+            }
+            .transition(ChromeMotion.fade)
           }
           PaneAttentionBellButton(inbox: paneAttention.inbox(), reveal: paneAttention.reveal)
         }
@@ -477,6 +479,23 @@ struct StatusBarView: View {
     .background(AppChromeStyle.activityFill)
     .overlay(alignment: .top) {
       SeparatorLine(axis: .horizontal)
+    }
+    // A sentence sits above the bar: a taller bar would resize the terminals. It hangs from a
+    // zero-height line on the top edge, as an alignment guide does not apply from inside a group.
+    .overlay(alignment: .top) {
+      Color.clear.frame(height: 0).overlay(alignment: .bottomTrailing) {
+        Group {
+          if let words, words.wraps {
+            BellWordsBubble(words: words, showsSpinner: true)
+              .frame(maxWidth: BellWordsView.maxWidth, alignment: .trailing)
+              .padding(.trailing, AppChromeStyle.innerPadding)
+              .padding(.bottom, 4)
+              .allowsHitTesting(false)
+              .transition(ChromeMotion.fade)
+          }
+        }
+        .chromeAnimation(value: words)
+      }
     }
     .accessibilityElement(children: .contain)
   }

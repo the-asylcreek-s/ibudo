@@ -4,6 +4,7 @@ import SwiftUI
 /// "Fetching origin…", then "✓ Fetched origin", beside the bell in both bottom bars.
 struct BellWordsView: View {
   static let identifier = "status-bell-words"
+  static var maxWidth: CGFloat { IbudoTheme.scaled(340) }
 
   let words: BellStore.Words
   /// The docked bar has no ring around the bell, so the words carry the spinner.
@@ -15,7 +16,7 @@ struct BellWordsView: View {
         PaneStatusGlyph(indicator: words.level.indicator, size: 10)
       }
       Text(words.text)
-        .lineLimit(1)
+        .lineLimit(words.wraps ? 3 : 1)
         .truncationMode(.middle)
         .contentTransition(.opacity)
     }
@@ -23,6 +24,43 @@ struct BellWordsView: View {
     .foregroundStyle(AppChromeStyle.primaryText)
     .accessibilityElement(children: .combine)
     .accessibilityIdentifier(Self.identifier)
+  }
+}
+
+/// The words in their own glass, so a sentence can wrap over the panes instead of being cut.
+struct BellWordsBubble: View {
+  let words: BellStore.Words
+  var showsSpinner = false
+
+  var body: some View {
+    BellWordsView(words: words, showsSpinner: showsSpinner)
+      .padding(.horizontal, 10)
+      .padding(.vertical, words.wraps ? 6 : 0)
+      .frame(minHeight: IbudoTheme.scaled(24))
+      .glassEffect(
+        .regular,
+        in: words.wraps
+          ? AnyShape(RoundedRectangle(cornerRadius: IbudoTheme.scaled(12))) : AnyShape(Capsule())
+      )
+      .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+/// The content's own width up to `maximum`, or less where there is less room. `frame(maxWidth:)`
+/// would take all of it from the tab strip.
+struct BellWordsWidthCap: Layout {
+  let maximum: CGFloat
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    guard let content = subviews.first else { return .zero }
+    let width = min(content.sizeThatFits(.unspecified).width, maximum, proposal.width ?? maximum)
+    return content.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
   }
 }
 

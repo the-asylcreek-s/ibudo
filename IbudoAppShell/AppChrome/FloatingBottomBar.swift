@@ -52,7 +52,7 @@ struct FloatingBottomBar: View {
           .modifier(ProximityFade())
         }
         Spacer(minLength: 0)
-        FloatingActionCluster(content: content)
+        FloatingActionCluster(content: content, barWidth: proxy.size.width)
       }
       .padding(FloatingMetrics.inset)
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
@@ -364,6 +364,7 @@ enum FloatingActionItem: Hashable {
 
 private struct FloatingActionCluster: View {
   let content: BottomBarContent
+  let barWidth: CGFloat
 
   @Namespace private var glass
   @State private var isPinned = false
@@ -437,7 +438,7 @@ private struct FloatingActionCluster: View {
           }
         }
         if let words, let bell = anchors[FloatingActionItem.bell.glassID] {
-          FloatingBellWords(words: words, bell: proxy[bell.bounds])
+          FloatingBellWords(words: words, bell: proxy[bell.bounds], barWidth: barWidth)
             .transition(ChromeMotion.fade)
         }
       }
@@ -522,6 +523,7 @@ private struct FloatingFadeMask: View {
 private struct FloatingBellWords: View {
   let words: BellStore.Words
   let bell: CGRect
+  let barWidth: CGFloat
   @State private var hasBellArrived = false
 
   var body: some View {
@@ -533,11 +535,12 @@ private struct FloatingBellWords: View {
         }
       }
       .overlay(alignment: .trailing) {
-        BellWordsView(words: words)
-          .padding(.horizontal, 10)
-          .frame(height: IbudoTheme.scaled(24))
-          .glassEffect(.regular, in: Capsule())
-          .fixedSize()
+        // A set width: the overlay would otherwise offer the words only the bell's.
+        BellWordsBubble(words: words)
+          .frame(
+            width: min(BellWordsView.maxWidth, barWidth - IbudoTheme.scaled(72)),
+            alignment: .trailing
+          )
           .offset(x: -(bell.width + IbudoTheme.scaled(9)))
       }
       .position(x: bell.midX, y: bell.midY)

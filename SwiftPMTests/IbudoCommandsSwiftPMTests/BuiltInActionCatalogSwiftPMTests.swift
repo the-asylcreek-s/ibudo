@@ -18,6 +18,26 @@ struct BuiltInActionCatalogSwiftPMTests {
   }
 
   @Test
+  func everyCopyActionHasWordsForWhatItCopied() {
+    let words = Dictionary(
+      uniqueKeysWithValues: BuiltInActions.descriptors.compactMap { descriptor in
+        descriptor.copiedWords.map { (descriptor.id.rawValue, $0) }
+      })
+
+    // `ssh.upload_files`, titled "Copy files…", copies nothing to the clipboard.
+    expectEqual(
+      Set(words.keys),
+      [
+        "browser.copy_url", "composer.copy", "diagnostics.copy_action_context",
+        "file_preview.copy_path", "file_preview.copy_selection", "file_tree.copy_path",
+        "file_tree.copy_relative_path", "git.copy_remote_url", "github.copy_pull_request_url",
+        "pane.copy_id", "snippet.copy",
+      ])
+    expectEqual(words["pane.copy_id"], "Copied pane ID")
+    expectEqual(words["github.copy_pull_request_url"], "Copied pull request URL")
+  }
+
+  @Test
   func nativeHistoryAndStashActionsHaveTypedPayloadsAndEffects() throws {
     let registry = try ActionRegistry.builtIns()
     let openCommit = try #require(registry.descriptor(for: "git.open_commit_diff"))

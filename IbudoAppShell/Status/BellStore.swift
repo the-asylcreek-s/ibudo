@@ -46,6 +46,8 @@ public final class BellStore {
   struct Words: Equatable {
     var level: PaneAttentionLevel
     var text: String
+    /// A sentence to be read in full. Anything else keeps to one line.
+    var wraps = false
   }
 
   private struct Entry {
@@ -100,7 +102,8 @@ public final class BellStore {
     case .done: showResult(Words(level: level, text: notice.title), for: .seconds(2))
     case .failed: showResult(Words(level: level, text: notice.title), for: .seconds(4))
     case .refused:
-      showResult(Words(level: level, text: notice.detail ?? notice.title), for: .seconds(6))
+      let sentence = notice.detail ?? notice.title
+      showResult(Words(level: level, text: sentence, wraps: true), for: .seconds(6))
     }
     onCountChanged?()
   }
