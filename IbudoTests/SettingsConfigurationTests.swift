@@ -379,6 +379,7 @@ final class SettingsConfigurationTests: SettingsViewTestCase {
     draft.edit { $0.name = "" }
     try await assertAsync(false, await navigation.closeProgram().value)
     XCTAssertEqual(draft.error, "Enter a name.")
+    XCTAssertNil(owner.operationError)  // The row shows it.
     XCTAssertTrue(navigation.programDraft === draft)
     XCTAssertEqual(owner.current.config.terminal.programs.map(\.name), ["Lazygit"])
     draft.edit { $0.name = "Lazygit" }

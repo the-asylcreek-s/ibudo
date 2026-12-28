@@ -112,7 +112,13 @@ final class ProgramDraft {
     guard let expected else { return false }
     let edited = program
     let writing = saved == nil ? withNewID(edited, in: expected) : edited
-    let applied = await configuration.saveProgram(writing, replacing: saved, expected: expected)
+    let applied: Bool
+    do {
+      applied = try await configuration.saveProgram(writing, replacing: saved, expected: expected)
+    } catch {
+      self.error = error.localizedDescription
+      return false
+    }
     error = applied ? nil : configuration.saveFailureMessage
     // A new program can reach the file without being applied. Saving it again would add another.
     guard applied || configuration.current.config.terminal.programs.contains(writing) else {
@@ -140,8 +146,13 @@ final class ProgramDraft {
       expected = nil
       beginEditing()
       guard let expected else { return false }
-      guard await configuration.removeProgram(id: saved.id, expected: expected) else {
-        error = configuration.saveFailureMessage
+      do {
+        guard try await configuration.removeProgram(id: saved.id, expected: expected) else {
+          error = configuration.saveFailureMessage
+          return false
+        }
+      } catch {
+        self.error = error.localizedDescription
         return false
       }
     }

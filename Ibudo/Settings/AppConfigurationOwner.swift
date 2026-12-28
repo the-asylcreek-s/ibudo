@@ -118,42 +118,46 @@ final class AppConfigurationOwner {
     return false
   }
 
-  /// `previous` is nil for a new program.
+  /// `previous` is nil for a new program. A refusal is thrown, because the program's row shows it.
   func saveProgram(
     _ program: TerminalProgram, replacing previous: TerminalProgram?,
     expected: ConfigurationSourceSnapshot
-  ) async -> Bool {
-    await saveAndReload {
-      if let previous {
-        _ = try editor.updateProgram(program, from: previous, expected: expected)
-      } else {
-        _ = try editor.addProgram(program, expected: expected)
-      }
+  ) async throws -> Bool {
+    if let previous {
+      _ = try editor.updateProgram(program, from: previous, expected: expected)
+    } else {
+      _ = try editor.addProgram(program, expected: expected)
     }
+    return await applySaved()
   }
 
-  func removeProgram(id: String, expected: ConfigurationSourceSnapshot) async -> Bool {
-    await saveAndReload { _ = try editor.removeProgram(id: id, expected: expected) }
+  func removeProgram(id: String, expected: ConfigurationSourceSnapshot) async throws -> Bool {
+    _ = try editor.removeProgram(id: id, expected: expected)
+    return await applySaved()
   }
 
   private func saveAndReload(_ write: () throws -> Void) async -> Bool {
     do {
       try write()
-      let reloaded = await reloadFiles(retryPendingTerminals: false)
-      // Keymap problems and a missing theme show in the diagnostics but are independent of the
-      // saved setting.
-      let configError = current.diagnostics.first { $0.domain == .config && $0.severity == .error }
-      let accepted =
-        reloaded || (operationError == nil && !terminalApplicationPending && configError == nil)
-      // A failed terminal reload has its own message in terminalApplicationError.
-      let reason = operationError ?? configError?.summary
-      if !accepted, let reason { operationError = "Saved, not applied. \(reason)" }
-      return accepted
     } catch {
       fail(error.localizedDescription, code: "settings_save_failed")
       applyAppearance()
       return false
     }
+    return await applySaved()
+  }
+
+  private func applySaved() async -> Bool {
+    let reloaded = await reloadFiles(retryPendingTerminals: false)
+    // Keymap problems and a missing theme show in the diagnostics but are independent of the
+    // saved setting.
+    let configError = current.diagnostics.first { $0.domain == .config && $0.severity == .error }
+    let accepted =
+      reloaded || (operationError == nil && !terminalApplicationPending && configError == nil)
+    // A failed terminal reload has its own message in terminalApplicationError.
+    let reason = operationError ?? configError?.summary
+    if !accepted, let reason { operationError = "Saved, not applied. \(reason)" }
+    return accepted
   }
 
   var settingsAction: AsyncActionHandler {
