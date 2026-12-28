@@ -237,7 +237,7 @@ final class AppConfigurationOwner {
     let value: LocalControlJSONValue
     switch setting.controlKind {
     case .toggle: value = .bool(raw == "true")
-    case .number, .opacity: value = Double(raw).map(LocalControlJSONValue.number) ?? .null
+    case .number, .opacity, .points: value = Double(raw).map(LocalControlJSONValue.number) ?? .null
     case .text, .choice, .folder: value = .string(raw)
     case .names: value = .array(ConfigurationSetting.names(in: raw).map { .string($0) })
     }
@@ -255,7 +255,8 @@ final class AppConfigurationOwner {
       (.folder, .string(let text)?):
       return text
     case (.toggle, .bool(let enabled)?): return String(enabled)
-    case (.number, .number(let number)?), (.opacity, .number(let number)?):
+    case (.number, .number(let number)?), (.opacity, .number(let number)?),
+      (.points, .number(let number)?):
       guard number.isFinite else { return nil }
       if let integer = Int(exactly: number) { return String(integer) }
       return String(number)

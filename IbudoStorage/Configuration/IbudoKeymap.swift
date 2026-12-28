@@ -145,6 +145,18 @@ extension IbudoKeymap {
       context: .pane, shortcut: Shortcut("ctrl-option-down"),
       value: .action("pane.move_down", payload: [:])),
     KeymapBinding(
+      context: .pane, shortcut: Shortcut("cmd-ctrl-left"),
+      value: .action("pane.resize_left", payload: [:])),
+    KeymapBinding(
+      context: .pane, shortcut: Shortcut("cmd-ctrl-right"),
+      value: .action("pane.resize_right", payload: [:])),
+    KeymapBinding(
+      context: .pane, shortcut: Shortcut("cmd-ctrl-up"),
+      value: .action("pane.resize_up", payload: [:])),
+    KeymapBinding(
+      context: .pane, shortcut: Shortcut("cmd-ctrl-down"),
+      value: .action("pane.resize_down", payload: [:])),
+    KeymapBinding(
       context: .pane, shortcut: Shortcut("cmd-option-return"),
       value: .action("pane.toggle_maximize", payload: [:])),
     KeymapBinding(

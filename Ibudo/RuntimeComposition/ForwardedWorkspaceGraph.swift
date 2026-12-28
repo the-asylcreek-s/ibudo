@@ -112,6 +112,10 @@ final class ForwardedWorkspaceGraph {
   var filesSettings: IbudoConfig.Files {
     configurationProvider?()?.config.files ?? launchFilesSettings
   }
+  /// The viewer's own step for the Resize Pane keybindings, read per use like `browserSettings`.
+  var paneResizeStep: Int {
+    configurationProvider?()?.config.terminal.paneResizeStep ?? PaneResizeStep.default
+  }
   private let focus = PaneKeyboardFocusState()
   private(set) var focusRevision: UInt64 = 0
   private var focusRevisionAtPaletteOpen: UInt64 = 0

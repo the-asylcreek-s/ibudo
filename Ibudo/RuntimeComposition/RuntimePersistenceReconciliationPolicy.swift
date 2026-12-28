@@ -7,7 +7,7 @@ enum RuntimePersistenceReconciliationPolicy {
     "pane.swap", "pane.move_focus", "pane.goto", "pane.go_back", "pane.go_forward", "pane.go_up",
     "pane.go_down", "pane.go_left", "pane.go_right", "pane.toggle_maximize", "pane.unmaximize",
     "pane.arrange_grid", "pane.arrange_horizontal", "pane.arrange_vertical", "pane.arrange_evenly",
-    "pane.balance", "file_preview.refresh",
+    "file_preview.refresh",
     "workspace.select", "workspace.next", "workspace.previous", "workspace_tab.select",
     "workspace_tab.toggle_files_sidebar", "workspace_tab.toggle_snippets_sidebar",
     "workspace_tab.toggle_git_sidebar", "workspace_tab.toggle_ssh_sidebar",

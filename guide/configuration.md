@@ -37,7 +37,7 @@ In **Settings → Files & Git** (or `[files].noise` in `config.toml`), customize
 | Section | Key settings |
 | --- | --- |
 | `[appearance]` | `theme_source`, `theme`, `background_opacity`, `background_glass`, `bottom_bar` (`docked` / `floating`), `bottom_bar_pinned_sidebar`, `bottom_bar_faded_opacity`, `pane_tabs` (`glass` / `classic`), `unfocused_split_dimming`, `sidebar_width` (`320`–`1200`), `ui_font*`, `mono_font*` |
-| `[terminal]` | `when_last_pane_exits`, `new_pane_position`, `new_tab_position`, `nvim_discovery`, `tmux_discovery` |
+| `[terminal]` | `when_last_pane_exits`, `new_pane_position`, `new_tab_position`, `pane_resize_step`, `nvim_discovery`, `tmux_discovery` |
 | `[terminal.profile.global]` | `shell_integration` |
 | `[terminal.programs.<id>]` | `name`, `command`, `folder`, `open_in` (`pane` / `split_right` / `split_down` / `tab`), `close_on_quit` (`true`). See [Programs](panes-and-layouts.md#programs) |
 | `[ghostty]` | `config_path`, `read_user_config` |

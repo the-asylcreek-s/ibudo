@@ -132,6 +132,7 @@ extension BuiltInActions {
       + paneFocusDescriptors(actions: actions)
       + paneMovementDescriptors(actions: actions)
       + paneArrangementDescriptors(actions: actions)
+      + paneSizeDescriptors(actions: actions)
       + paneTitleDescriptors(actions: actions)
       + paneStateDescriptors(actions: actions)
       + workspaceTabNavigationDescriptors(actions: actions)
@@ -386,6 +387,49 @@ extension BuiltInActions {
         asyncHandler: actions.clearTitleAsync,
         handler: actions.clearTitle
       ),
+    ]
+  }
+
+  private static func paneSizeDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    let resizes = ["Left", "Right", "Up", "Down"].map { direction in
+      let id = ActionID("pane.resize_\(direction.lowercased())")
+      return descriptor(
+        id: id,
+        title: "Resize Pane \(direction)",
+        keywords: ["split", "border", "divider", "bigger", "smaller", "grow", "shrink"],
+        category: .pane,
+        context: .pane,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "workspace_tab_id": ActionPayloadField(.string, required: false),
+          "pane_id": ActionPayloadField(.string, required: false),
+          "points": ActionPayloadField(.number, required: false),
+        ]),
+        availability: actions.resizeAvailability,
+        paletteOptions: { _ in
+          ActionPaletteOptions(
+            primaryDisabledReason: nil,
+            variants: PaneResizeStep.choices.map { points in
+              ActionPaletteVariant(
+                title: "Resize \(direction) by \(points) Points",
+                request: ActionRequest(id: id, payload: ["points": .number(Double(points))]))
+            })
+        },
+        handler: actions.resize
+      )
+    }
+    return resizes + [
+      descriptor(
+        id: "pane.balance",
+        title: "Make Panes the Same Size",
+        keywords: ["split", "border", "divider", "balance", "equal", "even", "resize"],
+        category: .pane,
+        context: .pane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        availability: actions.balanceAvailability,
+        handler: actions.balance
+      )
     ]
   }
 

@@ -331,6 +331,14 @@ public struct IbudoConfigLoader {
       config.terminal.newTabPosition = try enumValue(
         value, key: "terminal.new_tab_position", type: NewItemPosition.self)
     },
+    "terminal.pane_resize_step": { value, config in
+      let key = "terminal.pane_resize_step"
+      let step = try int(value, key: key, range: 1...Int.max)
+      guard PaneResizeStep.choices.contains(step) else {
+        throw ConfigValidationError(location: key, summary: "Invalid value for \(key)")
+      }
+      config.terminal.paneResizeStep = step
+    },
     "terminal.nvim_discovery": { value, config in
       config.terminal.nvimDiscovery = try bool(value, key: "terminal.nvim_discovery")
     },

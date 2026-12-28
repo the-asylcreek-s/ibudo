@@ -44,13 +44,21 @@ struct TerminalExitPolicyConfigSwiftPMTests {
     #expect(noTmux.nvimDiscovery && !noTmux.tmuxDiscovery)
   }
 
-  @Test(arguments: ["new_pane_position", "new_tab_position"])
-  func rejectsAnInvalidNewItemPosition(key: String) throws {
+  @Test
+  func resizeStepDefaultsToThirtyAndTakesTheOfferedDistances() throws {
+    #expect(try loadConfig("[terminal]").terminal.paneResizeStep == 30)
+    #expect(try loadConfig("[terminal]\npane_resize_step = 60").terminal.paneResizeStep == 60)
+  }
+
+  @Test(arguments: [
+    ("new_pane_position", "\"start\""), ("new_tab_position", "\"start\""), ("pane_resize_step", "25"),
+  ])
+  func rejectsAValueThatIsNotOffered(key: String, value: String) throws {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-new-item-position-tests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let url = directory.appendingPathComponent("config.toml")
-    try "[terminal]\n\(key) = \"start\"\n".write(to: url, atomically: true, encoding: .utf8)
+    try "[terminal]\n\(key) = \(value)\n".write(to: url, atomically: true, encoding: .utf8)
 
     let result = IbudoConfigLoader().loadConfig(from: url)
 

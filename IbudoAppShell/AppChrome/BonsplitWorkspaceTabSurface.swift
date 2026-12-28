@@ -61,6 +61,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   /// Each divider's ratio, by the slots on its two sides, as Bonsplit reported it right after the
   /// last install. A later ratio that differs is the user moving the divider.
   var dividerBaseline: [Set<PaneSlotID>: Double]?
+  @ObservationIgnored var dividerSave: Task<Void, Never>?
+  @ObservationIgnored var dividerSaveDelay: Duration = .milliseconds(200)
   /// Sends a divider's ratio to the server, named by branch id; false when it was refused.
   @ObservationIgnored public var setDividerRatio: @MainActor (String, Double) async -> Bool = {
     _, _ in true

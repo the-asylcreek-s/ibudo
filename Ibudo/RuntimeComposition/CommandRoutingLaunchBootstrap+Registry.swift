@@ -258,6 +258,10 @@ extension CommandRoutingLaunchBootstrap {
           },
           layoutChanges: foundation.layoutChanges),
         arrangement: PaneArrangement.owner { runtimeReference.runtime },
+        resizeStep: {
+          runtimeReference.runtime?.settingsConfiguration?.current.config.terminal.paneResizeStep
+            ?? PaneResizeStep.default
+        },
         titleOrderSender: {
           let runtime = runtimeReference.runtime
           return TitleOrderCommand.sender(
@@ -704,6 +708,7 @@ extension CommandRoutingLaunchBootstrap {
       arrangement: PaneArrangement(
         commands: { [weak graph] in graph?.sessionWriter.sessionCommands },
         focusGuard: { [weak graph] tabID in graph?.terminalLinkFocusGuard(in: tabID) ?? { false } }),
+      resizeStep: { [weak graph] in graph?.paneResizeStep ?? PaneResizeStep.default },
       titleOrderSender: { [weak graph] in TitleOrderCommand.sender(for: graph?.sessionWriter.sessionCommands) },
       surfaceForTab: graph.surfaceRegistry.surface(for:),
       copyToPasteboard: graph.pasteboard.textWriter())

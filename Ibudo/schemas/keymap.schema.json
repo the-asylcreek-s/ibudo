@@ -302,6 +302,10 @@
                       "description" : "Search Workspaces"
                     },
                     {
+                      "const" : "pane.balance",
+                      "description" : "Make Panes the Same Size"
+                    },
+                    {
                       "const" : "pane.clear_title",
                       "description" : "Clear Pane Title"
                     },
@@ -348,6 +352,22 @@
                     {
                       "const" : "pane.open_rename_modal",
                       "description" : "Rename Pane…"
+                    },
+                    {
+                      "const" : "pane.resize_down",
+                      "description" : "Resize Pane Down"
+                    },
+                    {
+                      "const" : "pane.resize_left",
+                      "description" : "Resize Pane Left"
+                    },
+                    {
+                      "const" : "pane.resize_right",
+                      "description" : "Resize Pane Right"
+                    },
+                    {
+                      "const" : "pane.resize_up",
+                      "description" : "Resize Pane Up"
                     },
                     {
                       "const" : "pane.reveal_next_attention",
@@ -4018,6 +4038,38 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "pane.balance"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "pane.clear_title"
                           }
                         ],
@@ -4572,6 +4624,146 @@
                               "pane_id",
                               "target_index",
                               "workspace_tab_id"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "pane.resize_down"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "points" : {
+                                "type" : "number"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "pane.resize_left"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "points" : {
+                                "type" : "number"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "pane.resize_right"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "points" : {
+                                "type" : "number"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "pane.resize_up"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "points" : {
+                                "type" : "number"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
                             ],
                             "type" : "object"
                           }
@@ -7348,6 +7540,10 @@
                           "description" : "Search Workspaces"
                         },
                         {
+                          "const" : "pane.balance",
+                          "description" : "Make Panes the Same Size"
+                        },
+                        {
                           "const" : "pane.clear_title",
                           "description" : "Clear Pane Title"
                         },
@@ -7414,6 +7610,22 @@
                         {
                           "const" : "pane.reorder_in_slot",
                           "description" : "Reorder Pane In Slot"
+                        },
+                        {
+                          "const" : "pane.resize_down",
+                          "description" : "Resize Pane Down"
+                        },
+                        {
+                          "const" : "pane.resize_left",
+                          "description" : "Resize Pane Left"
+                        },
+                        {
+                          "const" : "pane.resize_right",
+                          "description" : "Resize Pane Right"
+                        },
+                        {
+                          "const" : "pane.resize_up",
+                          "description" : "Resize Pane Up"
                         },
                         {
                           "const" : "pane.reveal",

@@ -77,6 +77,7 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     config.browser.defaultSearchEngine = .google
     config.browser.pullRequestOpenDestination = .embeddedBrowser
     config.terminal.newPanePosition = .afterCurrent
+    config.terminal.paneResizeStep = 50
     config.appearance.sidebarWidth = 480
     config.browser.terminalLinkDestination = .embeddedBrowser
     config.files = IbudoConfig.Files(
@@ -107,6 +108,7 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     }
     #expect(template.contains("new_pane_position = \"after_current\""))
     #expect(template.contains("new_tab_position = \"end\""))
+    #expect(template.contains("pane_resize_step = 50"))
     #expect(template.contains("nvim_discovery = true"))
     #expect(template.contains("tmux_discovery = true"))
     #expect(template.contains("sidebar_width = 480"))

@@ -12,6 +12,8 @@ struct DefaultPaneBindingsSwiftPMTests {
     ("cmd-option-up", "pane.focus_up"), ("cmd-option-down", "pane.focus_down"),
     ("ctrl-option-left", "pane.move_left"), ("ctrl-option-right", "pane.move_right"),
     ("ctrl-option-up", "pane.move_up"), ("ctrl-option-down", "pane.move_down"),
+    ("cmd-ctrl-left", "pane.resize_left"), ("cmd-ctrl-right", "pane.resize_right"),
+    ("cmd-ctrl-up", "pane.resize_up"), ("cmd-ctrl-down", "pane.resize_down"),
     ("cmd-option-return", "pane.toggle_maximize"), ("cmd-w", "pane.close"),
   ]
 
