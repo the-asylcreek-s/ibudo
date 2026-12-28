@@ -285,7 +285,8 @@ func TestBashHookKeepsNestedShellsWorkingWithExportedPromptCommand(t *testing.T)
 	}
 	if got := string(output); strings.Contains(got, "not found") || !strings.Contains(got, "NESTED\nUSER_HOOK 0\n") ||
 		!strings.Contains(got, "\x1b]133;A;redraw=1\a\x1b]133;C\a") ||
-		!strings.Contains(got, "USER_HOOK 3\n") {
+		// The hook's printf replaced $?, but the mark still has the nested shell's status.
+		!strings.Contains(got, "USER_HOOK 3\n\x1b]133;D;3\a") {
 		t.Fatalf("output=%q", got)
 	}
 }

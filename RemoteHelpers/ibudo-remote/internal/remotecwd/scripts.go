@@ -209,6 +209,10 @@ func bashPromptEntry(function string) string {
 // in it is local. Nested shells that inherit an exported PROMPT_COMMAND
 // have no __ibudo_prompt_mark_run and fall back to eval.
 //
+// The call also takes $?, because the user's text may replace it before 133;D
+// reports it. Bash cannot tell that a line ran nothing, so 133;D then repeats
+// the last status; only one that follows a 133;C belongs to a command.
+//
 // bash-preexec's pending install string and its __bp_interactive_mode entry
 // stay outside the call: the DEBUG trap spends that entry's "next command is
 // interactive" flag on whichever command runs after it, so a hook placed there
@@ -217,9 +221,8 @@ func bashPromptEntry(function string) string {
 const bashPromptMarks = `case $- in *i*)
   if [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 4 ]; }; then
     __ibudo_prompt_mark() {
-      # The extra word is empty; it records the status without changing $? or PIPESTATUS.
-      builtin eval "$1" ${__ibudo_u[__ibudo_command_status=$?]-}
-      __ibudo_prompt_mark_print "$?"
+      builtin eval "$1"
+      __ibudo_prompt_mark_print "$?" "${2-}"
     }
     # Its own function, so a DEBUG trap set by the user's text fires once for the
     # call and not for each line.
@@ -232,8 +235,7 @@ const bashPromptMarks = `case $- in *i*)
       # Nothing there sets redraw=last again, so redraw=1 would erase its upper
       # prompt lines on a resize.
       [[ ${PS1@a} != *x* ]] || { PS0=${PS0/'\e]133;A;redraw=1\a'}; builtin export PS0; }
-      [[ -z ${__ibudo_prompt_marked-} ]] || builtin printf '\033]133;D;%s\007' "$__ibudo_command_status"
-      builtin export -n __ibudo_command_status
+      [[ -z ${__ibudo_prompt_marked-} ]] || builtin printf '\033]133;D%s\007' "${2:+;$2}"
       __ibudo_prompt_marked=1
       builtin printf '\033]133;A;redraw=last\007'
       return "$1"
@@ -252,7 +254,7 @@ const bashPromptMarks = `case $- in *i*)
         # Older versions run only the first entry.
         ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)) || break
       done
-      entry="\"\${__ibudo_prompt_mark_run-eval}\" ${entry@Q} && (:)$tail"
+      entry="\"\${__ibudo_prompt_mark_run-eval}\" ${entry@Q} \"\${__ibudo_prompt_mark_run+\$?}\" && (:)$tail"
       if [[ ${PROMPT_COMMAND@a} == *a* ]]; then PROMPT_COMMAND[index]=$entry; else PROMPT_COMMAND=$entry; fi
     }
     __ibudo_prompt_mark_install
@@ -265,7 +267,7 @@ esac
 // zshPromptMarks mirrors Ibudo's local zsh integration
 // (Ibudo/shell-integration/zsh/ghostty-integration): precmd wraps PS1 and PS2
 // in 133;A/P/B so zle redraws stay marked, preexec restores the unwrapped
-// prompts and sends 133;C, and the next precmd sends 133;D. On the first prompt
+// prompts and sends 133;C, and the next precmd sends 133;D with the exit status. On the first prompt
 // the hooks move to the end of precmd_functions and preexec_functions, so
 // themes that rebuild PROMPT in their own precmd, even ones registered after
 // this script, are still wrapped. A zle line-init repair marks prompts that
@@ -281,11 +283,10 @@ const zshPromptMarks = `if [[ -o interactive ]] && (( ! ${+functions[__ibudo_pro
     if [[ -n ${__ibudo_prompt_mark_ps2+x} && $PS2 == $__ibudo_prompt_mark_ps2 ]]; then PS2=$__ibudo_prompt_mark_clean_ps2; fi
   }
   __ibudo_prompt_mark_precmd() {
-    # Read before emulate, which resets $?.
-    builtin local __ibudo_command_status=$?
+    local -i command_status=$?
     emulate -L zsh -o no_aliases
     __ibudo_prompt_mark_restore
-    [[ -z ${__ibudo_prompt_mark_running-} ]] || print -n $'\e]133;D;'$__ibudo_command_status$'\a'
+    [[ -z ${__ibudo_prompt_mark_running-} ]] || print -n $'\e]133;D;'$command_status$'\a'
     typeset -g __ibudo_prompt_mark_running=
     if [[ -o prompt_percent ]]; then
       typeset -g __ibudo_prompt_mark_clean_ps1=$PS1 __ibudo_prompt_mark_clean_ps2=$PS2
