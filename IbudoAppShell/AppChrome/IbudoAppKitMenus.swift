@@ -385,12 +385,21 @@ public enum IbudoAppKitMenu {
     let detailFont = IbudoTheme.uiFont(size: fontSize - 1)
     var titleWidth: CGFloat = 0
     var detailWidth: CGFloat = 0
-    for case .action(let title, _, _, _, let detail?, _) in items {
-      titleWidth = max(titleWidth, (title as NSString).size(withAttributes: [.font: font]).width)
-      detailWidth = max(detailWidth, (detail as NSString).size(withAttributes: [.font: detailFont]).width)
+    var labelWidth: CGFloat = 0
+    for item in items {
+      switch item {
+      case .action(let title, _, _, _, let detail, _):
+        titleWidth = max(titleWidth, (title as NSString).size(withAttributes: [.font: font]).width)
+        if let detail {
+          detailWidth = max(detailWidth, (detail as NSString).size(withAttributes: [.font: detailFont]).width)
+        }
+      case .label(let title):
+        labelWidth = max(labelWidth, (title as NSString).size(withAttributes: [.font: font]).width)
+      case .separator, .submenu: break
+      }
     }
     guard detailWidth > 0 else { return nil }
-    return NSTextTab(textAlignment: .right, location: ceil(titleWidth + 24 + detailWidth))
+    return NSTextTab(textAlignment: .right, location: ceil(max(titleWidth + 24 + detailWidth, labelWidth)))
   }
 
   private static func titleWithTrailingDetail(
