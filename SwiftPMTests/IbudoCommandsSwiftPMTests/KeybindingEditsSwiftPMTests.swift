@@ -50,6 +50,31 @@ struct KeybindingEditsSwiftPMTests {
     #expect(panes.removing == [])
     #expect(panes.adding == [entry("cmd-r", "browser.reload", in: .pane)])
     #expect(panes.note(returned: []) == "Reload: Panes.")
+
+    let everywhere = entry("cmd-r", "browser.reload")
+    let moved = try self.edits([everywhere], defaults: [reload])
+    let back = moved.change(try row(moved, "Reload"), keys: nil, place: .pane)
+    #expect(back.removing == [everywhere])
+    #expect(back.adding == [entry("cmd-r", "browser.reload", in: .pane), reload])
+  }
+
+  @Test
+  func theNoteNamesAPaneWhereADefaultIsBackOrSwitchedOff() throws {
+    let reload = entry("cmd-r", "browser.reload", in: .browserPane)
+    let everywhere = entry("cmd-r", "browser.reload")
+    let split = entry("cmd-e", "pane.split_down", in: .pane)
+    let edits = try edits([everywhere, split], defaults: [reload])
+
+    let taken = edits.change(try row(edits, "Split Down"), keys: keys("cmd-r"), place: .pane)
+
+    #expect(taken.removing == [split, everywhere])
+    #expect(taken.note(returned: []) == "Split Down is ⌘R, except in Browser.")
+
+    let override = try self.edits(
+      [entry("cmd-r", "pane.split_down", in: .browserPane)], defaults: [reload])
+    let moved = override.change(try row(override, "Split Down"), keys: nil, place: .pane)
+    #expect(
+      moved.note(returned: [reload]) == "Split Down: Panes, except in Browser. ⌘R is Reload again.")
   }
 
   @Test
@@ -389,6 +414,10 @@ struct KeybindingEditsSwiftPMTests {
     #expect(elsewhere.removing == [])
     #expect(elsewhere.adding == [send("cmd-k", "escape", in: .sshPane)])
     #expect(elsewhere.note(returned: []) == "⌘K sends Esc. Send ⌥Z keeps ⌘K elsewhere.")
+
+    let nearest = try self.edits([standing, entry("cmd-k", "pane.close", in: .pane)]).add(
+      sending: stroke("escape"), trigger: .shortcut(Shortcut("cmd-k")), place: .sshPane)
+    #expect(nearest.note(returned: []) == "⌘K sends Esc. Send ⌥Z keeps ⌘K elsewhere.")
 
     let taken = edits.add(
       sending: stroke("escape"), trigger: .shortcut(Shortcut("cmd-t")), place: .terminalPane)

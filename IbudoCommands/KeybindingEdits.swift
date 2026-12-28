@@ -22,6 +22,7 @@ public struct KeybindingProposal: Sendable {
   /// Set when other keybindings hold the keys. Saving the proposal replaces them.
   public fileprivate(set) var taken: KeybindingQuestion?
   public fileprivate(set) var refusal: String?
+  public let isReset: Bool
   private let summary: String
   fileprivate var followUp: String?
   /// A default that comes back says more than the summary of a removal does.
@@ -42,8 +43,11 @@ public struct KeybindingProposal: Sendable {
     return (first + back + [followUp].compactMap { $0 }).joined(separator: " ")
   }
 
-  fileprivate init(summary: String, leader: ConfiguredLeaderShortcut, registry: ActionRegistry) {
+  fileprivate init(
+    summary: String, isReset: Bool, leader: ConfiguredLeaderShortcut, registry: ActionRegistry
+  ) {
     self.summary = summary
+    self.isReset = isReset
     self.leader = leader
     self.registry = registry
   }
@@ -210,33 +214,17 @@ public struct KeybindingEdits: Sendable {
   ) -> KeybindingProposal {
     var removing = removing
     var adding = adding.map { added in defaults.first { isSame($0, added) } ?? added }
+    // A default that does the same in one kind of pane stays, or a `null` would switch it off there.
+    adding += defaults.filter { standard in
+      adding.contains {
+        $0.trigger == standard.trigger && doesSame($0.value, standard.value)
+          && narrower(than: $0.context).contains(standard.context)
+      } && !keymap.bindingEntries.contains { $0.value == .disabled && stops($0, standard) }
+    }
     // What is already there stays as it is.
     let unchanged = adding.filter { added in live.contains { isSame($0.entry, added) } }
     adding.removeAll { added in unchanged.contains { isSame($0, added) } }
     removing.removeAll { removed in unchanged.contains { isSame($0, removed) } }
-    // Removing a default writes a `null`, which would also switch off the same keys for all panes.
-    removing.removeAll { removed in
-      defaults.contains { isSame($0, removed) }
-        && adding.contains {
-          $0.trigger == removed.trigger && doesSame($0.value, removed.value)
-            && narrower(than: $0.context).contains(removed.context)
-        }
-    }
-
-    var summary = summary
-    let exceptions = exceptions(to: adding, removing: removing)
-    if !exceptions.isEmpty {
-      let places = exceptions.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
-      summary = "\(summary.dropLast()), except in \(places)."
-    }
-    var proposal = KeybindingProposal(summary: summary, leader: leader, registry: registry)
-
-    if adding.contains(where: { $0.trigger == .shortcut(leader.shortcut) }) {
-      let keys = ShortcutDisplayLabel.keys(for: leader.shortcut).joined()
-      let advice = isReset ? "Change the leader key first." : "Try another."
-      proposal.refusal = "\(keys) is the leader key. \(advice)"
-      return proposal
-    }
 
     // Every stored line that could stop a new one goes too, hidden lines included.
     let blocking = keymap.bindingEntries.filter { stored in
@@ -246,6 +234,23 @@ public struct KeybindingEdits: Sendable {
           || live.contains { $0.entry == stored } && unchanged.contains { stops(stored, $0) })
     }
     for entry in blocking where !removing.contains(entry) { removing.append(entry) }
+
+    var summary = summary
+    let exceptions = exceptions(to: adding, removing: removing)
+    if !exceptions.isEmpty {
+      let places = exceptions.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+      summary = "\(summary.dropLast()), except in \(places)."
+    }
+    var proposal = KeybindingProposal(
+      summary: summary, isReset: isReset, leader: leader, registry: registry)
+
+    if adding.contains(where: { $0.trigger == .shortcut(leader.shortcut) }) {
+      let keys = ShortcutDisplayLabel.keys(for: leader.shortcut).joined()
+      let advice = isReset ? "Change the leader key first." : "Try another."
+      proposal.refusal = "\(keys) is the leader key. \(advice)"
+      return proposal
+    }
+
     proposal.taken = question(
       holders: blocking, removing: removing, adding: adding + unchanged, isReset: isReset)
     proposal.removing = removing
@@ -347,8 +352,15 @@ public struct KeybindingEdits: Sendable {
     }
     let places = adding.flatMap { added in
       narrower(than: added.context).filter { place in
-        last[Slot(context: place, trigger: added.trigger)].map { !doesSame($0, added.value) }
-          ?? false
+        if let value = last[Slot(context: place, trigger: added.trigger)] {
+          return !doesSame(value, added.value)
+        }
+        // Without the keybinding that replaced it, a default is back or switched off.
+        return defaults.contains { standard in
+          standard.context == place && standard.trigger == added.trigger
+            && !doesSame(standard.value, added.value)
+            && removing.contains { stops($0, standard) }
+        }
       }
     }
     return KeymapContext.allCases.filter(places.contains).map(\.placeName)
@@ -359,12 +371,16 @@ public struct KeybindingEdits: Sendable {
     -> String?
   {
     for added in adding {
-      let kept = live.last {
-        $0.entry.trigger == added.trigger && !removing.contains($0.entry)
-          && !doesSame($0.entry.value, added.value)
-          && narrower(than: $0.entry.context).contains(added.context)
-      }
-      if let kept {
+      // Nearest first, as a key is looked up.
+      let kept = [KeymapContext.terminalPane, .pane].lazy
+        .filter { self.narrower(than: $0).contains(added.context) }
+        .compactMap { place in
+          self.live.last {
+            $0.entry.context == place && $0.entry.trigger == added.trigger
+              && !removing.contains($0.entry)
+          }
+        }.first
+      if let kept, !doesSame(kept.entry.value, added.value) {
         let title = KeybindingList.title(of: kept, registry: registry)
         return "\(title) keeps \(text(added.trigger)) elsewhere."
       }
