@@ -108,7 +108,7 @@ var sessionCommands = map[string]sessionCommand{
 	"workspace.rename":  {run: workspaceRename},
 	"pane.close":        {run: paneClose, readsTerminals: true},
 	"tab.close":         {run: tabClose, readsTerminals: true},
-	// Not readsTerminals: its afterCommit takes owner.mu.
+
 	"ssh.connect_profile": {run: sshConnectProfile},
 	"ssh.reconnect":       {run: sshReconnect},
 

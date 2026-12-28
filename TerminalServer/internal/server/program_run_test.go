@@ -269,7 +269,8 @@ func TestProgramIgnoresANestedShellsCommandEnd(t *testing.T) {
 }
 
 // sshProgramShell runs script as the program pane's managed SSH terminal, still signing in. The
-// script starts once a client is attached, so the client reads all of its output. signIn connects it the way the owner script reports it.
+// script starts once a client is attached, so the client reads all of its output. signIn connects
+// it the way the owner script reports it.
 func sshProgramShell(t *testing.T, s *server, paneID, script string) (term *terminal, c *wireClient, signIn func()) {
 	t.Helper()
 	snapshot := testSSHConnectionSnapshot()

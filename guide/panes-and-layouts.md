@@ -50,6 +50,8 @@ Type its name in the Command Palette (`⌘K`) and press `↩`. Press `⌘K` on i
 
 ibùdó opens a shell and types the command at its prompt. If you type first, the command is not sent. When the command succeeds, its pane closes unless `close_on_quit` is off. When it ends with an error, which most commands do if you stop them with `⌃C`, the shell stays so you can read what happened. The command is never run again on its own: a restored pane, or one reopened after the terminal server restarts, is a plain shell.
 
+From an SSH pane, a program without a `folder` opens on that host, in the folder you are in there. This needs `zsh`, `fish` or `bash` 4.4 or later as the shell there. With any other shell you get an ordinary SSH pane and the command is not typed. A program with a `folder` always opens on your Mac.
+
 In another Mac's workspace you see that Mac's programs, and you edit them on that Mac. If none show, update ibùdó there.
 
 ---
