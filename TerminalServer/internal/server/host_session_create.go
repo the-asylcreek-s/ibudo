@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/layout"
 )
 
@@ -21,15 +22,29 @@ import (
 
 type tabCreateArguments struct {
 	SourcePaneID string `json:"sourcePaneID"`
+	Program      string `json:"program"`
 }
 
 type workspaceCreateArguments struct {
 	Name string `json:"name"`
 }
 
+func tabCreatePrepare(_ context.Context, h *hostServices, arguments json.RawMessage) (json.RawMessage, error) {
+	args := decodeSessionRequest[tabCreateArguments](bytes.NewReader(arguments))
+	if args == nil {
+		return nil, sessionRefusal("invalid_request")
+	}
+	if args.Program != "" {
+		if err := h.requireProgramFolder(args.Program); err != nil {
+			return nil, err
+		}
+	}
+	return arguments, nil
+}
+
 // tabCreate puts a new tab in the source pane's workspace: right after the
 // source tab when the owner's policy says so, else at the end. Its terminal
-// starts in the source pane's working folder.
+// starts in the program's folder, else in the source pane's working folder.
 func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
 	args := decodeSessionRequest[tabCreateArguments](bytes.NewReader(arguments))
 	if args == nil || args.SourcePaneID == "" {
@@ -50,9 +65,20 @@ func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.
 	if err != nil {
 		return nil, err
 	}
-	cwd, ok := terminalCWD(h, panes, source)
-	if !ok {
-		return nil, sessionRefusal("cwd_unavailable")
+	var program *hostapi.Program
+	var cwd string
+	if args.Program != "" {
+		found, folder, err := h.program(args.Program)
+		if err != nil {
+			return nil, err
+		}
+		program, cwd = &found, folder
+	}
+	if cwd == "" {
+		var ok bool
+		if cwd, ok = terminalCWD(h, panes, source); !ok {
+			return nil, sessionRefusal("cwd_unavailable")
+		}
 	}
 	var count, next int
 	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(MAX(position), -1) + 1 FROM session_workspace_tabs WHERE workspace_id = ?",
@@ -67,7 +93,7 @@ func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.
 		windowID: sourceTab.WindowID, workspaceID: sourceTab.WorkspaceID, position: next,
 		tabID: ids[0], paneID: ids[1], slotID: ids[2], cwd: cwd,
 	}
-	effect := &sessionEffect{}
+	effect := &sessionEffect{program: program}
 	// A missing or invalid policy keeps the default, as for the last-pane exit.
 	if policy, _ := loadTerminalPolicy(h.terminalPolicyPath); policy.NewTabPosition == newPositionAfterCurrent {
 		tabs, err := readWorkspaceTabs(ctx, tx, sourceTab.WorkspaceID)
