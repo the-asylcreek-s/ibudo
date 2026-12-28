@@ -234,6 +234,9 @@ func (v *viewer) resync() ([]event, error) {
 type terminal struct {
 	// program is set until the command of the pane's program ends. Guarded by mu.
 	program *programRun
+	// programUnstarted is true while program has yet to start its command, so that input takes mu only
+	// then. Set under mu.
+	programUnstarted atomic.Bool
 	// closedByProgram is set by the reader, which is also the only one to read it.
 	closedByProgram         bool
 	tmuxNotificationCovered atomic.Bool

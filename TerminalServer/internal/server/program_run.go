@@ -70,6 +70,7 @@ func (s *server) startPendingProgramLocked(t *terminal) {
 		s.typeProgramLocked(t)
 	})
 	t.program = run
+	t.programUnstarted.Store(true)
 }
 
 // Requires t.mu.
@@ -105,15 +106,23 @@ func (s *server) followProgramLocked(t *terminal, events []vt.StatusEvent) {
 			return
 		}
 		switch e.Type {
-		case vt.StatusPromptStart:
-			if run.state == programWaiting {
+		case vt.StatusPromptStart, vt.StatusInputStart:
+			switch {
+			case run.state == programRunning:
+				// The pane's shell is prompting again, so the command is over even though its end
+				// mark did not count: a prompt hook can hold the terminal by the time it is read.
+				if t.foregroundGroup() == t.pid {
+					t.endProgramLocked()
+				}
+			case e.Type == vt.StatusInputStart:
+				s.typeProgramLocked(t)
+			case run.state == programWaiting:
 				run.timer.Reset(min(programPromptSettle, time.Until(run.deadline)))
 			}
-		case vt.StatusInputStart:
-			s.typeProgramLocked(t)
 		case vt.StatusOutputStart:
 			if run.state == programTyped {
 				run.state = programRunning
+				t.programUnstarted.Store(false)
 			}
 		case vt.StatusCommandEnd:
 			// A shell the command started marks its own commands; only the pane's shell counts.
@@ -135,6 +144,7 @@ func (t *terminal) endProgramLocked() {
 	if t.program != nil {
 		t.program.timer.Stop()
 		t.program = nil
+		t.programUnstarted.Store(false)
 	}
 }
 
@@ -142,11 +152,12 @@ func (t *terminal) endProgramLocked() {
 // input is the command's own.
 func (t *terminal) noteClientInput(data []byte) {
 	// A terminal with focus reporting on sends these by itself.
-	if len(data) == 0 || bytes.Equal(data, []byte("\x1b[I")) || bytes.Equal(data, []byte("\x1b[O")) {
+	if !t.programUnstarted.Load() || len(data) == 0 || bytes.Equal(data, []byte("\x1b[I")) || bytes.Equal(data, []byte("\x1b[O")) {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// The command can have started since the check above.
 	if t.program != nil && t.program.state != programRunning {
 		t.endProgramLocked()
 	}

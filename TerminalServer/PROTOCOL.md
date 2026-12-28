@@ -1243,6 +1243,12 @@ tabs.
   answers `requires_confirmation` under the same rule as `pane.close`, over all
   the workspace's panes.
 
+Codes: `invalid_request`; `source_pane_not_found`, `cwd_unavailable` (no home
+directory) and `invalid_layout` for `tab.create`; `window_not_found` (no
+workspace rows) and `cwd_unavailable` for `workspace.create`;
+`workspace_not_found`, `protected_default_workspace` and `requires_confirmation`
+for `workspace.delete`. Each refusal writes nothing.
+
 ##### Programs
 
 `program` in `pane.create` (`kind:"terminal"` without `cwd`, else
@@ -1261,13 +1267,9 @@ integration off). Client `input` before the command starts (`C`) drops the
 program; a focus report alone does not. When that command ends (`D`) with exit
 code 0 while the pane's shell is in the foreground and `closeOnQuit` is true,
 the server hangs up the shell and treats it as an exit with code 0 (see
-"Terminal exit policy"). Otherwise the shell stays.
-
-Codes: `invalid_request`; `source_pane_not_found`, `cwd_unavailable` (no home
-directory) and `invalid_layout` for `tab.create`; `window_not_found` (no
-workspace rows) and `cwd_unavailable` for `workspace.create`;
-`workspace_not_found`, `protected_default_workspace` and `requires_confirmation`
-for `workspace.delete`. Each refusal writes nothing.
+"Terminal exit policy"). Otherwise the shell stays. A prompt mark (`A` or `B`)
+with the pane's shell in the foreground after `C` also ends the run, and the
+shell stays: the `D` before it was missed.
 
 #### Terminal exit policy
 

@@ -14,9 +14,10 @@ import (
 // The prompt a shell with integration prints: its start, then the start of input.
 const fakePrompt = `printf '\033]133;A\007$ \033]133;B\007'`
 
-// fakeShell runs one typed line between the marks, then waits for another.
-const fakeShell = fakePrompt + `; IFS= read -r line; printf '\033]133;C\007'; eval "$line"; printf '\033]133;D;%s\007' $?; ` +
-	fakePrompt + `; read -r hold`
+// fakeShell runs one typed line between the marks, then waits for another. Like Bash and fish, it
+// marks a prompt start right before the output start.
+const fakeShell = fakePrompt + `; IFS= read -r line; printf '\033]133;A;redraw=1\007\033]133;C\007'; eval "$line"; ` +
+	`printf '\033]133;D;%s\007' $?; ` + fakePrompt + `; read -r hold`
 
 // programPane creates a pane that opens a program, and returns its server and id.
 func programPane(t *testing.T, command string, closeOnQuit bool) (*server, string) {
@@ -72,9 +73,10 @@ func requireClosedCleanly(t *testing.T, s *server, term *terminal) {
 func requireStays(t *testing.T, s *server, term *terminal) {
 	t.Helper()
 	term.mu.Lock()
-	exited := term.exited
+	// The close itself lands later, so the decision to close counts too.
+	closed := term.exited || term.closedByProgram
 	term.mu.Unlock()
-	if exited || exitPane(sessionRead(t, s.host).Snapshot, term.id) == nil {
+	if closed || exitPane(sessionRead(t, s.host).Snapshot, term.id) == nil {
 		t.Fatal("the pane closed")
 	}
 }
@@ -117,6 +119,28 @@ func TestProgramKeepsItsShell(t *testing.T) {
 			waitForProgramEnd(t, term)
 			requireStays(t, s, term)
 		})
+	}
+}
+
+// The server can read the end mark only after a prompt hook has taken the terminal, and skips it.
+func TestProgramWithAMissedCommandEndKeepsItsPane(t *testing.T) {
+	t.Parallel()
+	s, id := programPane(t, "true", true)
+	// Job control gives the inner shell the terminal, so its end mark does not count. The pane's own
+	// shell then prompts, and runs another command that ends with 0.
+	term := startProgramShell(t, s, id, `set -m; `+fakePrompt+`; IFS= read -r line; printf '\033]133;C\007'; `+
+		`sh -c 'printf "\033]133;D;0\007"; echo HELD; read -r gate'; `+fakePrompt+
+		`; read -r next; printf '\033]133;C\007\033]133;D;0\007'; echo AFTER; read -r hold`)
+	c := connectTest(t, s)
+	c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: id})
+	c.output(t, "HELD")
+	c.send(t, request{Op: "input", Data: []byte("\r")})
+	c.send(t, request{Op: "input", Data: []byte("\r")})
+	c.output(t, "AFTER")
+	drain(c)
+	requireStays(t, s, term)
+	if !programEnded(term) {
+		t.Fatal("the program's run did not end")
 	}
 }
 
