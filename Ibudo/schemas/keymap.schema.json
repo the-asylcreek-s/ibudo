@@ -410,6 +410,10 @@
                       "description" : "Reload Terminal Config"
                     },
                     {
+                      "const" : "updates.check",
+                      "description" : "Check for Updates…"
+                    },
+                    {
                       "const" : "usage.show_report",
                       "description" : "Show Usage Report"
                     },
@@ -5940,6 +5944,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "updates.check"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "usage.show_report"
                           }
                         ],
@@ -7458,6 +7489,10 @@
                         {
                           "const" : "transfer.start_replace",
                           "description" : "Start File Transfer and Replace Existing Files"
+                        },
+                        {
+                          "const" : "updates.check",
+                          "description" : "Check for Updates…"
                         },
                         {
                           "const" : "usage.show_report",

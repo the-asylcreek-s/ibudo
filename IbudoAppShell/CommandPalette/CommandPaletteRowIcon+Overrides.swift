@@ -73,6 +73,7 @@ extension CommandPaletteRowIcon {
     "composer.copy": "doc.on.doc",
     "composer.clear": "xmark.circle",
     "snippets.open_create_modal": "text.badge.plus",
+    "updates.check": "arrow.down.circle",
     "servers.add": "server.rack",
     "servers.turn_on": "power",
     "servers.turn_off": "poweroff",

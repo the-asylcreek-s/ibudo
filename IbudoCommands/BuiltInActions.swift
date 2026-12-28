@@ -133,6 +133,7 @@ public enum BuiltInActions {
       settingsHandler: shellActions.openSettings,
       addServerHandler: shellActions.addServer,
       editProgramsHandler: shellActions.editPrograms,
+      checkForUpdatesHandler: shellActions.checkForUpdates,
       setServerEnabledAvailability: shellActions.setServerEnabledAvailability,
       setServerEnabledHandler: shellActions.setServerEnabled
     )

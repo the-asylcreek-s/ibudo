@@ -146,6 +146,7 @@ enum RuntimeLaunchFoundationComposition {
           openSettings: { runtimeReference.runtime?.openSettings() },
           addServer: { runtimeReference.runtime?.openSettings(addServer: true) },
           editPrograms: { runtimeReference.runtime?.openProgramSettings($0) },
+          checkForUpdates: makeCheckForUpdates(),
           showUsageReport: { context in
             runtimeReference.runtime?.showUsageReport(context: context)
               ?? .unavailable(
@@ -169,6 +170,11 @@ enum RuntimeLaunchFoundationComposition {
           }
         )
       )
+  }
+
+  private static func makeCheckForUpdates() -> (@MainActor @Sendable () -> Void)? {
+    guard let updater = AppUpdater.shared else { return nil }
+    return { updater.checkForUpdates() }
   }
 
   private static func makeSetServerEnabledAvailability(
