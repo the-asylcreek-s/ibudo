@@ -68,16 +68,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
 
   required init?(coder: NSCoder) { nil }
 
-  func present(addServer: Bool = false) {
+  func present(addServer: Bool = false, showsServers: Bool = false) {
     if !Self.owns(NSApp.keyWindow) { previousWindow = NSApp.keyWindow }
     if window?.isVisible == false { model.reopenThemePicker() }
     showWindow(nil)
     window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
-    if addServer {
-      model.select(SettingsNavigationModel.serversCategory)
-      model.showsAddServer = true
-    }
+    if addServer || showsServers { model.select(SettingsNavigationModel.serversCategory) }
+    if addServer { model.showsAddServer = true }
   }
 
   func windowDidResignKey(_ notification: Notification) {

@@ -300,7 +300,7 @@ extension GitPanelViewTests {
     XCTAssertEqual(model.stashRows.map(\.subject), ["Cached stash"])
     XCTAssertEqual(model.stashRefreshMessage, "Refreshing stashes…")
     XCTAssertEqual(model.stashInlineFailure?.message, "Stash was not popped")
-    XCTAssertNil(model.generalInlineFailure)
+    XCTAssertNil(model.inlineFailure)
   }
 
   func testStashPickerStateGatesActionsAndHostedViewRenders() {

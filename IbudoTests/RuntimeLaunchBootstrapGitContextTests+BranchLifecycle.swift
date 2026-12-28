@@ -97,6 +97,44 @@ final class RuntimeLaunchBootstrapGitBranchLifecycleTests: RuntimeLaunchBootstra
     XCTAssertNil(parent.attachedSheet)
   }
 
+  func testABranchSheetClosedDuringItsActionLeavesTheFailureToTheBell() async {
+    var isValid = true
+    var sheetShowsFailure: [Bool] = []
+    let coordinator = GitBranchInputModalCoordinator(
+      dispatch: { request, _ in
+        sheetShowsFailure.append(GitBellRun.sheetShowsFailure())
+        isValid = false
+        sheetShowsFailure.append(GitBellRun.sheetShowsFailure())
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      },
+      restoreFocus: { _ in },
+      isValid: { _ in isValid }
+    )
+    var sheetDidEnd: (@MainActor () -> Void)?
+    GitBranchInputModalCoordinator.beginSheetForTesting = { _, _, didEnd in sheetDidEnd = didEnd }
+    GitBranchInputModalCoordinator.endSheetForTesting = { _, _ in sheetDidEnd?() }
+    defer {
+      GitBranchInputModalCoordinator.beginSheetForTesting = nil
+      GitBranchInputModalCoordinator.endSheetForTesting = nil
+    }
+    _ = NSApplication.shared
+    let sheet = Task {
+      await coordinator.present(
+        GitBranchInputModalRequest(
+          workflow: .rename(
+            repositoryID: GitRepositoryID(root: "/repo"), currentFullRefName: "refs/heads/main",
+            proposedName: "topic"),
+          context: ActionContextSnapshot(focusedWindowID: "window-1"), origin: .panel),
+        parentWindow: NSWindow())
+    }
+    let opened = await waitUntilGitContext { coordinator.inputForTesting != nil }
+    XCTAssertTrue(opened)
+    coordinator.submitForTesting()
+    let outcome = await sheet.value
+    XCTAssertEqual(outcome, .invalidated)
+    XCTAssertEqual(sheetShowsFailure, [true, false])
+  }
+
   func testRunningBranchMutationSurvivesRemovedTabAndCompletesThroughReplacementModel()
     async throws
   {

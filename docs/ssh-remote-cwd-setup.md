@@ -8,7 +8,8 @@ authenticated connection and start after authentication completes.
 Connect from a saved profile and follow the status row beneath the terminal. Ready
 means Ibudo has received authenticated remote cwd information. If remote services
 are unavailable, expand the details and check the terminal for prompts or errors.
-Reconnect opens a fresh connection.
+Reconnect opens a fresh connection that starts in the folder the pane was last
+in.
 
 The same connection installs or refreshes the bundled Neovim and tmux plugins at
 stable paths under `~/.ibudo/integrations/`. SSH startup details report plugin

@@ -195,6 +195,31 @@ func TestSSHManagedLedgerNeverRecreatesAfterRestart(t *testing.T) {
 	}
 }
 
+func TestSSHFolderIsFlushedToTheLedger(t *testing.T) {
+	t.Parallel()
+	s := testServer(t)
+	s.persist.flushDelay = 10 * time.Millisecond
+	snapshot := testSSHConnectionSnapshot()
+	id := snapshot.Resource.TerminalID
+	c := &sshConnection{snapshot: snapshot}
+	s.managedLedger = map[string]*sshConnectionSnapshot{id: snapshot}
+	if err := s.remember(id); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.publishSSHHelperLocked(c, sshHelperSnapshot{SessionID: "session", State: "ready", CWD: &sshclient.CWDEvent{Path: "/srv/app"}})
+	s.mu.Unlock()
+	waitFor(t, "the folder to reach the ledger", func() bool { return ledgerEntries(t, s)[id].Managed.Folder == "/srv/app" })
+
+	replacement := &server{dir: s.dir, terminals: map[string]*terminal{}}
+	if err := replacement.loadLedger(); err != nil {
+		t.Fatal(err)
+	}
+	if got := replacement.sshConnections[snapshot.Resource.ConnectionID].snapshot.Folder; got != "/srv/app" {
+		t.Fatalf("folder after a restart = %q", got)
+	}
+}
+
 func TestSSHManagedLedgerDropsClosedRecordsAtRestart(t *testing.T) {
 	t.Parallel()
 	s := testServer(t)

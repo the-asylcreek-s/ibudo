@@ -32,7 +32,7 @@ struct GitPanelPullRequestRowContent: View {
         branch
         Spacer(minLength: 0)
         if let author = row.summary.author {
-          GitPanelCappedWidth(maximum: IbudoTheme.scaled(92)) {
+          CappedWidth(maximum: IbudoTheme.scaled(92)) {
             HStack(spacing: 5) {
               GitAuthorAvatar(
                 name: author.login,
@@ -190,22 +190,5 @@ private final class GitPanelRunningBarView: NSView {
     sweep.repeatCount = .infinity
     sweep.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     bar.add(sweep, forKey: "running")
-  }
-}
-
-/// The content's own width up to `maximum`; `frame(maxWidth:)` would take all of it.
-private struct GitPanelCappedWidth: Layout {
-  let maximum: CGFloat
-
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    guard let content = subviews.first else { return .zero }
-    let width = min(content.sizeThatFits(.unspecified).width, maximum)
-    return content.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
-  }
-
-  func placeSubviews(
-    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-  ) {
-    subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
   }
 }

@@ -69,6 +69,7 @@ A scope narrows the command palette to one kind of result. Typing the start of a
 | `palette.scope.ssh` | SSH profiles (Enter connects; ⌘K edits or deletes) |
 | `palette.scope.tmux` | tmux sessions, windows and panes |
 | `palette.scope.workspaces` | Workspaces and servers (Enter switches; ⌘K renames or deletes) |
+| `palette.scope.panes` | Open panes on this Mac and connected Macs (Enter goes to the pane) |
 | `palette.scope.comments` | Composer comments in the current tab |
 
 The defaults bind them under a `Find` leader group. Esc closes a palette opened this way. To change one, override it in your file:
@@ -86,6 +87,7 @@ The defaults bind them under a `Find` leader group. Esc closes a palette opened 
 "<leader> f h": "palette.scope.ssh",
 "<leader> f t": "palette.scope.tmux",
 "<leader> f w": "palette.scope.workspaces",
+"<leader> f p": "palette.scope.panes",
 "<leader> f m": "palette.scope.comments"
 ```
 

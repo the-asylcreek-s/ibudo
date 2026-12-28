@@ -163,6 +163,86 @@ extension RemoteServersRuntimeTests {
     await runtime.finishWorkspaceSaving()
   }
 
+  func testTurningOnSaysConnectedOrNotOnlyOnceTheListingDoes() async throws {
+    let owner = ServerIdentity(serverID: "book-installation", epoch: "book-1")
+    let viewer = ServerIdentity(serverID: "local", epoch: "local-1")
+    let rows = ServerSessionSnapshot(rows: try twoWorkspaceRows())
+    let remote = SessionPersistenceTransport(replies: [.layout("remote", rows)], identity: owner)
+    let savedID = UUID()
+    let transport = ToggleStubTransport(connectingID: savedID, installationID: owner.serverID)
+    let runtime = RemoteServersRuntime(client: .init(transport: transport)) { _, epoch in
+      try await Self.load(remote, epoch: epoch)
+    }
+    let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    runtime.configureWorkspaceLoading(
+      viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
+      adapter: { _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    let bell = BellStore()
+    let notices = ImagePasteNotificationService(
+      client: .init(
+        authorization: { .denied }, requestAuthorization: { false }, add: { _ in }),
+      bell: bell)
+    notices.isInFront = { true }
+    runtime.notices = notices
+    runtime.apply(try offListing(savedID, owner: owner), identity: viewer)
+
+    try await runtime.setEnabled(true, id: savedID)
+    XCTAssertEqual(bell.items.map(\.app), ["Connecting to Mini…"])
+
+    runtime.apply(
+      try listing(savedID, owner: owner, connected: false, reason: "ssh_failed"), identity: viewer)
+    try await waitUntil { bell.items.first?.app == "Could not connect to Mini" }
+    XCTAssertEqual(bell.items.count, 1)
+    XCTAssertEqual(bell.items.first?.place, "Mini")
+    XCTAssertEqual(
+      bell.items.first?.message,
+      "The connection could not be made. "
+        + "Check the SSH profile and make sure the other Mac is reachable. Then retry.")
+
+    try await runtime.setEnabled(true, id: savedID)
+    XCTAssertEqual(bell.items.map(\.app), ["Connecting to Mini…"])
+    runtime.apply(
+      try listing(savedID, owner: owner, connected: false, reason: "ssh_failed"), identity: viewer)
+    try await waitUntil { bell.items.first?.app == "Could not connect to Mini" }
+
+    // The server keeps trying and gets through without another click.
+    runtime.apply(try listing(savedID, owner: owner), identity: viewer)
+    try await waitUntil { bell.words?.text == "Connected to Mini" }
+    XCTAssertTrue(bell.items.isEmpty)
+    await runtime.finishWorkspaceSaving()
+  }
+
+  func testTurningOffDoesNotWaitForTheNotificationPrompt() async throws {
+    let savedID = UUID()
+    let runtime = RemoteServersRuntime(client: .init(transport: ToggleStubTransport())) { _, _ in
+      throw ServerServiceError.unsupported
+    }
+    let (answers, answer) = AsyncStream.makeStream(of: Bool.self)
+    let bell = BellStore()
+    runtime.notices = ImagePasteNotificationService(
+      client: .init(
+        authorization: { .notDetermined },
+        requestAuthorization: {
+          for await answer in answers { return answer }
+          return false
+        }, add: { _ in }),
+      bell: bell)
+    runtime.apply(
+      try offListing(savedID, owner: ServerIdentity(serverID: "book-installation", epoch: "book-1")),
+      identity: ServerIdentity(serverID: "local", epoch: "local-1"))
+
+    var hasReturned = false
+    let turnOff = Task {
+      try await runtime.setEnabled(false, id: savedID)
+      hasReturned = true
+    }
+    try await waitUntil { hasReturned && bell.words?.text == "Turned off Mini" }
+    answer.yield(false)
+    try await turnOff.value
+  }
+
   func testPaletteListsAndRunsTurnOffAndTurnOnActions() async throws {
     let toggleTransport = ToggleStubTransport()
     let rows = try twoWorkspaceRows()
@@ -471,12 +551,20 @@ extension RemoteServersRuntimeTests {
 
     private(set) var calls: [Call] = []
     private let errorCode: String?
+    /// The one server `servers.list` answers with, still connecting.
+    private let connectingID: UUID?
+    private let installationID: String
     private var pauseFirstDisable: Bool
     private var disableReached = false
     private var disableWaiter: CheckedContinuation<Void, Never>?
     private var disableResume: CheckedContinuation<Void, Never>?
 
-    init(pauseFirstDisable: Bool = false, errorCode: String? = nil) {
+    init(
+      pauseFirstDisable: Bool = false, errorCode: String? = nil, connectingID: UUID? = nil,
+      installationID: String = ""
+    ) {
+      self.connectingID = connectingID
+      self.installationID = installationID
       self.pauseFirstDisable = pauseFirstDisable
       self.errorCode = errorCode
     }
@@ -495,6 +583,29 @@ extension RemoteServersRuntimeTests {
       let outer = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
       let service = try XCTUnwrap(outer["service"] as? [String: Any])
       let payload = try XCTUnwrap(service["payload"] as? [String: Any])
+      let listReply: [String: Any]? =
+        switch service["method"] as? String {
+        case "server.info":
+          ["hostname": "viewer", "home": "/home", "os": "darwin", "methods": ["servers.list"]]
+        case "servers.list":
+          [
+            "local": ["hostname": "viewer", "protocolVersion": 3],
+            "servers": [
+              [
+                "id": try XCTUnwrap(connectingID).uuidString, "profileID": UUID().uuidString,
+                "displayName": "Mini", "installationID": installationID, "status": "connecting",
+              ]
+            ],
+          ]
+        default: nil
+        }
+      if let listReply {
+        let reply: [String: Any] = [
+          "version": 1, "id": try XCTUnwrap(service["id"]),
+          "identity": ["serverID": "local", "epoch": "local-1"], "revision": 1, "result": listReply,
+        ]
+        return try JSONSerialization.data(withJSONObject: ["type": "service", "service": reply])
+      }
       guard service["method"] as? String == "servers.setEnabled",
         let rawID = payload["id"] as? String,
         let id = UUID(uuidString: rawID),

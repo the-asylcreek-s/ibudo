@@ -166,7 +166,7 @@ final class UploadPickerFolderCopyTests: XCTestCase {
       notifications: ImagePasteNotificationService(
         client: .init(
           authorization: { .authorized }, requestAuthorization: { true },
-          add: { notifications.append($0) }), presentAlert: { _, _ in }),
+          add: { notifications.append($0) }), bell: BellStore()),
       resultIsVisible: { _, _ in false }, reveal: { _, _, _ in false },
       revealActivity: { _, _ in true })
     createErrors = ["/dest/docs": .folderExists]

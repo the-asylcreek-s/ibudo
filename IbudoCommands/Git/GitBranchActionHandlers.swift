@@ -193,7 +193,7 @@ public struct GitBranchActionHandlers: Sendable {
 
   public static func staleContext() -> ActionUnavailable {
     ActionUnavailable(
-      reason: "The captured Git context is stale.",
+      reason: "The repository changed or could not be read. Try again.",
       diagnosticCode: "stale_git_branch_context"
     )
   }

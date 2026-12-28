@@ -26,34 +26,32 @@ final class ComposerSendNotificationTests: XCTestCase {
     XCTAssertEqual(messages.count, 1)
   }
 
-  func testNotificationUsesComposerCategoryAndDoesNotFallBackOnSuccess() async {
+  func testAComposerFailureIsPostedWhileAway() async {
     var requests: [UNNotificationRequest] = []
     let service = ImagePasteNotificationService(client: .init(
       authorization: { .authorized }, requestAuthorization: { XCTFail("Already authorized"); return false },
-      add: { requests.append($0) }))
-    await service.notifyComposerFailure(message: "The paste target is not ready.") { _ in
-      XCTFail("Successful notification must not also show an alert")
-    }
+      add: { requests.append($0) }), bell: BellStore())
+    await service.notifyComposerFailure(message: "The paste target is not ready.")
     XCTAssertEqual(requests.count, 1)
     XCTAssertEqual(requests.first?.content.title, "Send Composer failed")
     XCTAssertEqual(requests.first?.content.body, "The paste target is not ready.")
-    XCTAssertEqual(requests.first?.content.categoryIdentifier, "composer-send-failure")
     XCTAssertTrue(requests.first?.content.userInfo.isEmpty == true)
   }
 
-  func testDeniedPermissionAndNotificationFailureUseVisibleFallback() async {
-    enum Failure: Error { case delivery }
-    for status: UNAuthorizationStatus in [.denied, .authorized] {
-      var messages: [String] = []
-      let service = ImagePasteNotificationService(client: .init(
-        authorization: { status }, requestAuthorization: { false },
-        add: { _ in
-          XCTAssertEqual(status, .authorized)
-          throw Failure.delivery
-        }))
-      await service.notifyComposerFailure(message: "Your draft has been kept.") { messages.append($0) }
-      XCTAssertEqual(messages, ["Your draft has been kept."])
-    }
+  func testOnlyAnUnconfirmedSendKeepsARowWhileInFront() async {
+    let bell = BellStore()
+    let service = ImagePasteNotificationService(
+      client: .init(
+        authorization: { .authorized }, requestAuthorization: { true },
+        add: { _ in XCTFail("Posted while in front") }),
+      bell: bell)
+    service.isInFront = { true }
+
+    await service.notifyComposerFailure(message: "The composer draft is empty.")
+    XCTAssertTrue(bell.items.isEmpty)
+    await service.notifyComposerFailure(
+      message: ComposerSendDiagnosticCode.pasteOutcomeUnknownMessage)
+    XCTAssertEqual(bell.items.map(\.app), ["Send not confirmed"])
   }
 }
 
@@ -64,47 +62,65 @@ final class WorkspaceActionNotificationTests: XCTestCase {
     let service = ImagePasteNotificationService(
       client: .init(
         authorization: { .authorized }, requestAuthorization: { true },
-        add: { titles.append($0.content.title) }, canPresentBanner: { true }))
+        add: { titles.append($0.content.title) }), bell: BellStore())
     await service.notifyCloseFailure(message: ImagePasteNotificationService.closeUnconfirmed)
     await service.notifyCloseFailure(message: "Cannot close the last pane.")
     XCTAssertEqual(titles, ["Close not confirmed", "Could not close"])
   }
 
-  func testFailureIsSuppressedWhenWorkspaceChangesDuringSettingsRead() async {
-    for bannersEnabled in [false, true] {
-      var isShowing = true
-      let service = ImagePasteNotificationService(client: .init(
-        authorization: { .authorized },
-        requestAuthorization: { XCTFail("Workspace failures do not request permission"); return false },
-        add: { _ in XCTFail("Posted a banner for a hidden workspace") },
-        canPresentBanner: {
-          await Task.yield()
-          isShowing = false
-          return bannersEnabled
-        }))
+  func testAnUnconfirmedActionSaysWhyAndKeepsItsRowWhileInFront() async {
+    let bell = BellStore()
+    let service = ImagePasteNotificationService(
+      client: .init(
+        authorization: { .authorized }, requestAuthorization: { true },
+        add: { _ in XCTFail("Posted while in front") }),
+      bell: bell)
+    service.isInFront = { true }
 
-      await service.notifyCloseFailure(message: "The close could not be confirmed.",
-        isStillShown: { isShowing },
-        fallback: { _ in XCTFail("Showed an alert for a hidden workspace") })
-      XCTAssertFalse(isShowing)
+    await service.notifyGestureFailure(title: "Action failed", message: "No.", keepsRow: false)
+    XCTAssertEqual(bell.words?.text, "No.")
+    XCTAssertTrue(bell.items.isEmpty)
+
+    await service.notifyGestureFailure(
+      title: "Action not confirmed", message: "Check first.", keepsRow: true)
+    XCTAssertEqual(bell.words?.text, "Check first.")
+    XCTAssertEqual(bell.items.map(\.app), ["Action not confirmed"])
+    XCTAssertEqual(bell.items.map(\.message), ["Check first."])
+  }
+
+  func testARepeatedRefusalWhileAwayReplacesTheEarlierOne() async {
+    let bell = BellStore()
+    var identifiers: [String] = []
+    let service = ImagePasteNotificationService(
+      client: .init(
+        authorization: { .authorized }, requestAuthorization: { true },
+        add: { identifiers.append($0.identifier) }),
+      bell: bell)
+
+    for _ in 0..<2 {
+      await service.notifyGestureFailure(title: "Action failed", message: "No.", keepsRow: false)
     }
+
+    XCTAssertEqual(identifiers.count, 2)
+    XCTAssertEqual(Set(identifiers).count, 1)
+    XCTAssertEqual(bell.items.map(\.message), ["No."])
   }
 }
 
 @MainActor
 final class FileDownloadNotificationTests: XCTestCase {
   private func service(
-    status: UNAuthorizationStatus, banners: Bool = true, requests: @escaping (UNNotificationRequest) -> Void
+    bell: BellStore, requests: @escaping (UNNotificationRequest) -> Void
   ) -> ImagePasteNotificationService {
     ImagePasteNotificationService(client: .init(
-      authorization: { status }, requestAuthorization: { false },
-      add: { requests($0) }, canPresentBanner: { banners }))
+      authorization: { .authorized }, requestAuthorization: { false },
+      add: { requests($0) }), bell: bell)
   }
 
   func testSavedFilePostsShowInFinderCategoryWithItsPath() async throws {
     var requests: [UNNotificationRequest] = []
-    await service(status: .authorized) { requests.append($0) }
-      .notifyDownload(.saved(path: "/tmp/dl/report.pdf")) { _ in XCTFail("No alert expected") }
+    await service(bell: BellStore()) { requests.append($0) }
+      .notifyDownload(.saved(path: "/tmp/dl/report.pdf"))
     let content = try XCTUnwrap(requests.first?.content)
     XCTAssertEqual(content.categoryIdentifier, "file-download")
     XCTAssertEqual(content.body, "report.pdf")
@@ -118,17 +134,14 @@ final class FileDownloadNotificationTests: XCTestCase {
       ImagePasteNotificationService.downloadRevealURL(actionIdentifier: "other", content: content))
   }
 
-  func testDisabledNotificationsAndFailuresReachTheAlertFallback() async {
-    var outcomes: [FileDownloadOutcome] = []
-    let failed = FileDownloadOutcome.failed(name: "a.bin", message: "The connection ended.")
-    // Denied permission and disabled banners both end in the alert; so does a failure.
-    for (status, banners, outcome) in [
-      (UNAuthorizationStatus.denied, true, FileDownloadOutcome.saved(path: "/tmp/a.bin")),
-      (.authorized, false, failed),
-    ] {
-      await service(status: status, banners: banners) { _ in XCTFail("Posted a banner") }
-        .notifyDownload(outcome) { outcomes.append($0) }
-    }
-    XCTAssertEqual(outcomes, [.saved(path: "/tmp/a.bin"), failed])
+  func testASavedFileKeepsARowWhileInFront() async {
+    let bell = BellStore()
+    let service = service(bell: bell) { _ in XCTFail("Posted while in front") }
+    service.isInFront = { true }
+
+    await service.notifyDownload(.saved(path: "/tmp/dl/report.pdf"))
+
+    XCTAssertEqual(bell.items.map(\.app), ["Download complete"])
+    XCTAssertEqual(bell.items.map(\.message), ["report.pdf"])
   }
 }

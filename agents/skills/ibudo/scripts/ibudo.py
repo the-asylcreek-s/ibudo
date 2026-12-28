@@ -44,6 +44,25 @@ def clean_pty_text(raw: bytes | bytearray, snapshot: bool = False) -> str:
     return text.replace("\r\n", "\n").replace("\r", "")
 
 
+COMMAND_MARK_RE = re.compile(rb"\x1b\]133;([CD])(?:;(\d+))?(?:;[^\x07\x1b]*)?(?:\x07|\x1b\\)")
+
+
+def last_exit_code(raw: bytes | bytearray) -> int | None:
+    """Exit code of the last command in raw PTY output, or None if the shell did not report one.
+
+    OSC 133;C marks a command starting and 133;D;<code> marks it finishing. Without a 133;C nothing
+    ran, and Bash repeats the last command's code. A bare 133;D has no code to report.
+    """
+    code: int | None = None
+    started = False
+    for mark, status in COMMAND_MARK_RE.findall(raw):
+        if mark == b"C":
+            started, code = True, None
+        elif status and started:
+            code = int(status)
+    return code
+
+
 def scrollback_tail(text: str, count: int) -> list[str]:
     lines = [line.rstrip() for line in text.split("\n")]
     while lines and not lines[-1]:
@@ -1149,6 +1168,7 @@ def cmd_send(args: argparse.Namespace) -> None:
                     exit_code=3,
                 )
 
+        was_at_prompt = bool(before_ctx and before_ctx.get("atPrompt"))
         encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
         conn.send({"op": "input", "data": encoded})
         out: dict[str, Any] = {
@@ -1163,12 +1183,19 @@ def cmd_send(args: argparse.Namespace) -> None:
                 conn,
                 wait_seconds=wait_secs,
                 wait_prompt=args.wait_prompt,
-                had_osc133=bool(before_ctx and before_ctx.get("atPrompt")),
+                had_osc133=was_at_prompt,
                 quiet_seconds=args.quiet,
             )
             out["context"] = ctx_ev.get("context", {})
             out["busy"] = ctx_ev.get("busy")
             out["timedOut"] = timed_out
+            if args.wait_prompt:
+                # Input typed over a running command could pick up that command's code instead.
+                exit_code = last_exit_code(captured) if was_at_prompt and not timed_out else None
+                # The wait can end at the prompt between lines, before the later ones have run.
+                if exit_code == 0 and len(text.strip().splitlines()) > 1:
+                    exit_code = None
+                out["exitCode"] = exit_code
             if args.capture:
                 out["output"] = clean_pty_text(captured)
         conn.send({"op": "detach"})
@@ -1177,6 +1204,10 @@ def cmd_send(args: argparse.Namespace) -> None:
         print(f"Sent {d['bytesSent']} bytes to {d['terminalID']}")
         if d.get("timedOut"):
             print(f"[timed out waiting for prompt]", file=sys.stderr)
+        elif "exitCode" in d and d["exitCode"] is None:
+            print("[exit code unknown, check the output]", file=sys.stderr)
+        elif d.get("exitCode"):
+            print(f"[exit code {d['exitCode']}]", file=sys.stderr)
         if "output" in d:
             print(d["output"])
         elif "context" in d:
@@ -1185,6 +1216,8 @@ def cmd_send(args: argparse.Namespace) -> None:
     emit(args, out, show)
     if out.get("timedOut"):
         sys.exit(124)
+    if out.get("exitCode"):
+        sys.exit(out["exitCode"])
 
 
 def cmd_spawn(args: argparse.Namespace) -> None:
@@ -1758,7 +1791,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--wait-prompt",
         action="store_true",
-        help="Wait until prompt returns (or quiet idle if shell lacks OSC 133), bounded by --wait or --timeout; exits 124 if it times out",
+        help="Wait until prompt returns (or quiet idle if shell lacks OSC 133), bounded by --wait or --timeout. "
+        "Exits with the command's exit code if the shell reports it, or 124 on timeout",
     )
     p.add_argument(
         "--quiet",
