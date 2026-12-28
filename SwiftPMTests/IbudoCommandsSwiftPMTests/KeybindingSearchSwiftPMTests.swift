@@ -11,8 +11,8 @@ struct KeybindingSearchSwiftPMTests {
   private static let left = entry("cmd-option-left", "pane.focus_left", in: .pane)
   private static let send = KeymapBindingEntry.regular(
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("shift-backspace"),
-      value: .action("input.send_key", payload: ["key": .string("escape")])))
+      context: .terminalPane, shortcut: Shortcut("shift-escape"),
+      value: .action("input.send_key", payload: ["key": .string("ctrl-u")])))
   private static let files = KeymapBindingEntry.leader(
     LeaderKeymapBinding(
       context: .workspace, sequence: LeaderSequence(keys: ["f", "g"]),
@@ -33,7 +33,7 @@ struct KeybindingSearchSwiftPMTests {
     ("shift d", ["pane.split_down"]),
     // Keys as the page shows them, sent ones too.
     ("esc", ["input.send_key"]),
-    ("⌫", ["input.send_key"]),
+    ("ctrl u", ["input.send_key"]),
     ("control tab", ["workspace_tab.next"]),
     ("ctrl . f", ["palette.scope.files"]),
     ("ctrl d", []),

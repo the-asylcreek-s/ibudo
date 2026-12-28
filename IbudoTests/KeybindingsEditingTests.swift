@@ -149,6 +149,20 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     try await waitUntil { self.element("keybinding.\(row)") != nil }
   }
 
+  func testAnUndoThatFailsSaysSoWithoutItsRow() async throws {
+    try await open(search: "split down")
+    try await press("keybinding.keys.\(Self.splitDown)")
+    send("e", 14, .command)
+    try await waitUntil { self.note == "Now ⌘e in Panes." }
+
+    try writeKeymap("[]")
+    _ = await owner.reloadFiles()
+    editor.undo()
+
+    try await waitUntil { self.editor.note?.canUndo == false }
+    try await waitUntil { self.note != nil && self.note == self.editor.note?.text }
+  }
+
   func testOneNumberChangesAndResetsAlone() async throws {
     try await open(search: "go to tab 3")
     let row = "workspace_tab.goto|Workspace|cmd-3"
@@ -378,10 +392,13 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     XCTAssertEqual(owner.current.config.keymap.leader, Shortcut("ctrl-y"))
     XCTAssertTrue(owner.isChanged(.leader))
 
+    model.keybindingSearch = "zzz"
+    try await waitUntil { self.element("keymap.leader") == nil }
     try await press("keybinding.note.undo")
     try await waitUntil { self.note == nil }
     XCTAssertEqual(owner.current.config.keymap.leader, before)
     XCTAssertEqual(try String(contentsOf: config, encoding: .utf8), written)
+    model.keybindingSearch = ""
 
     try FileManager.default.removeItem(at: config)
     try await press("keymap.leader")

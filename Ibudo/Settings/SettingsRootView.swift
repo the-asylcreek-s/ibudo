@@ -84,7 +84,8 @@ struct SettingsRootView: View {
   @ViewBuilder private func keybindingList(_ routing: CommandRoutingRuntime) -> some View {
     if needsAttention { StaticSettingsForm { attentionSection } }
     KeybindingSearchBar(navigation: navigation)
-    if let note = editor.note, note.rowID == nil {
+    // Rows change a moment before a save is done, and its note comes after that.
+    if let note = editor.note, !editor.isSaving, !hasRow(note) {
       KeybindingNoteLine(note: note) { editor.undo() }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 30).padding(.top, 10)
@@ -95,6 +96,16 @@ struct SettingsRootView: View {
     // A new scroll view starts at the top. Moving the old one there can leave the lazy rows blank
     // once the scroll bar has been dragged.
     .id("\(navigation.keybindingFilter) \(navigation.keybindingSearch)")
+  }
+
+  /// Whether the page draws the row that `note` belongs to.
+  private func hasRow(_ note: KeybindingsEditor.Note) -> Bool {
+    switch note.rowID {
+    case nil: false
+    case KeybindingsEditor.leaderID: navigation.keybindingSearch.isEmpty
+    case KeybindingsEditor.newSendID: true
+    case let id?: editor.edits?.row(id) != nil
+    }
   }
 
   private var needsAttention: Bool {

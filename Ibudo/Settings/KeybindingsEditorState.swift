@@ -61,7 +61,7 @@ extension KeybindingsEditor {
     }
   }
 
-  /// What the last change did, on the row it changed or above the list when that row is gone.
+  /// What the last change did, on the row it changed or above the list when that row is not there.
   struct Note: Equatable {
     let rowID: String?
     let text: String
