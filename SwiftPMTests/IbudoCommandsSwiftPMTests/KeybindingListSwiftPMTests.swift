@@ -45,6 +45,15 @@ struct KeybindingListSwiftPMTests {
   }
 
   @Test
+  func eachProgramIsNamed() throws {
+    let programs = try bound([
+      regular("cmd-l", "program.open", ["program": .string("lazygit")]),
+      regular("cmd-k", "program.open", ["program": .string("codex")]),
+    ])
+    #expect(programs.map(\.title) == ["Open Program lazygit", "Open Program codex"])
+  }
+
+  @Test
   func theDefaultsAllWork() throws {
     #expect(try rows(IbudoKeymap.defaults.bindingEntries).allSatisfy { $0.problem == nil })
   }
