@@ -29,12 +29,13 @@ func frontTestListener(t *testing.T) (net.Listener, string) {
 	return listener, dir
 }
 
-// startTestFront runs a front over a fake server. serve gets every channel that
+type testChannelHandler func(id int, greeted bool, line string, conn *net.UnixConn, rest io.Reader)
+
+// serveTestForward stands in for one ssh forward. serve gets every channel that
 // receives a request, with the request's first line; a greeted channel was
-// answered "hello <id>" before that.
-func startTestFront(t *testing.T, serve func(id int, greeted bool, line string, conn *net.UnixConn, rest io.Reader)) (string, func()) {
+// answered with hello before that.
+func serveTestForward(t *testing.T, listener net.Listener, hello func(id int) string, serve testChannelHandler) {
 	t.Helper()
-	listener, dir := frontTestListener(t)
 	var channels sync.WaitGroup
 	t.Cleanup(channels.Wait)
 	t.Cleanup(func() { _ = listener.Close() })
@@ -50,7 +51,7 @@ func startTestFront(t *testing.T, serve func(id int, greeted bool, line string, 
 				line, err := reader.ReadString('\n')
 				greeted := line == helloLine
 				if greeted {
-					_, _ = fmt.Fprintf(conn, "hello %d\n", id)
+					_, _ = io.WriteString(conn, hello(id))
 					line, err = reader.ReadString('\n')
 				}
 				if err == nil {
@@ -59,13 +60,54 @@ func startTestFront(t *testing.T, serve func(id int, greeted bool, line string, 
 			})
 		}
 	})
+}
+
+func runTestFront(t *testing.T, hello func(id int) string, serve testChannelHandler) (string, *front) {
+	t.Helper()
+	listener, dir := frontTestListener(t)
+	serveTestForward(t, listener, hello, serve)
 	socket := filepath.Join(dir, "s")
-	stop, err := startFront(socket, listener.Addr().String())
+	front, err := startFront(socket, listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(stop)
-	return socket, stop
+	t.Cleanup(front.stop)
+	return socket, front
+}
+
+// startTestFront runs a front over a fake server that answers "hello <channel id>".
+func startTestFront(t *testing.T, serve testChannelHandler) (string, func()) {
+	t.Helper()
+	socket, front := runTestFront(t, func(id int) string { return fmt.Sprintf("hello %d\n", id) }, serve)
+	return socket, front.stop
+}
+
+// addTestBulk gives front a second fake forward until the returned end is called.
+func addTestBulk(t *testing.T, front *front, hello func(id int) string, serve testChannelHandler) func() {
+	t.Helper()
+	listener, _ := frontTestListener(t)
+	serveTestForward(t, listener, hello, serve)
+	exited := make(chan struct{})
+	var using sync.WaitGroup
+	using.Go(func() { front.useBulk(listener.Addr().String(), exited) })
+	end := sync.OnceFunc(func() {
+		close(exited)
+		using.Wait()
+	})
+	t.Cleanup(end)
+	eventually(t, func() bool { return front.bulk.Load() != nil })
+	return end
+}
+
+func eventually(t *testing.T, done func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not reached")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 }
 
 func dialTestFront(t *testing.T, socket, send string) (*net.UnixConn, *bufio.Reader) {
@@ -226,6 +268,108 @@ func TestFrontStopEndsStreamsAndRemovesSocket(t *testing.T) {
 	}
 	if _, err := os.Lstat(socket); !os.IsNotExist(err) {
 		t.Fatalf("front socket still exists: %v", err)
+	}
+}
+
+func TestFrontSharesStreamsBetweenTwoForwards(t *testing.T) {
+	t.Parallel()
+	hello := func(reply string) func(int) string { return func(int) string { return reply } }
+	// Each forward answers with its name and everything it received.
+	forward := func(name string) testChannelHandler {
+		return func(_ int, _ bool, line string, conn *net.UnixConn, rest io.Reader) {
+			more, _ := io.ReadAll(rest)
+			_, _ = fmt.Fprintf(conn, "%s %s%s", name, line, more)
+		}
+	}
+	socket, front := runTestFront(t, hello("run\n"), forward("typing"))
+	expect := func(greet bool, request, want string) {
+		t.Helper()
+		send := request + "\nmore"
+		if greet {
+			send = helloLine + send
+		}
+		app, reader := dialTestFront(t, socket, send)
+		if err := app.CloseWrite(); err != nil {
+			t.Fatal(err)
+		}
+		if greet {
+			expectLine(t, reader, "run\n")
+		}
+		if reply, err := io.ReadAll(reader); err != nil || string(reply) != want+" "+request+"\nmore" {
+			t.Fatalf("%s (greeted %t) = %q %v, want it on %s", request, greet, reply, err, want)
+		}
+	}
+	const transfer = `{"op":"service","service":{"method":"files.read"}}`
+	const relay = `{"op":"relay"}`
+
+	expect(false, transfer, "typing")
+	expect(true, relay, "typing")
+
+	end := addTestBulk(t, front, hello("run\n"), forward("bulk"))
+	expect(false, transfer, "bulk")
+	expect(false, relay, "bulk")
+	expect(true, relay, "bulk")
+	expect(false, `{"op":"service","service":{"method":"changes.wait"}}`, "typing")
+	expect(false, `{"op":"service","service":{"method":"server.info"}}`, "typing")
+	expect(false, `{"op":"session"}`, "typing")
+	expect(false, `{"op":"context"}`, "typing")
+	expect(true, `{"op":"attach"}`, "typing")
+	expect(true, `{"op":"list"}`, "typing")
+	expect(true, `{"op":"terminate"}`, "typing")
+
+	end()
+	expect(false, transfer, "typing")
+	expect(true, relay, "typing")
+
+	// The second forward comes back, but reaches another server run.
+	end = addTestBulk(t, front, hello("another run\n"), forward("bulk"))
+	expect(false, transfer, "bulk")
+	expect(true, relay, "typing")
+	end()
+
+	// Its ssh stopped listening before the front noticed that it ended.
+	front.bulk.Store(&channelPool{ctx: t.Context(), socket: socket + "-gone"})
+	expect(false, transfer, "typing")
+	expect(true, relay, "typing")
+}
+
+func TestFrontEndsAGreetedStreamThatAsksForNothing(t *testing.T) {
+	t.Parallel()
+	socket, stop := startTestFront(t, func(int, bool, string, *net.UnixConn, io.Reader) {})
+
+	app, reader := dialTestFront(t, socket, helloLine)
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if rest, err := io.ReadAll(reader); err != nil || len(rest) != 0 {
+		t.Fatalf("after the app ended its input: %q %v", rest, err)
+	}
+
+	_, idle := dialTestFront(t, socket, helloLine)
+	if _, err := idle.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	if _, err := idle.ReadByte(); err != io.EOF {
+		t.Fatalf("idle stream after stop: %v", err)
+	}
+}
+
+func TestFrontCountsWhatTheFirstForwardReceives(t *testing.T) {
+	t.Parallel()
+	reply := strings.Repeat("x", 64<<10)
+	socket, front := runTestFront(t, func(int) string { return "run\n" },
+		func(_ int, _ bool, _ string, conn *net.UnixConn, _ io.Reader) { _, _ = io.WriteString(conn, reply) })
+	before := front.typing.received.Load()
+	_, reader := dialTestFront(t, socket, "request\n")
+	if data, err := io.ReadAll(reader); err != nil || len(data) != len(reply) {
+		t.Fatalf("received %d bytes, %v", len(data), err)
+	}
+	if got := front.typing.received.Load() - before; got < uint64(len(reply)) {
+		t.Fatalf("counted %d of %d bytes", got, len(reply))
 	}
 }
 

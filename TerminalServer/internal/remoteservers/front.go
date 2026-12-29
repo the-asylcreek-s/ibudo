@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -49,10 +50,23 @@ type channelPool struct {
 	ctx            context.Context
 	socket         string
 	fresh, greeted chan *forwardChannel
+	received       atomic.Uint64 // bytes from the other server, for the health check
+}
+
+// countedReader hides the connection's other methods, so no copy can go around Read.
+type countedReader struct {
+	source io.Reader
+	count  *atomic.Uint64
+}
+
+func (r countedReader) Read(p []byte) (int, error) {
+	n, err := r.source.Read(p)
+	r.count.Add(uint64(n))
+	return n, err
 }
 
 func newChannelPool(ctx context.Context, workers *sync.WaitGroup, socket string) *channelPool {
-	pool := &channelPool{ctx, socket, make(chan *forwardChannel), make(chan *forwardChannel)}
+	pool := &channelPool{ctx: ctx, socket: socket, fresh: make(chan *forwardChannel), greeted: make(chan *forwardChannel)}
 	for range readyChannels {
 		workers.Go(func() { pool.fill(pool.fresh, false) })
 		workers.Go(func() { pool.fill(pool.greeted, true) })
@@ -65,7 +79,7 @@ func (p *channelPool) open(greet bool) (*forwardChannel, error) {
 	if err != nil {
 		return nil, err
 	}
-	channel := &forwardChannel{UnixConn: conn.(*net.UnixConn), reader: bufio.NewReader(conn)}
+	channel := &forwardChannel{UnixConn: conn.(*net.UnixConn), reader: bufio.NewReader(countedReader{conn, &p.received})}
 	if !greet {
 		return channel, nil
 	}
@@ -118,9 +132,18 @@ func (p *channelPool) take(greet bool) (*forwardChannel, error) {
 	}
 }
 
-// startFront serves socket from channels on the ssh forward at sshSocket. The
-// returned stop ends every stream and channel and waits for them.
-func startFront(socket, sshSocket string) (func(), error) {
+// front shares the app's streams between two ssh forwards: large transfers go
+// over the second while it is up, so typing does not queue behind them.
+type front struct {
+	typing   *channelPool
+	bulk     atomic.Pointer[channelPool] // nil while the second forward is down
+	listener net.Listener
+	cancel   context.CancelFunc
+	workers  sync.WaitGroup
+}
+
+// startFront serves socket from channels on the ssh forward at sshSocket.
+func startFront(socket, sshSocket string) (*front, error) {
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		return nil, err
@@ -130,50 +153,66 @@ func startFront(socket, sshSocket string) (func(), error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	workers := &sync.WaitGroup{}
-	pool := newChannelPool(ctx, workers, sshSocket)
-	workers.Go(func() {
+	f := &front{listener: listener, cancel: cancel}
+	f.typing = newChannelPool(ctx, &f.workers, sshSocket)
+	f.workers.Go(func() {
 		for {
 			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
-			workers.Go(func() { pool.serve(conn.(*net.UnixConn)) })
+			f.workers.Go(func() { f.serve(conn.(*net.UnixConn)) })
 		}
 	})
-	return func() {
-		cancel()
-		_ = listener.Close()
-		workers.Wait()
-	}, nil
+	return f, nil
 }
 
-// serve carries one stream of the app over a channel chosen by its first line.
-func (p *channelPool) serve(app *net.UnixConn) {
+func (f *front) stop() {
+	f.cancel()
+	_ = f.listener.Close()
+	f.workers.Wait()
+}
+
+// useBulk sends large transfers over the forward at socket until its ssh exits
+// or the front stops.
+func (f *front) useBulk(socket string, exited <-chan struct{}) {
+	ctx, cancel := context.WithCancel(f.typing.ctx)
+	var workers sync.WaitGroup
+	f.bulk.Store(newChannelPool(ctx, &workers, socket))
+	select {
+	case <-exited:
+	case <-ctx.Done():
+	}
+	f.bulk.Store(nil)
+	cancel()
+	workers.Wait()
+}
+
+// serve carries one stream of the app over a channel chosen by what it asks for.
+func (f *front) serve(app *net.UnixConn) {
 	defer app.Close()
-	stopApp := context.AfterFunc(p.ctx, func() { _ = app.Close() })
+	ctx := f.typing.ctx
+	stopApp := context.AfterFunc(ctx, func() { _ = app.Close() })
 	defer stopApp()
 	reader := bufio.NewReader(app)
 	line, _ := reader.ReadBytes('\n')
 	if len(line) == 0 {
 		return
 	}
-	var first struct{ Op string }
-	greet := json.Unmarshal(line, &first) == nil && first.Op == "hello"
-	channel, err := p.take(greet)
+	var channel *forwardChannel
+	var err error
+	if op, bulk := classifyRequest(line); op == "hello" {
+		channel, line, err = f.greet(app, reader)
+	} else {
+		channel, err = f.take(bulk)
+	}
 	if err != nil {
 		return
 	}
 	defer channel.Close()
-	stopChannel := context.AfterFunc(p.ctx, func() { _ = channel.Close() })
+	stopChannel := context.AfterFunc(ctx, func() { _ = channel.Close() })
 	defer stopChannel()
-	input := io.Reader(reader)
-	if greet {
-		// The app checks which server run it reached, so it must see this channel's reply.
-		_, _ = app.Write(channel.hello)
-	} else {
-		input = io.MultiReader(bytes.NewReader(line), reader)
-	}
+	input := io.MultiReader(bytes.NewReader(line), reader)
 	// Each direction ends on its own: relay streams half-close and still expect the rest.
 	var upload sync.WaitGroup
 	upload.Go(func() {
@@ -188,4 +227,55 @@ func (p *channelPool) serve(app *net.UnixConn) {
 	}
 	_ = app.CloseWrite()
 	upload.Wait()
+}
+
+func (f *front) take(bulk bool) (*forwardChannel, error) {
+	if pool := f.bulk.Load(); bulk && pool != nil {
+		if channel, err := pool.take(false); err == nil {
+			return channel, nil
+		}
+	}
+	return f.typing.take(false)
+}
+
+// greet answers the app's "hello" and reads its next line, which decides the forward.
+func (f *front) greet(app *net.UnixConn, reader *bufio.Reader) (*forwardChannel, []byte, error) {
+	channel, err := f.typing.take(true)
+	if err != nil {
+		return nil, nil, err
+	}
+	// The app checks which server run it reached, so it must see this channel's reply.
+	_, _ = app.Write(channel.hello)
+	line, err := reader.ReadBytes('\n')
+	if len(line) == 0 {
+		_ = channel.Close()
+		return nil, nil, err
+	}
+	if pool := f.bulk.Load(); pool != nil {
+		if op, _ := classifyRequest(line); op == "relay" {
+			if moved, err := pool.take(true); err == nil {
+				// The app has already been told which server run it reached.
+				if bytes.Equal(moved.hello, channel.hello) {
+					_ = channel.Close()
+					return moved, line, nil
+				}
+				_ = moved.Close()
+			}
+		}
+	}
+	return channel, line, nil
+}
+
+// classifyRequest reports a request's op and whether it can carry a large transfer.
+func classifyRequest(line []byte) (string, bool) {
+	var request struct {
+		Op      string
+		Service struct{ Method string }
+	}
+	if json.Unmarshal(line, &request) != nil {
+		return "", false
+	}
+	method := request.Service.Method
+	return request.Op, request.Op == "relay" ||
+		request.Op == "service" && method != "changes.wait" && method != "server.info"
 }

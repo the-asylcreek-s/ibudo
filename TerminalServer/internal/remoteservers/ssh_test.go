@@ -1,12 +1,18 @@
 package remoteservers
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -28,7 +34,7 @@ func TestRemoteSSHArguments(t *testing.T) {
 		"-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none",
 		"-o", "ForkAfterAuthentication=no", "-o", "PermitLocalCommand=no", "-o", "ForwardAgent=no",
 		"-o", "ForwardX11=no", "-o", "RemoteCommand=none",
-		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
+		"-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
 		"-o", "ConnectTimeout=10",
 	}
 	destination := []string{"-l", "owner", "-p", "2222", "-i", "one", "-i", "two", "-o", "IdentitiesOnly=yes",
@@ -120,6 +126,11 @@ case "${2#*:}" in *stale*)
   exec sleep 30 ;;
 esac
 socket="${2%%:*}"
+printf '%s %s\n' "$$" "${socket##*/}" >> ` + sshprofile.ShellQuote(filepath.Join(dir, "starts")) + `
+if [ "${socket##*/}" = bulk ]; then
+  [ ! -e ` + sshprofile.ShellQuote(filepath.Join(dir, "bulk-hangs")) + ` ] || exec sleep 30
+  [ ! -e ` + sshprofile.ShellQuote(filepath.Join(dir, "bulk-fails")) + ` ] || exit 1
+fi
 export IBUDO_FAKE_SSH_SOCKET="$socket"
 export IBUDO_FAKE_SSH_INACTIVE=` + sshprofile.ShellQuote(inactive) + `
 export IBUDO_FAKE_SSH_VERSIONS=` + sshprofile.ShellQuote(versions) + `
@@ -189,6 +200,218 @@ func TestRemoteSSHConnectsWithForwardDiagnosticFromRunningProcess(t *testing.T) 
 	t.Cleanup(link.Close)
 	if link.Info.InstallationID != testRemoteInstallation {
 		t.Fatalf("unexpected pin: %+v", link.Info)
+	}
+}
+
+// sshStarts returns the process of every forward the fake ssh started under name.
+func sshStarts(t *testing.T, fake, name string) []int {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(fake), "starts"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	var pids []int
+	for line := range strings.Lines(string(data)) {
+		var pid int
+		var started string
+		if _, err := fmt.Sscan(line, &pid, &started); err == nil && started == name {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+// carriedBy returns the name of the forward that carries a large transfer.
+func carriedBy(t *testing.T, link *Link) string {
+	t.Helper()
+	app, reader := dialTestFront(t, link.SocketPath, `{"op":"service","service":{"method":"files.read"}}`+"\n")
+	defer app.Close()
+	name, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSuffix(name, "\n")
+}
+
+func expectProcessesGone(t *testing.T, pids []int) {
+	t.Helper()
+	for _, pid := range pids {
+		if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+			t.Fatalf("ssh %d outlived the link: %v", pid, err)
+		}
+	}
+}
+
+func TestRemoteSSHBulkForwardComesBack(t *testing.T) {
+	t.Parallel()
+	fake, _, _ := fakeRemoteSSH(t, "")
+	fails := filepath.Join(filepath.Dir(fake), "bulk-fails")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	link, failure := connect(ctx, fake, DefaultSocket, sshprofile.Profile{Address: "fake"}, "", 10*time.Millisecond)
+	if failure.Code != "" {
+		t.Fatal(failure)
+	}
+	t.Cleanup(link.Close)
+	eventually(t, func() bool { return carriedBy(t, link) == "bulk" })
+
+	endBulk := func() {
+		t.Helper()
+		starts := sshStarts(t, fake, "bulk")
+		if err := syscall.Kill(starts[len(starts)-1], syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, func() bool { return len(sshStarts(t, fake, "bulk")) > len(starts) })
+	}
+	// The killed ssh leaves its socket behind.
+	endBulk()
+	eventually(t, func() bool { return carriedBy(t, link) == "bulk" })
+	if err := os.WriteFile(fails, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	endBulk()
+	if name := carriedBy(t, link); name != "ssh" {
+		t.Fatalf("carried by %q without the second ssh", name)
+	}
+	select {
+	case <-link.Exited:
+		t.Fatal("the second ssh ended the link")
+	default:
+	}
+
+	link.Close()
+	expectProcessesGone(t, append(sshStarts(t, fake, "ssh"), sshStarts(t, fake, "bulk")...))
+	if _, err := os.Stat(filepath.Dir(link.SocketPath)); !os.IsNotExist(err) {
+		t.Fatalf("forward directory still exists: %v", err)
+	}
+}
+
+func TestRemoteSSHDoesNotWaitForTheBulkForward(t *testing.T) {
+	t.Parallel()
+	fake, _, _ := fakeRemoteSSH(t, "")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(fake), "bulk-hangs"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	link, failure := Connect(ctx, fake, DefaultSocket, sshprofile.Profile{Address: "fake"}, "")
+	if failure.Code != "" {
+		t.Fatal(failure)
+	}
+	t.Cleanup(link.Close)
+	eventually(t, func() bool { return len(sshStarts(t, fake, "bulk")) == 1 })
+	if name := carriedBy(t, link); name != "ssh" {
+		t.Fatalf("carried by %q", name)
+	}
+	link.Close()
+	expectProcessesGone(t, append(sshStarts(t, fake, "ssh"), sshStarts(t, fake, "bulk")...))
+}
+
+func TestRemoteSSHBulkForwardThatCannotConnectIsNotRetried(t *testing.T) {
+	t.Parallel()
+	for _, fixture := range []struct {
+		name, epoch string
+		fails       bool
+	}{
+		{"ssh fails", testRemoteEpoch, true},
+		{"another server run", strings.Repeat("f", 32), false},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			t.Parallel()
+			fake, _, _ := fakeRemoteSSH(t, "")
+			if fixture.fails {
+				if err := os.WriteFile(filepath.Join(filepath.Dir(fake), "bulk-fails"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dir, err := os.MkdirTemp("/tmp", "ibudo-bulk-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			socket := filepath.Join(dir, "bulk")
+			args, err := remoteSSHArguments(sshprofile.Profile{Address: "fake"}, socket, "/Users/fixture/"+DefaultSocket, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			first := Probe{InstallationID: testRemoteInstallation, Epoch: fixture.epoch}
+			// There is no front: using this forward would crash.
+			keepBulk(ctx, nil, fake, args, socket, first, time.Millisecond)
+			starts := sshStarts(t, fake, "bulk")
+			if ctx.Err() != nil || len(starts) != 1 {
+				t.Fatalf("starts = %d, %v", len(starts), ctx.Err())
+			}
+			expectProcessesGone(t, starts)
+		})
+	}
+}
+
+func TestProbeLinkTakesArrivingDataAsAlive(t *testing.T) {
+	t.Parallel()
+	good := goodRemoteProbeFrames()
+	pinned := Probe{InstallationID: testRemoteInstallation, Epoch: testRemoteEpoch}
+	moved := strings.Replace(good.info, testRemoteEpoch, strings.Repeat("f", 32), 1)
+	for _, fixture := range []struct {
+		name, code  string
+		hello, info string
+		data        bool
+		ends        bool
+		stderr      string
+	}{
+		{name: "silent", code: "connection_lost"},
+		{name: "no answer while data arrives", data: true},
+		{name: "cut-off answer while data arrives", hello: good.hello[:10], data: true},
+		{name: "refused at once while data arrives", code: "connection_lost", data: true, ends: true},
+		{name: "explained failure", code: "server_not_running", data: true, ends: true,
+			stderr: "channel 2: open failed: connect failed: Connection refused\r\n"},
+		{name: "another server run", code: "connection_lost", hello: good.hello, info: moved, data: true},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			t.Parallel()
+			listener, _ := frontTestListener(t)
+			stderr := &remoteSSHOutput{limit: 8192}
+			var received atomic.Uint64
+			var served sync.WaitGroup
+			t.Cleanup(served.Wait)
+			t.Cleanup(func() { _ = listener.Close() })
+			served.Go(func() {
+				for {
+					conn, err := listener.Accept()
+					if err != nil {
+						return
+					}
+					served.Go(func() {
+						defer conn.Close()
+						line, err := bufio.NewReader(conn).ReadString('\n')
+						if err != nil {
+							return
+						}
+						if fixture.data {
+							received.Add(1)
+						}
+						if fixture.ends {
+							_, _ = stderr.Write([]byte(fixture.stderr))
+							_ = conn.(*net.UnixConn).CloseWrite()
+							return
+						}
+						reply := fixture.hello
+						if line != helloLine {
+							reply = fixture.info
+						}
+						_, _ = io.WriteString(conn, reply)
+						_, _ = io.Copy(io.Discard, conn)
+					})
+				}
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			info, code := probeLink(ctx, listener.Addr().String(), stderr, &received, pinned)
+			if code != fixture.code || code == "" && info != pinned {
+				t.Fatalf("probe = %+v %q, want %q", info, code, fixture.code)
+			}
+		})
 	}
 }
 
