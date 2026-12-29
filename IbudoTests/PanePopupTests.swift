@@ -28,6 +28,9 @@ final class PanePopupTests: XCTestCase {
       copyToPasteboard: { _ in }, defaultTerminalCWD: "/tmp/ibudo-popup",
       terminalRuntimeAdapterFactory: { _, _, _ in adapter })
     pane = try XCTUnwrap(runtime.selectedWorkspaceTabStore.selectedTab?.paneContents.first?.id)
+    // Every runtime names its first pane the same, so another test's message can still be here.
+    PaneStatusStore.shared.setNotification(nil, for: pane)
+    PaneStatusStore.shared.setRecords([], for: pane)
     mainWindow = NSWindow()
     runtime.focusTransitionCoordinator.bindMainWindow(mainWindow)
     registry.bindMainWindow(mainWindow)
