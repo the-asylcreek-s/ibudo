@@ -79,7 +79,7 @@ App ── Unix socket ──▶ front ──▶ channels opened ahead ──▶
 **Channels opened ahead.** The front keeps idle channels and hands one to each new stream, then opens a replacement.
 
 - Two kinds are needed. *Fresh* channels are for `service`. *Greeted* channels have already sent `hello` and are for `attach`, `relay`, `list` and `terminate`. The server refuses `service` after a `hello`.
-- Keep about 8 fresh and 4 greeted. A first load opens about 10 calls and 3 panes within 170 ms, and a workspace switch opens 3 to 6 calls.
+- Keep 8 of each kind. A first load opens about 10 calls and 3 panes within 170 ms, and a workspace switch opens 3 to 6 calls.
 - The app's `hello` is answered with the reply that this exact channel received, so the app's identity check stays honest.
 - Before handing a channel out, check that the server has not closed it. A restarted server closes them all, which is how old ones are thrown away.
 

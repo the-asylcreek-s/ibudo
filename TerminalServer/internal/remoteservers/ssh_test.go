@@ -144,6 +144,9 @@ func TestRemoteSSHForwardLifecycle(t *testing.T) {
 	if link.Info.InstallationID != testRemoteInstallation {
 		t.Fatalf("unexpected pin: %+v", link.Info)
 	}
+	if _, code := probeRemoteServer(ctx, link.SocketPath); code != "" {
+		t.Fatalf("app socket does not reach the server: %q", code)
+	}
 	for _, fixture := range remoteVersionFixtures {
 		if err := os.WriteFile(versions, fmt.Appendf(nil, "%d %d", fixture.terminal, fixture.host), 0600); err != nil {
 			t.Fatal(err)

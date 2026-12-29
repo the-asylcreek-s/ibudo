@@ -172,9 +172,9 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile
 	if err != nil {
 		return nil, Failure{"ssh_failed", "connect"}
 	}
-	socket := filepath.Join(directory, "s")
-	args, err := remoteSSHArguments(profile, socket, remoteSocket, "")
-	if err != nil || len(socket) > remoteUnixPathLimit {
+	socket, sshSocket := filepath.Join(directory, "s"), filepath.Join(directory, "ssh")
+	args, err := remoteSSHArguments(profile, sshSocket, remoteSocket, "")
+	if err != nil || len(sshSocket) > remoteUnixPathLimit {
 		_ = os.RemoveAll(directory)
 		return nil, Failure{"ssh_failed", "connect"}
 	}
@@ -187,16 +187,26 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile
 		process.stop()
 		_ = os.RemoveAll(directory)
 	}
-	info, failure := waitForRemoteSSH(ctx, socket, process)
+	info, failure := waitForRemoteSSH(ctx, sshSocket, process)
 	if failure.Code != "" {
 		closeLink()
 		return nil, failure
 	}
+	stopFront, err := startFront(socket, sshSocket)
+	if err != nil {
+		closeLink()
+		return nil, Failure{"ssh_failed", "connect"}
+	}
 	return &Link{
-		Info: info, SocketPath: socket, RemoteSocket: remoteSocket, Exited: process.done, Close: closeLink,
+		Info: info, SocketPath: socket, RemoteSocket: remoteSocket, Exited: process.done,
+		Close: func() {
+			stopFront()
+			closeLink()
+		},
+		// The health check dials ssh itself: it must show that a new channel still opens.
 		probe: func(ctx context.Context) (Probe, string) {
 			process.stderr.reset()
-			info, code := probeRemoteServer(ctx, socket)
+			info, code := probeRemoteServer(ctx, sshSocket)
 			switch code {
 			case "", remoteViewerVersionLower, remoteServerVersionLower:
 			case remoteProbeUnavailable:

@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
 )
@@ -120,9 +119,9 @@ func serveFakeRemoteProbe(t *testing.T, socket string, reply func() remoteProbeF
 			if err != nil {
 				return
 			}
-			func() {
+			// Idle connections wait, as the front holds channels open ahead of time.
+			go func() {
 				defer conn.Close()
-				_ = conn.SetDeadline(time.Now().Add(time.Second))
 				line, err := bufio.NewReader(conn).ReadString('\n')
 				if err != nil {
 					return
