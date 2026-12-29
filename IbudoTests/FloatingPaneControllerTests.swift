@@ -107,6 +107,9 @@ final class FloatingPaneControllerTests: XCTestCase {
     try await waitUntil { panel.firstResponder === registry.hostView(for: paneID) }
     mainWindow.setFrame(NSRect(x: 0, y: 0, width: 1000, height: 700), display: false)
     XCTAssertEqual(panel.frame, mainWindow.frame)
+    panel.layoutIfNeeded()
+    // The window leaves out its content under the pane.
+    XCTAssertEqual(FloatingPaneHole.shared.frame?.size, CGSize(width: 900, height: 630))
 
     mainWindow.makeFirstResponder(nil)
     panel.requestClose()
@@ -115,6 +118,7 @@ final class FloatingPaneControllerTests: XCTestCase {
     XCTAssertEqual(server.closedTabs, [tabID.rawValue])
     XCTAssertNil(floating.panel)
     XCTAssertFalse(panel.isVisible)
+    XCTAssertNil(FloatingPaneHole.shared.frame)
     XCTAssertNil(registry.floatingPaneID)
     XCTAssertNil(tabs.floatingTabID)
     try await waitUntil { mainWindow.firstResponder === below }

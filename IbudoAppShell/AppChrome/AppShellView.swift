@@ -436,6 +436,7 @@ struct AppShellView: View {
     let _ = sidebarPresentationRevision
     ZStack(alignment: .top) {
       shell
+        .modifier(FloatingPaneHoleModifier())
 
       if let commandPaletteController {
         CommandPaletteOverlay(controller: commandPaletteController)

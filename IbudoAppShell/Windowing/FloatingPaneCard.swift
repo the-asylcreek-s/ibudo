@@ -2,9 +2,11 @@ import IbudoCore
 import IbudoPaneRuntime
 import SwiftUI
 
-/// The floating pane's title bar over its terminal, on glass.
+/// The floating pane's title bar over its terminal. The main window leaves out its own content under
+/// it, so its glass is this pane's too.
 public struct FloatingPaneCard: View {
-  private static let shape = RoundedRectangle(cornerRadius: 12)
+  static let cornerRadius: CGFloat = 12
+  private static let shape = RoundedRectangle(cornerRadius: cornerRadius)
 
   private let pane: () -> PaneContentRecord?
   private let folder: (PaneContentRecord) -> String?
@@ -46,10 +48,10 @@ public struct FloatingPaneCard: View {
         terminal(pane)
           .padding([.horizontal, .bottom], 7)
       }
-      .background(AppChromeStyle.chromeFill, in: Self.shape)
-      // Behind the content, so the terminal's view is not drawn inside the glass.
-      .background { Color.clear.glassEffect(.regular, in: Self.shape) }
-      .overlay { Self.shape.strokeBorder(AppChromeStyle.selectedStroke).allowsHitTesting(false) }
+      .background {
+        PaneRegionFills()
+          .clipShape(Self.shape)
+      }
       .accessibilityElement(children: .contain)
       .accessibilityAddTraits(.isModal)
       .accessibilityLabel(pane.effectiveTitle)

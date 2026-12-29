@@ -1,5 +1,6 @@
 import AppKit
 import IbudoCore
+import Observation
 import SwiftUI
 
 /// The floating pane's window: a see-through child of the main window with exactly its frame, which
@@ -23,6 +24,8 @@ public final class FloatingPanePanel: NSPanel, PaneWindow {
     hasShadow = false
     hidesOnDeactivate = false
     isReleasedWhenClosed = false
+    // Otherwise a click where nothing is drawn reaches the main window.
+    ignoresMouseEvents = false
     animationBehavior = .none
     collectionBehavior = [.fullScreenAuxiliary]
   }
@@ -71,23 +74,76 @@ public final class FloatingPanePanel: NSPanel, PaneWindow {
   public func dismiss() {
     observers.forEach(NotificationCenter.default.removeObserver)
     observers = []
+    FloatingPaneHole.shared.frame = nil
     parent?.removeChildWindow(self)
     orderOut(nil)
     contentView = nil
   }
 }
 
+/// Where the main window leaves out its content, so that the floating pane has the same background as
+/// a pane in the window.
+@MainActor
+@Observable
+final class FloatingPaneHole {
+  static let shared = FloatingPaneHole()
+  /// From the window's top left.
+  var frame: CGRect?
+
+  private init() {}
+}
+
+struct FloatingPaneHoleModifier: ViewModifier {
+  @State private var origin = CGPoint.zero
+
+  func body(content: Content) -> some View {
+    let hole = FloatingPaneHole.shared.frame
+    content
+      .onGeometryChange(for: CGPoint.self) {
+        $0.frame(in: .global).origin
+      } action: {
+        origin = $0
+      }
+      .blur(radius: hole == nil ? 0 : 8)
+      .clipShape(
+        Hole(frame: hole?.offsetBy(dx: -origin.x, dy: -origin.y)), style: FillStyle(eoFill: true))
+  }
+
+  private struct Hole: Shape {
+    let frame: CGRect?
+
+    func path(in rect: CGRect) -> Path {
+      // Content can reach out under the title bar.
+      var path = Path(rect.insetBy(dx: -200, dy: -200))
+      if let frame {
+        path.addPath(
+          RoundedRectangle(cornerRadius: FloatingPaneCard.cornerRadius).path(in: frame))
+      }
+      return path
+    }
+  }
+}
+
 /// The dim around the card. A click on it does nothing, except where the main window's title bar
 /// and window buttons are under it.
 private final class FloatingPaneBackdrop: NSView {
+  private let dim = CAShapeLayer()
+  private let lift = CALayer()
+  private let liftMask = CAShapeLayer()
   private var card: NSView?
 
   init() {
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
-    // The main window's corners.
-    layer?.cornerRadius = 16
+    dim.fillColor = NSColor.black.withAlphaComponent(0.3).cgColor
+    dim.fillRule = .evenOdd
+    layer?.addSublayer(dim)
+    lift.shadowOpacity = 1
+    lift.shadowRadius = 36
+    lift.shadowOffset = CGSize(width: 0, height: -6)
+    liftMask.fillRule = .evenOdd
+    lift.mask = liftMask
+    layer?.addSublayer(lift)
     setAccessibilityElement(false)
   }
 
@@ -107,14 +163,34 @@ private final class FloatingPaneBackdrop: NSView {
 
   override func layout() {
     super.layout()
+    let main = window?.parent
+    let titlebar = main.map { $0.frame.height - $0.contentLayoutRect.maxY } ?? 0
     let size = NSSize(
-      width: min(max(bounds.width * 0.82, 480), 1280, bounds.width - 24),
-      height: min(max(bounds.height * 0.8, 320), 900, bounds.height - 24))
-    card?.frame = backingAlignedRect(
+      width: bounds.width * 0.9, height: min(bounds.height * 0.9, bounds.height - 2 * titlebar))
+    let frame = backingAlignedRect(
       NSRect(
         x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
         width: size.width, height: size.height),
       options: .alignAllEdgesNearest)
+    card?.frame = frame
+    if main != nil {
+      FloatingPaneHole.shared.frame = CGRect(
+        x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height)
+    }
+    // The main window's corners, and nothing under the card.
+    let path = CGMutablePath()
+    path.addRoundedRect(in: bounds, cornerWidth: 16, cornerHeight: 16)
+    let cardPath = CGPath(
+      roundedRect: frame, cornerWidth: FloatingPaneCard.cornerRadius,
+      cornerHeight: FloatingPaneCard.cornerRadius, transform: nil)
+    path.addPath(cardPath)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    dim.path = path
+    lift.frame = bounds
+    lift.shadowPath = cardPath
+    liftMask.path = path
+    CATransaction.commit()
   }
 
   override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
