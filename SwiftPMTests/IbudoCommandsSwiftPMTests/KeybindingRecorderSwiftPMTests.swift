@@ -27,6 +27,14 @@ struct KeybindingRecorderSwiftPMTests {
     #expect(leader.press(Shortcut("ctrl-.")) == .finished(.shortcut(Shortcut("ctrl-."))))
   }
 
+  @Test
+  func leaderKeysAreNotOfferedWhereTheyNeverStart() {
+    var recorder = recorder(.withoutLeader)
+
+    #expect(recorder.press(Shortcut("a")) == .refused("Add ⌘, ⌃ or ⌥."))
+    #expect(recorder.press(Shortcut("ctrl-.")) == .finished(.shortcut(Shortcut("ctrl-."))))
+  }
+
   @Test(arguments: ["cmd-e", "cmd-option-h", "ctrl-option-left"])
   func keysWithAModifierFinishAtOnce(keys: String) {
     var recorder = recorder(.any)

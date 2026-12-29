@@ -32,7 +32,8 @@ extension RemoteServersRuntime {
     "servers.add", "servers.turn_on", "servers.turn_off", "usage.show_report",
     "terminal.reload_config", "workspace.open_rename_modal", "workspace_tab.focus_sidebar",
     "program.edit", "updates.check", "pane.reveal_next_attention", "popup.open", "popup.put_back",
-    "popup.minimise", "terminal.new_floating_pane", "terminal.dock_floating_pane",
+    "popup.minimise", "terminal.new_floating_pane", "terminal.close_floating_pane",
+    "terminal.dock_floating_pane",
     "terminal.dock_floating_pane_as_pane", "terminal.dock_floating_pane_right",
     "terminal.dock_floating_pane_down", "terminal.dock_floating_pane_as_tab",
   ]).union(PaletteScopes.all.map(\.actionID))

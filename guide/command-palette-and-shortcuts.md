@@ -80,6 +80,10 @@ Change the leader key or hint delay in **Settings → Keybindings** (or `keymap.
 
 | Context | Keybinding | Action |
 | --- | --- | --- |
+| [Floating pane](panes-and-layouts.md#floating-pane) | `⌘⇧T` / `⌘T` | Dock as a new pane / as a new tab |
+| Floating pane | `⌘D` / `⌘⇧D` | Dock to the right / below |
+| Floating pane | `⌘W` | Close it |
+| [Popup](panes-and-layouts.md#popup) | `⌘W` | Put the pane back |
 | Browser pane | `⌘[` / `⌘]` | Back / Forward |
 | Browser pane | `⌘R` | Reload |
 | Browser pane | `⌘L` | Focus address bar |
@@ -97,12 +101,12 @@ There are two ways, and both change the same file. Changes apply at once, with n
 
 ### In Settings
 
-Open **Settings → Keybindings**. The page lists every action with its keys and the place they work in. Actions without keys show **Add keys**.
+Open **Settings → Keybindings**. The page lists every action with its keys, and the place they work in if there is more than one to choose from. Actions without keys show **Add keys**.
 
 - **Find an action:** search by action, place or keys, such as `split`, `browser` or `cmd shift d`. The filter icon in the search bar narrows the list to actions **With a keybinding** or those **Changed by you**.
 - **Change the keys:** click them, then press the new ones. For a leader keybinding, press the leader key first, then one or two more keys (`↩` finishes after one). `Esc` cancels.
 - **Change where they work:** click the place. The menu offers only places where the action can work. **Everywhere** covers the whole window, **Panes** covers every kind of pane, and **Terminals** includes SSH terminals.
-- **Add a keybinding:** click **Add keys**. For a second one, click **+** beside the action's name and choose where the new keys work.
+- **Add a keybinding:** click **Add keys**. For a second one, click **+** beside the action's name and, if it can work in several places, choose where the new keys work.
 - **Remove a keybinding:** click the keys, then **Remove**.
 - **Go back to the default:** click ↶ beside the action's name. It shows only on actions you changed.
 - **Undo:** a note on the changed row says what changed and offers **Undo** for a few seconds. `⌘Z` still undoes the last change after that, until you leave the page.
@@ -136,7 +140,7 @@ Your file supports comments and **layers over the built-in defaults**, so you on
 - **Autocomplete & validation:** new files include the `$schema` path pointing to ibùdó's bundled offline JSON Schema, giving editors with JSONC/JSON Schema support live completions for contexts, action IDs, and payloads.
 - **Parameterized actions:** use `["action.id", { ... }]` (start with `["", {}]` in a schema-aware editor to autocomplete the action and its fields).
 - **Disabling a default:** bind the keys to `null` in the same (or overlapping) context.
-- **Layering rules:** binding keys in an overlapping context (`Workspace` and `WorkspaceTab` overlap every context) replaces the default rather than conflicting. An empty `"keymap": []` uses pure defaults; if the file fails to parse, ibùdó falls back to defaults and reports the error.
+- **Layering rules:** binding keys in an overlapping context (`Workspace` and `WorkspaceTab` overlap every context except `FloatingPane` and `Popup`) replaces the default rather than conflicting. An empty `"keymap": []` uses pure defaults; if the file fails to parse, ibùdó falls back to defaults and reports the error.
 
 ### Sending keys to terminals (`input.send_key`)
 
@@ -158,8 +162,9 @@ In **Settings → Keybindings**, go to **Send keys** and click **＋ Add a key**
 - `key` accepts standard modifier + key combinations (for example `ctrl-l`, `alt-b`, `ctrl-shift-tab`, `escape`/`esc`, `return`/`enter`, `tab`, `backspace`, `delete`, `space`, arrow keys, `home`, `end`, `page-up`, `page-down`).
 - Bind in `TerminalPane` to cover every terminal, SSH included. Use `SshPane` only when a key should differ in SSH terminals.
 - `input.send_key` only runs when a terminal or SSH pane has keyboard focus; it does not fire inside modals, settings, or non-terminal panes.
+- The floating pane and popups have contexts of their own, so `⌘D` can split in the window and dock in the floating pane. Leader sequences don't work in either. `TerminalPane` keys that send another key work there too, except on a key the window uses itself. For those, bind `input.send_key` in `FloatingPane` or `Popup`.
 - Keys bound in `GitPanel`, `FileTreePanel` or `SnippetsPanel` run only while the cursor is in that panel.
 
 ### Available contexts
 
-`Workspace`, `WorkspaceTab`, `Pane`, `TerminalPane`, `SshPane`, `BrowserPane`, `FilePreviewPane`, `DiffPane`, `GitPanel`, `FileTreePanel`, `SnippetsPanel`, `Composer`, `Settings`, `CommandPalette`.
+`Workspace`, `WorkspaceTab`, `Pane`, `TerminalPane`, `SshPane`, `BrowserPane`, `FilePreviewPane`, `DiffPane`, `GitPanel`, `FileTreePanel`, `SnippetsPanel`, `Composer`, `FloatingPane`, `Popup`, `Settings`, `CommandPalette`.

@@ -169,6 +169,24 @@ extension IbudoKeymap {
       context: .pane, shortcut: Shortcut("cmd-w"),
       value: .action("pane.close", payload: [:])),
     KeymapBinding(
+      context: .floatingPane, shortcut: Shortcut("cmd-shift-t"),
+      value: .action("terminal.dock_floating_pane_as_pane", payload: [:])),
+    KeymapBinding(
+      context: .floatingPane, shortcut: Shortcut("cmd-t"),
+      value: .action("terminal.dock_floating_pane_as_tab", payload: [:])),
+    KeymapBinding(
+      context: .floatingPane, shortcut: Shortcut("cmd-d"),
+      value: .action("terminal.dock_floating_pane_right", payload: [:])),
+    KeymapBinding(
+      context: .floatingPane, shortcut: Shortcut("cmd-shift-d"),
+      value: .action("terminal.dock_floating_pane_down", payload: [:])),
+    KeymapBinding(
+      context: .floatingPane, shortcut: Shortcut("cmd-w"),
+      value: .action("terminal.close_floating_pane", payload: [:])),
+    KeymapBinding(
+      context: .popup, shortcut: Shortcut("cmd-w"),
+      value: .action("popup.put_back", payload: [:])),
+    KeymapBinding(
       context: .browserPane, shortcut: Shortcut("cmd-["),
       value: .action("browser.back", payload: [:])),
     KeymapBinding(

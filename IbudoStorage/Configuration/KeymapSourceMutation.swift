@@ -119,15 +119,17 @@ struct KeymapSourceMutation {
     var clearedNulls: [KeymapBindingEntry] = []
     for added in edit.adding {
       // A default is dropped by a `null` anywhere it overlaps. Another binding is stopped by one in
-      // its own place, and one that works everywhere by one in any place. A `null` in a single kind
-      // of pane stays when the binding is for all panes: it may be hiding a removed default there.
+      // its own place, and one that works everywhere by one in any place of the main window. A `null`
+      // in a single kind of pane stays when the binding is for all panes: it may be hiding a removed
+      // default there.
       for index in lines.indices
       where lines[index].entry.value == .disabled && lines[index].entry.trigger == added.trigger {
         let context = lines[index].entry.context
         let blocks =
           isDefault(added)
           ? context.overlaps(added.context)
-          : added.context.place == .workspace || context.place == added.context.place
+          : added.context.place == .workspace && context.overlaps(added.context)
+            || context.place == added.context.place
         if blocks {
           lines[index].isKept = false
           clearedNulls.append(lines[index].entry)

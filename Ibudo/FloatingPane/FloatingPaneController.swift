@@ -256,7 +256,6 @@ final class FloatingPaneController {
     home.graph?.refreshManagedSSHViewers()
     let panel = self.panel ?? FloatingPanePanel()
     self.panel = panel
-    panel.requestClose = { [weak self] in self?.close() }
     panel.sendKey = { _ = home.registry.sendKey($0, to: paneID) }
     panel.holdsSSH = pane?.kind == .sshTerminal
     if panel.parent == nil, let window = runtime.terminalRuntimeRegistry.mainWindow {

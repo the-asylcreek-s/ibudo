@@ -4,6 +4,8 @@ import IbudoCore
 public struct KeybindingRecorder: Equatable, Sendable {
   public enum Kind: Equatable, Sendable {
     case any
+    /// For the floating pane and popups, where leader keys never start.
+    case withoutLeader
     case leaderKey
   }
 

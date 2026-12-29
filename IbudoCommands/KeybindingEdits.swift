@@ -243,6 +243,12 @@ public struct KeybindingEdits: Sendable {
       return proposal
     }
 
+    if let dead = adding.first(where: \.isDeadLeader) {
+      let message = KeybindingProblem.deadLeader(dead.context).message
+      proposal.refusal = "\(message.prefix(1).uppercased() + message.dropFirst()). Try another."
+      return proposal
+    }
+
     proposal.taken = question(
       holders: blocking, removing: removing, adding: adding + unchanged)
     proposal.removing = removing
@@ -436,7 +442,7 @@ public struct KeybindingEdits: Sendable {
       guard defaults.count <= 2 else { return "Default" }
       return defaults.map { entry in
         keys(ShortcutDisplay(trigger: entry.trigger, leader: leader))
-          + (isEverywhere(entry.context) ? "" : " in \(entry.context.placeName)")
+          + suffix(entry.context)
       }.joined(separator: " and ")
     }
     return KeybindingReset(
@@ -462,7 +468,12 @@ public struct KeybindingEdits: Sendable {
   }
 
   private func now(_ trigger: KeymapBindingTrigger, in place: KeymapContext) -> String {
-    "Now \(text(trigger))\(isEverywhere(place) ? "" : " in \(place.placeName)")."
+    "Now \(text(trigger))\(suffix(place))."
+  }
+
+  /// Keys in the floating pane or a popup never meet those of another place, so none is named.
+  private func suffix(_ place: KeymapContext) -> String {
+    isEverywhere(place) || place.isPaneWindow ? "" : " in \(place.placeName)"
   }
 
   private func sentence(_ trigger: KeymapBindingTrigger, sends key: InputKeyStroke) -> String {

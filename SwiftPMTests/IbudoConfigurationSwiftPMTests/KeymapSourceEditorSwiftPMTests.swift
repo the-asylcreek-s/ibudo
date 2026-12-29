@@ -273,6 +273,17 @@ struct KeymapSourceEditorSwiftPMTests {
     #expect(returned.isEmpty)
   }
 
+  @Test func anEverywhereBindingLeavesANullInThePaneWindows() throws {
+    let nulls =
+      group("FloatingPane", "      \"cmd-y\": null") + "\n"
+      + group("Popup", "      \"cmd-y\": null")
+    let returned = try expect(
+      KeymapEdit(adding: [binding("cmd-y", "workspace_tab.create", in: .workspace)]),
+      turns: "[\n\(nulls)\n]\n",
+      into: "[\n\(nulls)\n\(group("Workspace", "      \"cmd-y\": \"workspace_tab.create\""))\n]\n")
+    #expect(returned.isEmpty)
+  }
+
   @Test func duplicatesKeepOnlyTheEditedLastLine() throws {
     let before = paneGroup(
       """

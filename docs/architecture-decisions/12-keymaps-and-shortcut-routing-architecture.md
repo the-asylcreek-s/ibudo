@@ -98,6 +98,8 @@ Shortcut contexts:
 | `FileTreePanel` | Create, rename, delete, open terminal here |
 | `SnippetsPanel` | Copy, paste, manage snippets |
 | `Composer` | Submit, discard, focus body, attach image |
+| `FloatingPane` | Dock or close the floating pane |
+| `Popup` | Put the popup's pane back |
 | `Settings` | Settings UI actions |
 | `CommandPalette` | Palette navigation, submit, dismiss |
 
@@ -108,6 +110,7 @@ Context rules:
 - Stateful action constraints do not belong in keymap contexts.
 - Actions still validate constraints through the dispatcher every time.
 - Unknown contexts reject the new keymap.
+- `FloatingPane` and `Popup` overlap no other context. Their windows look a key up there first, then in the terminal and main window contexts, but run only actions on the terminal or the window itself.
 
 Terminal behavior:
 

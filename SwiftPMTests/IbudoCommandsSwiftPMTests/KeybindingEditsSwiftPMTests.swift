@@ -191,6 +191,27 @@ struct KeybindingEditsSwiftPMTests {
   }
 
   @Test
+  func aFloatingPaneKeyChangesWithoutNamingItsOnlyPlaceOrTouchingTheMainWindow() throws {
+    let split = entry("cmd-d", "pane.split_right")
+    let dock = entry("cmd-d", "terminal.dock_floating_pane_right", in: .floatingPane)
+    let below = entry("cmd-shift-d", "terminal.dock_floating_pane_down", in: .floatingPane)
+    let edits = try edits([split, dock, below], defaults: [dock, below])
+    let row = try row(edits, "Dock Floating Pane Below")
+
+    let changed = edits.change(row, keys: keys("cmd-j"), place: .floatingPane)
+    #expect(changed.note(returned: []) == "Now ⌘j.")
+    let taken = edits.change(row, keys: keys("cmd-d"), place: .floatingPane)
+    #expect(taken.removing == [below, dock])
+    #expect(taken.taken?.text.hasPrefix("⌘d is already Dock Floating Pane to the Right.") == true)
+    let leading = edits.change(
+      row, keys: .leaderSequence(LeaderSequence(keys: ["d"])), place: .floatingPane)
+    #expect(leading.refusal == "Leader keys don't work in the floating pane. Try another.")
+
+    let moved = try self.edits([split, dock], defaults: [dock, below])
+    #expect(moved.resets().values.map(\.label) == ["Reset to ⇧⌘d"])
+  }
+
+  @Test
   func aPlaceAloneResetsToDefault() throws {
     let standard = entry("cmd-d", "pane.split_right", in: .pane)
     let edits = try edits([entry("cmd-d", "pane.split_right")], defaults: [standard])

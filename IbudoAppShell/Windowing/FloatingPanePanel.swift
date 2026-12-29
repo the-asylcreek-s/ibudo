@@ -9,8 +9,6 @@ import SwiftUI
 public final class FloatingPanePanel: NSPanel, PaneWindow {
   public var sendKey: (InputKeyStroke) -> Void = { _ in }
   public var holdsSSH = false
-  /// Closes the floating pane, for the close keybinding pressed in this window.
-  public var requestClose: () -> Void = {}
   private var observers: [NSObjectProtocol] = []
 
   public init() {

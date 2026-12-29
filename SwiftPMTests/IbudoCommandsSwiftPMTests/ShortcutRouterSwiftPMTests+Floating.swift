@@ -9,73 +9,88 @@ extension ShortcutRouterSwiftPMTests {
     activeContexts: [], terminalFocused: true, floatingPaneFocused: true,
     actionContext: ActionContextSnapshot())
 
-  @Test
-  func floatingPaneKeysReachTheTerminalCloseThePaneOrAreConsumed() throws {
-    let router = try defaultRouter()
-    let route = { (shortcut: String) in
+  private func dispatch(_ id: ActionID) -> ShortcutRouteDecision {
+    .dispatch(ActionRequest(id: id), Self.floatingPane.actionContext)
+  }
+
+  private func floatingRoute(_ keymap: IbudoKeymap = .defaults) throws
+    -> (String) -> ShortcutRouteDecision
+  {
+    let router = ShortcutRouter(
+      map: EffectiveShortcutMap.build(keymap: keymap, registry: try ActionRegistry.builtIns()).map)
+    return {
       router.route(
-        ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false),
-        context: Self.floatingPane)
+        ShortcutKeyEvent(shortcut: Shortcut($0), isTextInput: false), context: Self.floatingPane)
     }
+  }
+
+  @Test
+  func floatingPaneKeysReachTheTerminalActOnThePaneOrAreConsumed() throws {
+    let route = try floatingRoute()
     for shortcut in ["a", "return", "escape", "tab", "ctrl-c", "cmd-c", "cmd-v", "cmd-="] {
       #expect(route(shortcut) == .terminalPassthrough, "\(shortcut)")
     }
     for shortcut in ["cmd-p", "cmd-k", "ctrl-cmd-m"] {
       #expect(route(shortcut) == .handled(.floatingPane), "\(shortcut)")
     }
-    #expect(route("cmd-w") == .handled(.floatingPaneClose))
+    for (shortcut, action) in [
+      ("cmd-shift-t", "terminal.dock_floating_pane_as_pane"),
+      ("cmd-t", "terminal.dock_floating_pane_as_tab"),
+      ("cmd-d", "terminal.dock_floating_pane_right"),
+      ("cmd-shift-d", "terminal.dock_floating_pane_down"),
+      ("cmd-w", "terminal.close_floating_pane"),
+    ] {
+      #expect(route(shortcut) == dispatch(ActionID(action)), "\(shortcut)")
+    }
     for shortcut in ["cmd-q", "cmd-h", "cmd-m"] {
       #expect(route(shortcut) == .appKitPassthrough, "\(shortcut)")
     }
   }
 
-  @Test(arguments: ["cmd-d", "ctrl-g"])
-  func floatingPaneDockKeybindingRunsWithOrWithoutCommand(shortcut: String) throws {
-    let router = ShortcutRouter(
-      map: EffectiveShortcutMap.build(
-        keymap: IbudoKeymap(bindings: [
-          KeymapBinding(
-            context: .workspace, shortcut: Shortcut(shortcut),
-            value: .action("terminal.dock_floating_pane", payload: [:]))
-        ]),
-        registry: try ActionRegistry.builtIns()
-      ).map)
+  @Test(arguments: [KeymapContext.workspace, .workspaceTab, .pane])
+  func theFloatingPanesKeysStayWhenTheMainWindowsChange(context: KeymapContext) throws {
+    let keymap = IbudoKeymap(bindings: [
+      KeymapBinding(
+        context: context, shortcut: Shortcut("cmd-d"),
+        value: .action("pane.split_down", payload: [:])),
+      KeymapBinding(
+        context: context, shortcut: Shortcut("cmd-j"),
+        value: .action("pane.split_right", payload: [:])),
+      KeymapBinding(
+        context: .terminalPane, shortcut: Shortcut("cmd-w"),
+        value: .action("input.send_key", payload: ["key": .string("ctrl-w")])),
+    ]).layered(over: .defaults)
+    let route = try floatingRoute(keymap)
 
-    #expect(
-      router.route(
-        ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false),
-        context: Self.floatingPane)
-        == .dispatch(
-          ActionRequest(id: "terminal.dock_floating_pane"), Self.floatingPane.actionContext))
+    #expect(route("cmd-d") == dispatch("terminal.dock_floating_pane_right"))
+    #expect(route("cmd-j") == .handled(.floatingPane))
+    #expect(route("cmd-w") == dispatch("terminal.close_floating_pane"))
   }
 
-  @Test(arguments: [
-    ("terminal.new_pane", "terminal.dock_floating_pane_as_pane"),
-    ("pane.split_right", "terminal.dock_floating_pane_right"),
-    ("pane.split_down", "terminal.dock_floating_pane_down"),
-    ("workspace_tab.create", "terminal.dock_floating_pane_as_tab"),
-  ])
-  func keysThatOpenAPaneAndDockKeysDockTheFloatingPaneInTheSamePlace(
-    opening: ActionID, docking: ActionID
-  ) throws {
-    let router = ShortcutRouter(
-      map: EffectiveShortcutMap.build(
-        keymap: IbudoKeymap(bindings: [
-          KeymapBinding(
-            context: .workspace, shortcut: Shortcut("cmd-1"), value: .action(opening, payload: [:])),
-          KeymapBinding(
-            context: .workspace, shortcut: Shortcut("ctrl-2"), value: .action(docking, payload: [:])),
-        ]),
-        registry: try ActionRegistry.builtIns()
-      ).map)
+  @Test
+  func aKeySwitchedOffInTheFloatingPaneDoesNotReachTheMainWindow() throws {
+    let route = try floatingRoute(
+      IbudoKeymap(bindings: [
+        KeymapBinding(context: .floatingPane, shortcut: Shortcut("cmd-d"), value: .disabled),
+        KeymapBinding(
+          context: .floatingPane, shortcut: Shortcut("cmd-e"),
+          value: .action("command_palette.open", payload: [:])),
+      ]).layered(over: .defaults))
 
-    for shortcut in ["cmd-1", "ctrl-2"] {
-      #expect(
-        router.route(
-          ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false),
-          context: Self.floatingPane)
-          == .dispatch(ActionRequest(id: docking), Self.floatingPane.actionContext))
-    }
+    #expect(route("cmd-d") == .handled(.floatingPane))
+    #expect(route("cmd-e") == .handled(.floatingPane))
+  }
+
+  @Test(arguments: [KeymapContext.workspace, .floatingPane], ["cmd-g", "ctrl-g"])
+  func aDockKeybindingRunsWithOrWithoutCommand(context: KeymapContext, shortcut: String) throws {
+    let route = try floatingRoute(
+      IbudoKeymap(bindings: [
+        KeymapBinding(
+          context: context, shortcut: Shortcut(shortcut),
+          value: .action("terminal.dock_floating_pane", payload: [:]))
+      ]))
+
+    #expect(route(shortcut) == dispatch("terminal.dock_floating_pane"))
   }
 
   @Test(arguments: ["cmd-k", "ctrl-g"])

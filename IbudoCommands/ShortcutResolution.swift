@@ -296,12 +296,14 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
     }
   }
 
+  // The menus and the palette belong to the main window, where another action has the keys of the
+  // floating pane and the popup.
   public func primaryShortcut(for actionID: ActionID) -> ResolvedShortcut? {
-    shortcuts(for: actionID).first
+    shortcuts(for: actionID).first { !$0.context.isPaneWindow }
   }
 
   public func primaryShortcut(for request: ActionRequest) -> ResolvedShortcut? {
-    shortcuts(for: request).first
+    shortcuts(for: request).first { !$0.context.isPaneWindow }
   }
 
   public func primaryBinding(for actionID: ActionID) -> EffectivePrimaryBinding? {
@@ -309,7 +311,7 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
       return .shortcut(shortcut)
     }
     return allLeaderBindings()
-      .first { $0.actionID == actionID }
+      .first { $0.actionID == actionID && !$0.context.isPaneWindow }
       .map(EffectivePrimaryBinding.leader)
   }
 
@@ -318,7 +320,9 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
       return .shortcut(shortcut)
     }
     return allLeaderBindings()
-      .first { $0.actionID == request.id && $0.payload == request.payload }
+      .first {
+        $0.actionID == request.id && $0.payload == request.payload && !$0.context.isPaneWindow
+      }
       .map(EffectivePrimaryBinding.leader)
   }
 
@@ -603,6 +607,8 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
       return [.snippetsPanel, .workspaceTab, .workspace]
     case .composer:
       return [.composer, .workspaceTab, .workspace]
+    case .floatingPane, .popup:
+      return [context]
     case .settings:
       return [.settings, .workspace]
     case .commandPalette:

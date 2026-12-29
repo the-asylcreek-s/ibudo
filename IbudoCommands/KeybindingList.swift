@@ -53,6 +53,8 @@ extension KeymapContext {
     case .filePreviewPane: "File previews"
     case .diffPane: "Diffs"
     case .composer: "Composer"
+    case .floatingPane: "Floating pane"
+    case .popup: "Popups"
     case .gitPanel: "Git panel"
     case .fileTreePanel: "Files panel"
     case .snippetsPanel: "Snippets panel"
@@ -71,6 +73,15 @@ extension KeymapContext {
       return everyPane
     }
     if actionID.rawValue.hasPrefix("git.diff_pane.") { return [.diffPane] }
+    if ["popup.open", "popup.minimise", "terminal.new_floating_pane"].contains(actionID) {
+      return [.workspace]
+    }
+    if actionID == "popup.put_back" { return [.popup] }
+    if actionID == "terminal.close_floating_pane"
+      || actionID.rawValue.hasPrefix("terminal.dock_floating_pane")
+    {
+      return [.floatingPane]
+    }
     return switch actionID.rawValue.prefix(while: { $0 != "." }) {
     case "input": [.terminalPane, .sshPane]
     case "browser": [.browserPane]
@@ -85,12 +96,23 @@ extension KeymapContext {
     default: everyPane
     }
   }
+
+  /// Whether an action works in the floating pane or a popup, on its terminal or on the window.
+  func runs(_ actionID: ActionID) -> Bool {
+    actionID == "input.send_key"
+      || (self == .popup
+        ? actionID.rawValue.hasPrefix("popup.") : Self.places(for: actionID) == [.floatingPane])
+  }
 }
 
 /// Why a keybinding in the file does nothing.
 public enum KeybindingProblem: Equatable, Sendable {
   /// Settings or the command palette, which the file accepts but never look keys up in.
   case deadPlace(KeymapContext)
+  /// A leader sequence for the floating pane or a popup.
+  case deadLeader(KeymapContext)
+  /// An action of the main window, in the floating pane or a popup.
+  case deadAction(KeymapContext)
   case unknownAction(ActionID)
   case wrongDetails
   case ineligibleAction
@@ -102,6 +124,10 @@ public enum KeybindingProblem: Equatable, Sendable {
     switch self {
     case .deadPlace(.commandPalette): "keybindings don't work in the command palette"
     case .deadPlace: "keybindings don't work in Settings"
+    case .deadLeader(.popup): "leader keys don't work in a popup"
+    case .deadLeader: "leader keys don't work in the floating pane"
+    case .deadAction(.popup): "this action doesn't work in a popup"
+    case .deadAction: "this action doesn't work in the floating pane"
     case .unknownAction(let id): "ibùdó has no action called \(id.rawValue)"
     case .wrongDetails: "its details are wrong"
     case .ineligibleAction: "this action can't have a keybinding"
@@ -133,6 +159,10 @@ public struct KeybindingRow: Identifiable, Equatable, Sendable {
     let places = KeymapContext.places(for: actionID)
     return places.contains { $0.placeName == current.placeName } ? places : places + [current]
   }
+
+  /// Whether the page says that a keybinding works in `place`. An action's only place goes without
+  /// saying.
+  public func shows(_ place: KeymapContext) -> Bool { places(with: place).count > 1 }
 
   /// Where a new keybinding starts out.
   public var defaultPlace: KeymapContext {
@@ -358,6 +388,13 @@ public struct KeybindingList: Sendable {
     where entry.slot.context == .settings || entry.slot.context == .commandPalette {
       mark(entry.slot, .deadPlace(entry.slot.context))
     }
+    for entry in live where entry.entry.isDeadLeader {
+      mark(entry.slot, .deadLeader(entry.slot.context))
+    }
+    for entry in live
+    where entry.slot.context.isPaneWindow && !entry.slot.context.runs(entry.actionID) {
+      mark(entry.slot, .deadAction(entry.slot.context))
+    }
     for conflict in conflicts {
       switch conflict {
       case .conflict(let shortcut, let leftContext, let rightContext, let leftID, let rightID):
@@ -394,6 +431,13 @@ struct Slot: Hashable {
     case .leaderSequence(let sequence):
       "\(context.rawValue)|\(ShortcutDisplayLabel.label(for: sequence))"
     }
+  }
+}
+
+extension KeymapBindingEntry {
+  var isDeadLeader: Bool {
+    guard case .leaderSequence = trigger else { return false }
+    return context.isPaneWindow
   }
 }
 

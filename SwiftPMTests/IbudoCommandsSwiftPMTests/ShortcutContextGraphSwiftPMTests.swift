@@ -5,10 +5,11 @@ import Testing
 
 struct ShortcutContextGraphSwiftPMTests {
   @Test
-  func workspaceOverlapsEveryContext() {
+  func workspaceOverlapsEveryContextOfTheMainWindow() {
     for context in KeymapContext.allCases {
-      expectTrue(ShortcutContextGraph.dayOne.overlaps(.workspace, context))
-      expectTrue(ShortcutContextGraph.dayOne.overlaps(context, .workspace))
+      let overlaps = context != .floatingPane && context != .popup
+      expectEqual(ShortcutContextGraph.dayOne.overlaps(.workspace, context), overlaps)
+      expectEqual(ShortcutContextGraph.dayOne.overlaps(context, .workspace), overlaps)
     }
   }
 
