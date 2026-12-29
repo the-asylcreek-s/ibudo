@@ -136,6 +136,8 @@ func TestThirtyThirdConnectionWaits(t *testing.T) {
 	dir := t.TempDir()
 	writeAccess(t, dir, true)
 	server, _ := openTest(t, dir)
+	// No idle connection may time out and free its place during the test.
+	server.requestTimeout = time.Minute
 	server.Start()
 	target := address(t, server)
 	var idle []net.Conn

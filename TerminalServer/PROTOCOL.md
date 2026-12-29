@@ -364,6 +364,62 @@ luminance. After every applied change, a program that set mode 2031 receives
 palette changed within a scheme. The new colours are in place first, so the
 program's re-query answers with them. An identical update changes nothing.
 
+## Network connections
+
+A server can also let paired devices connect over a private network. This is
+off until the owner turns it on. The setting belongs to the server, because the
+server also runs without the app.
+
+While it is on, the server listens on TCP port 2704 on all interfaces: TLS 1.3
+only and HTTP/1.1 only, with a self-signed certificate made from the ECDSA P-256
+key in `network-key.pem`. The other side checks that key, not the certificate's
+name or dates. A connection from a public address is closed before TLS. Accepted
+are IPv4 private ranges, `100.64.0.0/10`, `fc00::/7`, `fe80::/10` and loopback.
+A client that is not signed in has 5 seconds for TLS, 5 seconds for its request
+and 8 KB of headers. At most 32 such connections are open at once; the next one
+waits.
+
+`GET /v1/stream` upgrades to a WebSocket. It signs in with
+`Authorization: Bearer <device id>.<secret>`. A missing or wrong one gets 401
+with `{"code":"not_paired"}`, and any request with an `Origin` header gets 403,
+both before the upgrade.
+
+One WebSocket is one connection, carrying exactly what a Unix socket connection
+carries, in binary messages whose boundaries mean nothing. The exception is an
+empty binary message, which means "no more input from me": the receiver reads
+end of file and can still write. A normal close (status 1000 or 1001) ends
+input too. There is no compression and no other framing. A network peer is
+never the owner, so owner-only methods answer `local_owner_required`.
+
+`network-access.json` in the state directory holds `{"version":1,"enabled",
+"devices":[...]}`. A device has `id` (its installation ID, 32 lowercase hex),
+`name`, `deviceKind`, `secretHash` (lowercase hex SHA-256 of the secret exactly
+as sent), `addedAt` and `lastSeenAt`. Both files are private to the owner. A
+broken or unreadable access file leaves the feature off and is never
+overwritten. A broken key is never replaced, and listening fails.
+
+`server.info.methods` advertises these. All need the direct signed owner GUI.
+
+| Method | Payload | Result |
+| --- | --- | --- |
+| `network.read` | `{}` | `{"enabled","listening","port","error","key","addresses","devices"}` |
+| `network.setEnabled` | `{"enabled":true}` | `{}`. Turning it off closes every network connection at once. |
+| `network.removeDevice` | `{"id"}` | `{}`. Forgets the device and closes its connections. An unknown ID succeeds. |
+
+`error` is `port_in_use` or `listen_failed`, left out when listening did not
+fail. The setting stays on, and turning it on again or restarting the server
+tries again. `key` is the SHA-256 of the certificate's public key
+(SubjectPublicKeyInfo) in unpadded base64url, left out until a key exists.
+`addresses` is always `[]` for now. A device is `{"id","name","deviceKind",
+"addedAt","lastSeenAt","connected"}`. `lastSeenAt` is left out until the device
+first connects. It is set when a device connects, at most once a minute, and
+when its last connection ends. Times are RFC 3339 in UTC. A broken access file
+fails all three with `network_unavailable`, as does a change that cannot be
+saved.
+
+The `network` change domain fires when anything in the `network.read` reply
+changes.
+
 ## Host services v1
 
 Host services use the same socket but an independent protocol. The first frame
@@ -470,7 +526,7 @@ operation ID in `confirmationOperationID` and import nothing.
 for example `{"after": revision, "domains": ["session"]}`. With `domains` omitted
 or empty, any newer host revision satisfies the wait. With a nonempty array,
 the wait checks `session`, `snippets`, `sshProfiles`, `sshConnections`, `servers`,
-`activity`, `github`, `storage`, `terminalPolicy`, and `tools` as requested. Unknown
+`activity`, `github`, `storage`, `terminalPolicy`, `network`, and `tools` as requested. Unknown
 names are ignored. `server.info.changeDomains` lists the optional domains a server
 supports (`tools` for an owner, `terminalPolicy` always); clients poll for any it omits.
 The `tools` domain needs `toolsAfter`, the `toolsRevision` from the caller's last

@@ -20,6 +20,7 @@ import (
 	"reflect"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,6 +36,7 @@ import (
 	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/files"
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/network"
 	"ibudo-terminal-server/internal/vt"
 )
 
@@ -1482,12 +1484,14 @@ func Main() {
 	}()
 	s.host.startRemoteServers(*dir, *socket)
 	defer s.host.remoteServers.Close()
+	s.host.startNetwork(*dir, ":"+strconv.Itoa(network.Port))
 	go func() {
 		<-sig
 		s.host.remoteServers.Close()
 		if protectedListener != nil {
 			protectedListener.Close()
 		}
+		s.host.network.Close()
 		s.host.uploads.abandon()
 		s.mu.Lock()
 		defer s.mu.Unlock()

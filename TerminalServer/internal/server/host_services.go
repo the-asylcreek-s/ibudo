@@ -19,6 +19,7 @@ import (
 	"ibudo-terminal-server/internal/git"
 	"ibudo-terminal-server/internal/github"
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/network"
 	"ibudo-terminal-server/internal/remoteservers"
 	"ibudo-terminal-server/internal/storage"
 	"ibudo-terminal-server/internal/trace"
@@ -60,6 +61,7 @@ type hostServices struct {
 	sshRowStartupSweepDone    bool          // guarded by sessionMu
 	sshLedgerReconcilePending bool          // guarded by sessionMu after startup
 	remoteServers             *remoteservers.Registry
+	network                   *network.Server
 	newSessionID              func() (string, error)
 	waitTimeout               time.Duration // changes.wait limit; zero means changesWaitTimeout. Tests set it.
 	homeForTesting            string        // replaces the user's home directory when set. Tests set it.
@@ -298,6 +300,9 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		if h.remoteServers != nil {
 			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick")
 		}
+		if h.network != nil {
+			info.Methods = append(info.Methods, "network.read", "network.setEnabled", "network.removeDevice")
+		}
 		info.ChangeDomains = append(info.ChangeDomains, string(hostapi.DomainTerminalPolicy))
 		policy, _ := loadTerminalPolicy(h.terminalPolicyPath)
 		info.WhenLastPaneExits = policy.lastPaneExit()
@@ -324,6 +329,15 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			return response
 		}
 		if req.Method != "servers.list" {
+			response.Revision = h.currentRevision()
+		}
+	case "network.read", "network.setEnabled", "network.removeDevice":
+		var code string
+		result, code = h.executeNetwork(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "Network access: "+code)
+		}
+		if req.Method != "network.read" {
 			response.Revision = h.currentRevision()
 		}
 	case "storage.status":

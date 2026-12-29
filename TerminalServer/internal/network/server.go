@@ -26,8 +26,8 @@ import (
 // Port is where a server listens for other Macs.
 const Port = 2704
 
-// requestTimeout is how long a client may take for TLS, and then for its request.
-const requestTimeout = 5 * time.Second
+// defaultRequestTimeout is how long a client may take for TLS, and then for its request.
+const defaultRequestTimeout = 5 * time.Second
 
 // ErrUnavailable means that the saved access could not be read or written.
 var ErrUnavailable = errors.New("network_unavailable")
@@ -45,10 +45,11 @@ type Status struct {
 
 // Server lets paired devices open streams while the setting is on.
 type Server struct {
-	dir, address string
-	serve        func(net.Conn)
-	changed      func()
-	now          func() time.Time
+	dir, address   string
+	serve          func(net.Conn)
+	changed        func()
+	now            func() time.Time
+	requestTimeout time.Duration
 
 	// mu guards everything below. Nothing that can block on a peer or call back runs under it.
 	mu       sync.Mutex
@@ -65,7 +66,7 @@ type Server struct {
 // Open loads the saved state from dir. serve gets each signed-in stream, and changed runs
 // whenever Status would answer differently. Start begins listening.
 func Open(dir, address string, serve func(net.Conn), changed func()) *Server {
-	s := &Server{dir: dir, address: address, serve: serve, changed: changed, now: time.Now, streams: map[string]map[*Conn]struct{}{}}
+	s := &Server{dir: dir, address: address, serve: serve, changed: changed, now: time.Now, requestTimeout: defaultRequestTimeout, streams: map[string]map[*Conn]struct{}{}}
 	access, err := loadAccess(filepath.Join(dir, accessName))
 	s.access, s.broken = access, err != nil
 	// A missing or broken key is dealt with when listening.
@@ -276,8 +277,8 @@ func (s *Server) httpServer(limited *listener) *http.Server {
 			mux.ServeHTTP(w, r)
 		}),
 		Protocols:      protocols,
-		ReadTimeout:    requestTimeout,
-		WriteTimeout:   requestTimeout,
+		ReadTimeout:    s.requestTimeout,
+		WriteTimeout:   s.requestTimeout,
 		MaxHeaderBytes: 4 << 10, // Go adds 4 KB, so this allows 8 KB.
 		ConnState:      limited.connState,
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
