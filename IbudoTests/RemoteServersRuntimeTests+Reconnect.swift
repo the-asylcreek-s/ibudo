@@ -143,6 +143,55 @@ extension RemoteServersRuntimeTests {
     XCTAssertTrue(graph.servicesAvailable)
   }
 
+  func testTheOfflineCardNamesTheMacOnScreenUntilItIsBack() async throws {
+    ForwardedOutage.delayForTesting = .zero
+    let owner = ServerIdentity(serverID: "mini-installation", epoch: "old")
+    let rows = ServerSessionSnapshot(rows: try twoWorkspaceRows())
+    let transport = SessionPersistenceTransport(
+      replies: [
+        .layout("first", rows), .layout("first", rows),
+        .unavailable("storage_bootstrap_required"), .layout("first", rows),
+      ], identity: owner)
+    let viewer = SessionPersistenceTransport(replies: [])
+    let runtime = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
+      try await Self.load(transport, epoch: epoch)
+    }
+    configure(runtime) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    let savedID = UUID()
+    runtime.apply(try listing(savedID, owner: owner), identity: viewer.identity)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    let graph = try XCTUnwrap(runtime.graph(for: owner.serverID))
+
+    // Another Mac's outage is no news for the local workspace.
+    runtime.apply(try listing(savedID, owner: owner, connected: false), identity: viewer.identity)
+    try await waitUntil { graph.outage.isShown }
+    XCTAssertNil(runtime.offlineNotice)
+
+    let selected = ServerResourceReference(serverID: owner.serverID, resourceID: "base")
+    runtime.apply(try listing(savedID, owner: owner), identity: viewer.identity)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    assertSuccess(runtime.dispatchSwitcherAction(.select(selected), confirmation: .none))
+    XCTAssertNil(runtime.offlineNotice)
+
+    runtime.apply(try listing(savedID, owner: owner, connected: false), identity: viewer.identity)
+    try await waitUntil {
+      runtime.offlineNotice == .init(name: "Mini", isReconnecting: false)
+    }
+    XCTAssertTrue(graph.outage.covers("pane-a"))
+
+    // The Mac answers, but nothing tries again by itself, so the card must not say it does.
+    runtime.apply(try listing(savedID, owner: owner), identity: viewer.identity)
+    try await waitUntil {
+      runtime.offlineNotice
+        == .init(
+          name: "Mini", problem: "Open ibùdó on Mini to prepare its workspace storage.",
+          isReconnecting: false)
+    }
+    runtime.reconnectDisplayedServer()
+    try await waitUntil { runtime.offlineNotice == nil }
+    XCTAssertEqual(runtime.workspaceSections.first?.status, .connected)
+  }
+
   func testAnotherServerOnTheSameRowStartsWithNothingKept() async throws {
     let mini = ServerIdentity(serverID: "mini-installation", epoch: "old")
     let studio = ServerIdentity(serverID: "studio-installation", epoch: "old")
@@ -226,6 +275,44 @@ extension RemoteServersRuntimeTests {
     }
     assertSuccess(try await graph.dispatchAsync(delete, confirmation: .confirmed(again.id)))
     XCTAssertEqual(server.deletedWorkspaces, ["project"])
+  }
+}
+
+@MainActor
+final class ForwardedOutageTests: XCTestCase {
+  override func tearDown() {
+    ForwardedOutage.delayForTesting = nil
+    super.tearDown()
+  }
+
+  func testAShortDropShowsNothing() async throws {
+    ForwardedOutage.delayForTesting = .milliseconds(20)
+    let outage = ForwardedOutage()
+    outage.setServerOffline(true)
+    XCTAssertFalse(outage.isShown)
+    outage.setServerOffline(false)
+
+    try await Task.sleep(for: .milliseconds(40))
+    XCTAssertFalse(outage.isShown)
+  }
+
+  func testTerminalsThatNoticeFirstAreCoveredBeforeTheRest() async throws {
+    ForwardedOutage.delayForTesting = .zero
+    let outage = ForwardedOutage()
+    outage.setOfflineTerminals(["terminal"])
+    for _ in 0..<200 where !outage.isShown { try await Task.sleep(for: .milliseconds(2)) }
+    XCTAssertTrue(outage.covers("terminal"))
+    XCTAssertFalse(outage.covers("preview"))
+
+    outage.setServerOffline(true)
+    XCTAssertTrue(outage.covers("preview"))
+
+    // Terminals attach again a moment after the server is back.
+    outage.setServerOffline(false)
+    XCTAssertTrue(outage.covers("terminal"))
+    XCTAssertFalse(outage.covers("preview"))
+    outage.setOfflineTerminals([])
+    XCTAssertFalse(outage.isShown)
   }
 }
 

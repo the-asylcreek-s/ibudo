@@ -296,20 +296,17 @@ struct LocalServerTerminalSessionTests {
   }
 
   @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)))
-  func droppedForwardedTerminalKeepsAShownScreenUnderTheStrip() async throws {
+  func droppedForwardedTerminalKeepsItsScreenAndReportsIt() async throws {
     let peer = try ForwardedPeer()
     var cards = 0
-    var strips = 0
+    var offline: [Set<PaneContentID>] = []
     let adapter = GhosttyTerminalRuntimeAdapter(
       serverConnection: .forwarded(peer.endpoint),
       makeServerStatusView: { _, _, _ in
         cards += 1
         return NSView()
-      },
-      makeServerStatusStripView: { _, _, _ in
-        strips += 1
-        return NSView()
       })
+    adapter.offlineScreensHandler = { offline.append($0) }
     let paneID = PaneContentID("pane-dropped")
     _ = adapter.prepare(
       LocalTerminalLaunchRequest(
@@ -331,7 +328,7 @@ struct LocalServerTerminalSessionTests {
 
     close(fd)
     try await waitUntil { session.forwardedStatus == .offline }
-    #expect(strips == 1 && cards == 0)
+    #expect(offline == [[paneID]] && cards == 0)
     #expect(!adapter.hostView(for: paneID).isHidden)
     var answer: Bool?
     let delegate = try #require(adapter.handles[paneID]?.delegate)
@@ -342,7 +339,7 @@ struct LocalServerTerminalSessionTests {
 
     // A freed surface has no screen left to show.
     adapter.terminalDidDetachSurface(paneID)
-    #expect(strips == 1 && cards == 1)
+    #expect(offline == [[paneID], []] && cards == 1)
     #expect(adapter.hostView(for: paneID).isHidden)
   }
 

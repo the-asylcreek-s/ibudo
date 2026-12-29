@@ -21,6 +21,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
   override func tearDown() {
     RemoteServersRuntime.retryDelayForTesting = nil
     ServerSnippetsRuntime.retryDelayForTesting = nil
+    ForwardedOutage.delayForTesting = nil
     super.tearDown()
   }
 

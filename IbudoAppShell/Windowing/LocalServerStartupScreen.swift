@@ -109,41 +109,51 @@ public struct LocalServerStartupScreen: View {
   }
 }
 
-/// Compact non-blocking toast in the bottom-right corner of the view it overlays, covering any
+/// Compact non-blocking toasts in the bottom-right corner of the view they overlay, covering any
 /// controls there. Hosted in a borderless non-activating child panel so WindowServer occludes
 /// hover, tooltips, and cursor changes on the controls underneath it.
-public struct LocalServerOutdatedToastOverlay: View {
+public struct ServerToastOverlay: View {
   private let notice: LocalServerOutdatedNotice?
   private let restart: () -> Void
   private let dismiss: () -> Void
+  private let offline: RemoteServerOfflineNotice?
+  private let reconnect: () -> Void
 
   public init(
     notice: LocalServerOutdatedNotice?,
     restart: @escaping () -> Void,
-    dismiss: @escaping () -> Void
+    dismiss: @escaping () -> Void,
+    offline: RemoteServerOfflineNotice? = nil,
+    reconnect: @escaping () -> Void = {}
   ) {
     self.notice = notice
     self.restart = restart
     self.dismiss = dismiss
+    self.offline = offline
+    self.reconnect = reconnect
   }
 
   public var body: some View {
-    LocalServerOutdatedToastWindowHost(notice: notice, restart: restart, dismiss: dismiss)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .allowsHitTesting(false)
+    ServerToastWindowHost(
+      notice: notice, restart: restart, dismiss: dismiss, offline: offline, reconnect: reconnect
+    )
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .allowsHitTesting(false)
   }
 }
 
 @MainActor
 @Observable
-private final class LocalServerOutdatedToastModel {
+private final class ServerToastModel {
   var notice: LocalServerOutdatedNotice?
   var restart: () -> Void = {}
   var dismiss: () -> Void = {}
+  var offline: RemoteServerOfflineNotice?
+  var reconnect: () -> Void = {}
 }
 
-private struct LocalServerOutdatedToastWindowContent: View {
-  let model: LocalServerOutdatedToastModel
+private struct ServerToastWindowContent: View {
+  let model: ServerToastModel
 
   private var cornerInset: CGFloat {
     IbudoTheme.scaled(12)
@@ -161,18 +171,23 @@ private struct LocalServerOutdatedToastWindowContent: View {
   }
 
   var body: some View {
-    ZStack(alignment: .bottomTrailing) {
+    VStack(alignment: .trailing, spacing: IbudoTheme.scaled(8)) {
       if let notice = model.notice {
         LocalServerOutdatedToastCard(
           notice: notice, restart: model.restart, dismiss: model.dismiss
         )
         .transition(cardTransition)
       }
+      if let offline = model.offline {
+        RemoteServerOfflineToastCard(notice: offline, reconnect: model.reconnect)
+          .transition(cardTransition)
+      }
     }
     .padding(.horizontal, cornerInset)
     .padding(.bottom, cornerInset)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
     .chromeAnimation(.spring(duration: 0.30, bounce: 0.06), value: model.notice)
+    .chromeAnimation(.spring(duration: 0.30, bounce: 0.06), value: model.offline)
   }
 }
 
@@ -202,10 +217,12 @@ private final class FirstMouseToastHostingView<Content: View>: NSHostingView<Con
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-private struct LocalServerOutdatedToastWindowHost: NSViewRepresentable {
+private struct ServerToastWindowHost: NSViewRepresentable {
   let notice: LocalServerOutdatedNotice?
   let restart: () -> Void
   let dismiss: () -> Void
+  let offline: RemoteServerOfflineNotice?
+  let reconnect: () -> Void
 
   func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -218,13 +235,15 @@ private struct LocalServerOutdatedToastWindowHost: NSViewRepresentable {
     view.onLayout = { [weak coordinator = context.coordinator] in
       coordinator?.syncPanelFrame()
     }
-    context.coordinator.update(notice: notice, restart: restart, dismiss: dismiss)
+    context.coordinator.update(
+      notice: notice, restart: restart, dismiss: dismiss, offline: offline, reconnect: reconnect)
     return view
   }
 
   func updateNSView(_ nsView: AnchorView, context: Context) {
     context.coordinator.attach(to: nsView.window)
-    context.coordinator.update(notice: notice, restart: restart, dismiss: dismiss)
+    context.coordinator.update(
+      notice: notice, restart: restart, dismiss: dismiss, offline: offline, reconnect: reconnect)
   }
 
   static func dismantleNSView(_ nsView: AnchorView, coordinator: Coordinator) {
@@ -252,22 +271,22 @@ private struct LocalServerOutdatedToastWindowHost: NSViewRepresentable {
 
   @MainActor
   final class Coordinator {
-    private let model = LocalServerOutdatedToastModel()
+    private let model = ServerToastModel()
     weak var anchor: NSView?
     private weak var parentWindow: NSWindow?
     private var panel: NonActivatingToastPanel?
     private var closeObserver: NSObjectProtocol?
     private var detachTask: Task<Void, Never>?
-    private var desiredNotice: LocalServerOutdatedNotice?
+    private var showsCards = false
 
     func attach(to window: NSWindow?) {
       guard parentWindow !== window else {
-        if window != nil, desiredNotice != nil { ensurePanelVisible() }
+        if window != nil, showsCards { ensurePanelVisible() }
         return
       }
       detachPanelImmediately()
       parentWindow = window
-      if window != nil, desiredNotice != nil {
+      if window != nil, showsCards {
         ensurePanelVisible()
       }
     }
@@ -275,34 +294,34 @@ private struct LocalServerOutdatedToastWindowHost: NSViewRepresentable {
     func update(
       notice: LocalServerOutdatedNotice?,
       restart: @escaping () -> Void,
-      dismiss: @escaping () -> Void
+      dismiss: @escaping () -> Void,
+      offline: RemoteServerOfflineNotice?,
+      reconnect: @escaping () -> Void
     ) {
       model.restart = restart
       model.dismiss = dismiss
-      desiredNotice = notice
+      model.reconnect = reconnect
+      showsCards = notice != nil || offline != nil
 
-      if let notice {
+      if showsCards {
         detachTask?.cancel()
         detachTask = nil
         if parentWindow != nil {
           ensurePanelVisible()
         }
-        if model.notice != notice {
-          model.notice = notice
-        }
       } else {
-        if model.notice != nil {
-          model.notice = nil
-        }
         scheduleDetach()
       }
+      if model.notice != notice { model.notice = notice }
+      if model.offline != offline { model.offline = offline }
     }
 
     func teardown() {
       detachTask?.cancel()
       detachTask = nil
-      desiredNotice = nil
+      showsCards = false
       model.notice = nil
+      model.offline = nil
       detachPanelImmediately()
       parentWindow = nil
     }
@@ -315,7 +334,7 @@ private struct LocalServerOutdatedToastWindowHost: NSViewRepresentable {
       } else {
         let created = NonActivatingToastPanel()
         let hostingView = FirstMouseToastHostingView(
-          rootView: LocalServerOutdatedToastWindowContent(model: model))
+          rootView: ServerToastWindowContent(model: model))
         // `syncPanelFrame` owns the size; the card's own minimum is measured at its narrowest.
         hostingView.sizingOptions = []
         hostingView.wantsLayer = true
@@ -336,7 +355,7 @@ private struct LocalServerOutdatedToastWindowHost: NSViewRepresentable {
       guard let panel, let anchor, let window = anchor.window else { return }
       let region = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
       let size = NSSize(
-        width: min(IbudoTheme.scaled(440), region.width), height: IbudoTheme.scaled(220))
+        width: min(IbudoTheme.scaled(440), region.width), height: IbudoTheme.scaled(340))
       let frame = NSRect(
         origin: NSPoint(x: region.maxX - size.width, y: region.minY), size: size)
       if panel.frame != frame {
@@ -369,7 +388,7 @@ private struct LocalServerOutdatedToastWindowHost: NSViewRepresentable {
       }
       detachTask = Task { [weak self] in
         try? await Task.sleep(for: .milliseconds(350))
-        guard !Task.isCancelled, let self, self.desiredNotice == nil else { return }
+        guard !Task.isCancelled, let self, !self.showsCards else { return }
         self.detachPanelImmediately()
       }
     }
@@ -402,6 +421,50 @@ private struct ToastBackdropBlurView: NSViewRepresentable {
   }
 }
 
+extension View {
+  func toastCard(borderColor: Color) -> some View {
+    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    return padding(.horizontal, 13)
+      .padding(.top, 11)
+      .padding(.bottom, 10)
+      .fixedSize(horizontal: false, vertical: true)
+      .background(IbudoTheme.foreground.opacity(0.06), in: shape)
+      .background(IbudoTheme.background.opacity(0.84), in: shape)
+      .background(ToastBackdropBlurView().clipShape(shape))
+      .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
+      .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
+  }
+}
+
+struct ToastPrimaryButton: View {
+  let title: String
+  let action: () -> Void
+  @State private var isHovered = false
+
+  var body: some View {
+    Button(action: action) {
+      Text(title)
+        .font(IbudoTheme.swiftUIFont(size: 11.5, weight: .semibold))
+        .foregroundStyle(IbudoTheme.accent)
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 10)
+        .frame(height: IbudoTheme.scaled(24))
+        .background(
+          RoundedRectangle(cornerRadius: 5)
+            .fill(IbudoTheme.accent.opacity(isHovered ? 0.28 : 0.18))
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 5)
+            .strokeBorder(IbudoTheme.accent.opacity(0.38), lineWidth: 1)
+        )
+    }
+    .buttonStyle(.plain)
+    .onHover { isHovered = $0 }
+    .pointingHandCursor()
+  }
+}
+
 private struct LocalServerOutdatedToastCard: View {
   let notice: LocalServerOutdatedNotice
   let restart: () -> Void
@@ -409,9 +472,6 @@ private struct LocalServerOutdatedToastCard: View {
 
   @State private var isCloseHovered = false
   @State private var isSecondaryHovered = false
-  @State private var isPrimaryHovered = false
-
-  private var cardShape: RoundedRectangle { RoundedRectangle(cornerRadius: 8, style: .continuous) }
 
   private var stateIdentity: Int {
     switch notice {
@@ -443,15 +503,7 @@ private struct LocalServerOutdatedToastCard: View {
       }
     }
     .id(stateIdentity)
-    .padding(.horizontal, 13)
-    .padding(.top, 11)
-    .padding(.bottom, 10)
-    .fixedSize(horizontal: false, vertical: true)
-    .background(IbudoTheme.foreground.opacity(0.06), in: cardShape)
-    .background(IbudoTheme.background.opacity(0.84), in: cardShape)
-    .background(ToastBackdropBlurView().clipShape(cardShape))
-    .overlay(cardShape.strokeBorder(borderColor, lineWidth: 1))
-    .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
+    .toastCard(borderColor: borderColor)
     .chromeAnimation(.spring(duration: 0.30, bounce: 0.06), value: notice)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("ibudo-local-server-outdated-toast")
@@ -579,27 +631,8 @@ private struct LocalServerOutdatedToastCard: View {
         .pointingHandCursor()
         .accessibilityIdentifier("ibudo-local-server-outdated-later")
 
-        Button(action: restart) {
-          Text(primaryTitle)
-            .font(IbudoTheme.swiftUIFont(size: 11.5, weight: .semibold))
-            .foregroundStyle(IbudoTheme.accent)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 10)
-            .frame(height: IbudoTheme.scaled(24))
-            .background(
-              RoundedRectangle(cornerRadius: 5)
-                .fill(IbudoTheme.accent.opacity(isPrimaryHovered ? 0.28 : 0.18))
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: 5)
-                .strokeBorder(IbudoTheme.accent.opacity(0.38), lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .onHover { isPrimaryHovered = $0 }
-        .pointingHandCursor()
-        .accessibilityIdentifier("ibudo-local-server-outdated-restart")
+        ToastPrimaryButton(title: primaryTitle, action: restart)
+          .accessibilityIdentifier("ibudo-local-server-outdated-restart")
       }
       .fixedSize()
     }

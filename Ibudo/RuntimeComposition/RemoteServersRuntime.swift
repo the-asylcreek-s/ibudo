@@ -88,6 +88,8 @@ final class RemoteServersRuntime {
   @ObservationIgnored var connectingNotices: [UUID: (notice: BellNotice, hasFailed: Bool)] = [:]
   private var observer: Task<Void, Never>?
   private var retries: Set<UUID> = []
+  /// Servers the user asked to reconnect, until that attempt ends.
+  private var requestedReconnects: Set<UUID> = []
   private var isQuitting = false
   @ObservationIgnored private var networkWatch: NetworkRecoveryWatch?
   @ObservationIgnored private var removeLocalActivityMonitor: (@MainActor () -> Void)?
@@ -254,6 +256,28 @@ final class RemoteServersRuntime {
   /// For display only: the graph whose content the window may show, online or not.
   var displayedGraph: ForwardedWorkspaceGraph? {
     activeGraph.flatMap { $0.sessionWriter.hidesContent ? nil : $0 }
+  }
+
+  /// For the offline card: the Mac whose workspace is on screen but cut off.
+  var offlineNotice: RemoteServerOfflineNotice? {
+    guard displayedGraph?.outage.isShown == true,
+      let row = snapshot?.servers.first(where: { $0.installationID == activeServerID })
+    else { return nil }
+    let isMismatch = RemoteServerExplanation.isVersionMismatch(row.reason?.code ?? "")
+    var problem: String?
+    if row.status == .connected || isMismatch,
+      case .unavailable(let reason) = entries[row.id]?.status
+    {
+      problem = reason
+    }
+    return RemoteServerOfflineNotice(
+      name: row.displayName, problem: problem,
+      isReconnecting: requestedReconnects.contains(row.id) || entries[row.id]?.loading != nil)
+  }
+
+  func reconnectDisplayedServer() {
+    guard let activeServerID else { return }
+    Task { try? await retry(serverID: activeServerID) }
   }
 
   func connectedGraph(for serverID: String) -> ForwardedWorkspaceGraph? {
@@ -593,6 +617,9 @@ final class RemoteServersRuntime {
       activateLocal()
     }
     snapshot = listing
+    for row in listing.servers where row.status != .connecting {
+      requestedReconnects.remove(row.id)
+    }
     snapshotRevision &+= 1
     self.identity = identity
     localServerID = identity.serverID
@@ -890,7 +917,11 @@ final class RemoteServersRuntime {
 
   func retry(_ id: UUID) async throws {
     guard let identity else { throw ServerServiceError.disconnected }
-    try await service.retry(id: id, identity: identity)
+    requestedReconnects.insert(id)
+    do { try await service.retry(id: id, identity: identity) } catch {
+      requestedReconnects.remove(id)
+      throw error
+    }
   }
 
   func remove(_ id: UUID) async throws {

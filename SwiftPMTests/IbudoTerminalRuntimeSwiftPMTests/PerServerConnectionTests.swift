@@ -299,6 +299,8 @@ struct PerServerConnectionTests {
         return NSView()
       })
     adapter.forwardedReconnectHandler = { reconnectRequests.append($0) }
+    var offlineScreens: Set<PaneContentID> = []
+    adapter.offlineScreensHandler = { offlineScreens = $0 }
     // A marked remote path does not have to exist in the viewer's filesystem.
     let remoteCWD = afterSnapshot ? "/fixture/remote-only" : nil
     _ = adapter.prepare(
@@ -338,9 +340,11 @@ struct PerServerConnectionTests {
     #expect(try await readFrame(fd) == nil)
     #expect(adapter.forwardedTerminalStatus(for: paneID) == .offline)
     #expect(!session.acceptsInput)
-    let reconnect = try #require(reconnectAction)
-    reconnect()
-    #expect(reconnectRequests == [paneID])
+    // Only a terminal without a screen needs a notice in its place.
+    #expect(offlineScreens == (afterSnapshot ? [paneID] : []))
+    #expect((reconnectAction == nil) == afterSnapshot)
+    reconnectAction?()
+    #expect(reconnectRequests == (afterSnapshot ? [] : [paneID]))
     #expect(await local.acceptConnection(timeoutMilliseconds: 100) == -1)
 
     // The background retry attaches the same terminal on a new stream.
@@ -353,6 +357,7 @@ struct PerServerConnectionTests {
     #expect(try await readFrame(retryFD)?.op == "status")
     #expect(session.acceptsInput)
     #expect(adapter.forwardedTerminalStatus(for: paneID) == nil)
+    #expect(offlineScreens.isEmpty)
   }
 
   @MainActor
