@@ -11,7 +11,7 @@ public actor ServerFilesService {
   public init(client: ServerServiceClient) { self.client = client }
 
   /// `reusingVerified` skips `server.info` while no failed call has cast doubt on the server run,
-  /// for loops that would otherwise handshake every round.
+  /// for loops and opens that would otherwise handshake every time.
   public func identity(reusingVerified: Bool = false) async throws -> ServerIdentity {
     let handshake =
       reusingVerified
@@ -63,6 +63,20 @@ public actor ServerFilesService {
       method: "files.stat", payload: PathRequest(root: root, path: path),
       identity: identity, timeout: timeout, returning: Metadata.self
     ).value
+  }
+  /// The first call of an open. The remembered identity can predate a server restart; that refusal
+  /// comes before execution, so it runs once more. `identity` is the one the server accepted.
+  public func openingStat(root: String, path: String) async throws
+    -> (metadata: Metadata, identity: ServerIdentity)
+  {
+    let owner = try await identity(reusingVerified: true)
+    do {
+      return (try await stat(root: root, path: path, identity: owner), owner)
+    } catch ServerServiceError.staleIdentity {
+      let current = try await identity()
+      guard current != owner else { throw ServerServiceError.staleIdentity }
+      return (try await stat(root: root, path: path, identity: current), current)
+    }
   }
   /// Follows every symlink of `path` on the owner, wherever it leads.
   public func resolve(
