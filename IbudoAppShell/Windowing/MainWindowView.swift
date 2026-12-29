@@ -16,7 +16,7 @@ private final class MainWindowReference {
 public struct MainWindowView: View {
   private let commandPaletteController: CommandPaletteController?
   private let paneAttention: PaneAttentionInputs?
-  private let serverNotice: () -> LocalServerOutdatedToastOverlay?
+  private let serverNotice: () -> ServerToastOverlay?
   private let imagePastePresentation: ImagePastePresentation?
   private let leaderKey: (String?) -> LeaderKeyPresentation?
   let sidebarActionContext: () -> ActionContextSnapshot
@@ -102,7 +102,7 @@ public struct MainWindowView: View {
   public init(
     commandPaletteController: CommandPaletteController? = nil,
     paneAttention: PaneAttentionInputs? = nil,
-    serverNotice: @escaping () -> LocalServerOutdatedToastOverlay? = { nil },
+    serverNotice: @escaping () -> ServerToastOverlay? = { nil },
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
     sidebarActionContext: (() -> ActionContextSnapshot)? = nil,
     imagePastePresentation: ImagePastePresentation? = nil,

@@ -95,6 +95,13 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     tabIDMap.count
   }
 
+  /// The content on show in the split that has focus.
+  public var focusedPaneContentID: PaneContentID? {
+    guard let paneID = controller.focusedPaneId, let tab = controller.selectedTab(inPane: paneID)
+    else { return nil }
+    return tabIDMap[tab.id]
+  }
+
   public func setActive(_ isActive: Bool) {
     controller.isInteractive = isActive
   }

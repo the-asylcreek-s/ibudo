@@ -386,7 +386,7 @@ final class WindowAppearancePlanTests: XCTestCase {
 
   func testOutdatedToastPanelFollowsTheRegionItOverlaysAndDetachesOnViewRemoval() {
     func region(sidebar: CGFloat, below: CGFloat) -> some View {
-      LocalServerOutdatedToastOverlay(notice: .available, restart: {}, dismiss: {})
+      ServerToastOverlay(notice: .available, restart: {}, dismiss: {})
         .padding(.trailing, sidebar)
         .padding(.bottom, below)
     }

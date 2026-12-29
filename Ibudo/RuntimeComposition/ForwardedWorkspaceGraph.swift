@@ -90,6 +90,7 @@ final class ForwardedWorkspaceGraph {
   let surfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
   let terminalBootstrap: TerminalRuntimeBootstrap
   let sessionWriter: ServerSessionPersistence
+  let outage = ForwardedOutage()
   private let browserWebViewFactory: any BrowserWebViewFactory
   /// The owner's `terminal.when_last_pane_exits`, kept current by `observeOwnerTerminalPolicy`.
   var ownerLastPaneExit: TerminalLastPaneExitPolicy
@@ -361,6 +362,7 @@ final class ForwardedWorkspaceGraph {
     }
     if let ghostty = adapter as? GhosttyTerminalRuntimeAdapter {
       ghostty.forwardedReconnectHandler = { _ in onReconnect() }
+      ghostty.offlineScreensHandler = { [outage] in outage.setOfflineTerminals($0) }
       ghostty.forwardedShellCWDProvider = { [workspaceStore] paneID in
         workspaceStore.workspace(containingPaneContentID: paneID)?.tabStore
           .terminalPaneLocation(for: paneID)?.effectiveCWD
@@ -615,7 +617,7 @@ final class ForwardedWorkspaceGraph {
     }
     let renderDiff: (PaneContentRenderRequest) -> AnyView = { [weak self] request in
       guard let self else { return AnyView(EmptyView()) }
-      return forwardedPane { [weak self] in
+      return forwardedPane(request) { [weak self] in
         self?.git?.renderDiff(request)
           ?? AnyView(
             Text(Self.gitUnavailable.reason)
@@ -626,11 +628,11 @@ final class ForwardedWorkspaceGraph {
     let browser =
       offers(CommandRoutingLaunchBootstrap.forwardedBrowserMethods) ? browserRenderer() : placeholder
     let renderBrowser: (PaneContentRenderRequest) -> AnyView = { [weak self] request in
-      self?.forwardedPane { browser(request) } ?? AnyView(EmptyView())
+      self?.forwardedPane(request) { browser(request) } ?? AnyView(EmptyView())
     }
     var renderer = terminalBootstrap.paneContentRenderer(
       renderFilePreview: { [weak self] request in
-        self?.forwardedPane { [weak self] in
+        self?.forwardedPane(request) { [weak self] in
           self?.files.renderPreview(request) ?? placeholder(request)
         } ?? AnyView(EmptyView())
       },
@@ -648,8 +650,7 @@ final class ForwardedWorkspaceGraph {
       guard request.kind.isTerminalLike,
         request.kind != .sshTerminal || terminalBootstrap.managedSSHRuntime != nil
       else { return placeholder(request) }
-      // A terminal gets its strip from its adapter, which also sees a lost stream of its own.
-      return forwardedPane(hasStrip: false) { renderTerminal(request) }
+      return forwardedPane(request) { renderTerminal(request) }
     }
 
     let tabID = tab.id
@@ -719,6 +720,7 @@ final class ForwardedWorkspaceGraph {
     panels.setActive(false)
     files.pause()
     sessionWriter.suspendForwardedObservation()
+    outage.setServerOffline(true)
   }
 
   /// Takes up a suspended graph again, once its endpoint reaches the same server run.
@@ -727,6 +729,7 @@ final class ForwardedWorkspaceGraph {
     try sessionWriter.resumeForwardedObservation(
       layout, coordinator: sessionPersistenceCoordinator, install: installRows)
     suspended = false
+    outage.setServerOffline(false)
     refreshProjection()
     observeTerminalNotifications(replacing: nil)
     panels.setActive(isDisplayed)
@@ -822,11 +825,15 @@ final class ForwardedWorkspaceGraph {
   }
 
   private func forwardedPane(
-    hasStrip: Bool = true, content: @escaping () -> AnyView
+    _ request: PaneContentRenderRequest, content: @escaping () -> AnyView
   ) -> AnyView {
     AnyView(
       ForwardedPane(
-        writer: sessionWriter, hasStrip: hasStrip, content: content, reconnect: onReconnect))
+        paneID: request.paneContentID, writer: sessionWriter, outage: outage,
+        isInFocusedSplit: { [weak surfaceRegistry] in
+          surfaceRegistry?.surface(for: request.workspaceTabID)?.focusedPaneContentID
+            == request.paneContentID
+        }, content: content, reconnect: onReconnect))
   }
 
   private func browserRenderer() -> (PaneContentRenderRequest) -> AnyView {
@@ -847,22 +854,26 @@ final class ForwardedWorkspaceGraph {
 }
 
 private struct ForwardedPane: View {
+  let paneID: PaneContentID
   let writer: ServerSessionPersistence
-  let hasStrip: Bool
+  let outage: ForwardedOutage
+  let isInFocusedSplit: () -> Bool
   let content: () -> AnyView
   let reconnect: () -> Void
+
+  /// A split without focus is already faint, so it loses less: offline panes look alike.
+  private var opacity: Double {
+    guard outage.covers(paneID) else { return 1 }
+    let unfocused = 1 - PaneTabsPreference.shared.unfocusedDimming
+    return min(0.4, unfocused) / (isInFocusedSplit() ? 1 : unfocused)
+  }
 
   var body: some View {
     if !writer.hidesContent {
       // The content keeps its place in the view tree through a drop, and so keeps its state.
-      VStack(spacing: 0) {
-        if hasStrip && !writer.acceptsStructuralActions {
-          LocalServerPaneStatusView(
-            message: "Remote server offline.", actionTitle: "Reconnect", action: reconnect,
-            isStrip: true)
-        }
-        content().frame(maxWidth: .infinity, maxHeight: .infinity)
-      }
+      content()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .chromeOpacity(opacity)
     } else {
       VStack {
         Text("Remote server offline.")

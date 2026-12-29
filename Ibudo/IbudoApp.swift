@@ -566,10 +566,12 @@ struct IbudoApp: App {
             reveal: { _ = runtime?.revealPane($0) }),
           serverNotice: {
             launch.localServerStartup.map {
-              LocalServerOutdatedToastOverlay(
+              ServerToastOverlay(
                 notice: $0.outdatedNotice,
                 restart: $0.restartFromOutdatedNotice,
-                dismiss: $0.dismissOutdatedNotice)
+                dismiss: $0.dismissOutdatedNotice,
+                offline: runtime?.remoteServers.offlineNotice,
+                reconnect: { runtime?.remoteServers.reconnectDisplayedServer() })
             }
           },
           currentActionContext: currentActionContext,

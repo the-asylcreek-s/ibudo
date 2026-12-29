@@ -39,6 +39,11 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     )?
   /// Requests reconnection of the server owning this adapter.
   public var forwardedReconnectHandler: (@MainActor (PaneContentID) -> Void)?
+  /// Receives the panes whose terminal lost its server and still shows its last screen.
+  public var offlineScreensHandler: (@MainActor (Set<PaneContentID>) -> Void)?
+  private var offlineScreens: Set<PaneContentID> = [] {
+    didSet { if offlineScreens != oldValue { offlineScreensHandler?(offlineScreens) } }
+  }
   /// Reads the pane's current directory when replacing a lost forwarded shell.
   public var forwardedShellCWDProvider: (@MainActor (PaneContentID) -> String?)?
   public var observedFocusHandler: TerminalObservedFocusHandler?
@@ -53,10 +58,12 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
   internal let serverConnection: ServerConnection
   internal let makeLocalServerStatusView: LocalServerStatusViewFactory?
-  private let makeServerStatusStripView: LocalServerStatusViewFactory?
 
   internal var handles: [PaneContentID: GhosttyTerminalHandle] = [:] {
-    didSet { releaseControllerLeasesOfRemovedHandles() }
+    didSet {
+      releaseControllerLeasesOfRemovedHandles()
+      updateOfflineScreens()
+    }
   }
   internal let controllerPool = GhosttyControllerPool()
   internal private(set) var controllerLeases: [PaneContentID: GhosttyPooledController] = [:]
@@ -70,7 +77,6 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   public init(
     serverConnection: ServerConnection,
     makeServerStatusView: @escaping LocalServerStatusViewFactory,
-    makeServerStatusStripView: LocalServerStatusViewFactory? = nil,
     shellIntegrationResourcesURL: URL? = Bundle.main.resourceURL,
     shellIntegrationProcessEnvironment: [String: String] = ProcessInfo.processInfo.environment,
     shellIntegrationFileExists: @escaping (String) -> Bool = {
@@ -79,7 +85,6 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   ) {
     self.serverConnection = serverConnection
     makeLocalServerStatusView = makeServerStatusView
-    self.makeServerStatusStripView = makeServerStatusStripView
     surfaceReadinessPolicy = .production
     closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
     self.shellIntegrationResourcesURL = shellIntegrationResourcesURL
@@ -95,7 +100,6 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   ) {
     serverConnection = .local(LocalServerService(socketPath: localServerSocketPath))
     makeLocalServerStatusView = nil
-    makeServerStatusStripView = nil
     self.surfaceReadinessPolicy = surfaceReadinessPolicy
     self.closeConfirmationPredicate = closeConfirmationPredicate
     shellIntegrationResourcesURL = Bundle.main.resourceURL
@@ -254,13 +258,16 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       [weak self, weak terminalView, weak localServerSession, paneID = request.paneContentID] status
       in
       guard let self, let terminalView, let localServerSession else { return }
-      let strip =
-        status == .offline && localServerSession.hasScreen ? makeServerStatusStripView : nil
+      updateOfflineScreens()
+      // The last screen stays; `offlineScreensHandler` lets the window say what is wrong.
+      let keepsScreen = status == .offline && localServerSession.hasScreen
       terminalView.showConnectionStatus(
-        status.flatMap {
-          makeForwardedStatusView(
-            $0, for: paneID, view: terminalView, session: localServerSession, strip: strip)
-        }, overScreen: strip != nil)
+        keepsScreen
+          ? nil
+          : status.flatMap {
+            makeForwardedStatusView(
+              $0, for: paneID, view: terminalView, session: localServerSession)
+          })
     }
     localServerSession.controller = viewState.controller
     localServerSession.onExit = { [weak self, weak handle] report in
@@ -324,14 +331,23 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     handles[paneContentID]?.localServerSession?.forwardedStatus
   }
 
+  private func updateOfflineScreens() {
+    guard !serverConnection.isLocal else { return }
+    offlineScreens = Set(
+      handles.filter {
+        guard let session = $0.value.localServerSession else { return false }
+        return session.forwardedStatus == .offline && session.hasScreen
+      }.keys)
+  }
+
   private func makeForwardedStatusView(
     _ status: ForwardedTerminalStatus, for paneContentID: PaneContentID,
-    view: TerminalView, session: LocalServerTerminalSession, strip: LocalServerStatusViewFactory?
+    view: TerminalView, session: LocalServerTerminalSession
   ) -> NSView? {
     guard let makeStatusView = makeLocalServerStatusView else { return nil }
     switch status {
     case .offline:
-      return (strip ?? makeStatusView)("Remote server offline.", "Reconnect") { [weak self] in
+      return makeStatusView("Remote server offline.", "Reconnect") { [weak self] in
         self?.forwardedReconnectHandler?(paneContentID)
       }
     case .updateRequired:

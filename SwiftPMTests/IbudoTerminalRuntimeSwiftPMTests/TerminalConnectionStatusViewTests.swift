@@ -73,21 +73,6 @@ final class TerminalConnectionStatusViewTests: XCTestCase {
     XCTAssertTrue(window.firstResponder === window)
   }
 
-  func testStatusOverAScreenLeavesTheTerminalVisibleWithItsKeyboard() {
-    let (window, terminal) = hostedTerminal()
-    XCTAssertTrue(window.makeFirstResponder(terminal))
-    let frame = terminal.frame
-    let strip = NSView()
-
-    terminal.showConnectionStatus(strip, overScreen: true)
-    terminal.superview?.layoutSubtreeIfNeeded()
-
-    XCTAssertFalse(terminal.isHidden)
-    XCTAssertTrue(window.firstResponder === terminal)
-    XCTAssertEqual(terminal.frame, frame)
-    XCTAssertTrue(strip.superview === terminal.superview)
-  }
-
   private func hostedTerminal() -> (NSWindow, IbudoGhosttyTerminalView) {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
