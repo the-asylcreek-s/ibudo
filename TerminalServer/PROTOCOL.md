@@ -1831,7 +1831,10 @@ Add and Rename trim surrounding whitespace from display names. Invalid UTF-8
 or a trimmed name over 255 bytes fails with `invalid_request`. Rename also
 rejects an empty name.
 
-Rows contain `id`, `profileID`, `displayName`, `installationID`, and `status`.
+Rows contain `id`, `displayName`, `installationID`, and `status`.
+`profileID` is absent from a server that is saved without an SSH profile.
+A connected row has `route`, the way it is reached: `lan`, `vpn`, or `ssh`.
+This server only connects over `ssh`.
 Optional fields are `color` (`#RRGGBB`, owner GUI only), `disabled` (`true`
 when turned off; omitted when enabled), `profileLabel` and
 `target` from the most recently loaded SSH profile, and `hostname`,
@@ -1895,9 +1898,20 @@ forced so config cannot block discovery. Discovery clears all forwards. The
 forward forces `ClearAllForwardings=no` to keep its `-L`, so forwards from the
 SSH config also open on it. A socket path containing `:`, `\` or `${` is refused.
 
-The daemon writes version 1 `remote-servers.json` in its state directory.
-It persists only row ID, profile ID, display name, installation ID,
-colour, and disabled state (`disabled: true` when off). A
+The daemon writes version 2 `remote-servers.json` in its state directory and
+also reads version 1. It persists only row ID, profile ID, display name,
+installation ID, colour, disabled state (`disabled: true` when off), and an
+optional `network` part:
+
+```json
+{"key":"<base64url SHA-256, 43 characters>","port":2704,
+ "addresses":[{"address":"10.0.10.10","kind":"lan"}],"lastWorked":"10.0.10.10"}
+```
+
+A row needs a profile ID, a `network` part, or both, and no two rows share a
+profile ID. `network` has 1 to 32 addresses, each an IP address or a host name
+of at most 253 characters, of `kind` `lan` or `vpn`. It holds no secret.
+`servers.list` leaves it out because any peer can list. A
 malformed or unreadable file leaves this registry unavailable. The daemon
 reloads saved rows at startup, leaves disabled rows off without starting
 connection attempts, and retries enabled rows with increasing delays up to 30

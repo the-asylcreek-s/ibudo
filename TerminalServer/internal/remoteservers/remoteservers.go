@@ -24,13 +24,27 @@ const (
 // backoff time rather than wall time, so time asleep does not use it up.
 var remoteReconnectBudget = 10 * time.Minute
 
+// SavedServer is reached through an SSH profile, over the network, or both.
 type SavedServer struct {
-	ID             string `json:"id"`
-	ProfileID      string `json:"profileID"`
-	DisplayName    string `json:"displayName"`
-	InstallationID string `json:"installationID"`
-	Color          string `json:"color,omitempty"`
-	Disabled       bool   `json:"disabled,omitempty"`
+	ID             string        `json:"id"`
+	ProfileID      string        `json:"profileID,omitempty"`
+	DisplayName    string        `json:"displayName"`
+	InstallationID string        `json:"installationID"`
+	Color          string        `json:"color,omitempty"`
+	Disabled       bool          `json:"disabled,omitempty"`
+	Network        *SavedNetwork `json:"network,omitempty"`
+}
+
+type SavedNetwork struct {
+	Key        string         `json:"key"` // SHA-256 of the server's public key, base64url
+	Port       uint16         `json:"port"`
+	Addresses  []SavedAddress `json:"addresses"`
+	LastWorked string         `json:"lastWorked,omitempty"`
+}
+
+type SavedAddress struct {
+	Address string `json:"address"`
+	Kind    string `json:"kind"` // "lan" or "vpn"
 }
 
 type remoteServerEndpoint struct {
@@ -59,6 +73,7 @@ type Row struct {
 	Status       string                `json:"status"`
 	Reason       *remoteServerReason   `json:"reason,omitempty"`
 	Endpoint     *remoteServerEndpoint `json:"endpoint,omitempty"`
+	Route        string                `json:"route,omitempty"`
 }
 
 type Probe struct {
@@ -159,7 +174,10 @@ func (r *Registry) List() ([]Row, string) {
 	}
 	rows := make([]Row, 0, len(r.entries))
 	for _, entry := range r.entries {
-		rows = append(rows, entry.row)
+		row := entry.row
+		// Any peer may list, and another Mac's addresses are not its business.
+		row.Network = nil
+		rows = append(rows, row)
 	}
 	return rows, ""
 }
@@ -351,7 +369,7 @@ func (r *Registry) SetEnabled(id string, enabled bool) string {
 		}
 		entry.row.Disabled = disabled
 		entry.row.Reason = nil
-		entry.row.Endpoint = nil
+		entry.row.Endpoint, entry.row.Route = nil, ""
 		if disabled {
 			entry.row.Status = "off"
 			stop, done := entry.stop, entry.done
@@ -467,7 +485,8 @@ func (r *Registry) giveUp(ctx context.Context, entry *remoteServerEntry, code st
 		return
 	}
 	entry.row.Disabled = true
-	entry.row.Status, entry.row.Reason, entry.row.Endpoint = "off", nil, nil
+	entry.row.Status, entry.row.Reason = "off", nil
+	entry.row.Endpoint, entry.row.Route = nil, ""
 	// A failed save still turns the server off until the next launch.
 	_ = Save(r.path, r.savedRows(""))
 	entry.stop()
@@ -533,7 +552,7 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			if time.Since(connectedAt) >= 30*time.Second || code == "" {
 				backoff = time.Second
 			}
-			row.Endpoint = nil
+			row.Endpoint, row.Route = nil, ""
 			if code == "" {
 				row.Status, row.Reason = "connecting", nil
 			} else {
@@ -643,6 +662,7 @@ func (row *Row) setConnected(link *Link) {
 	row.Version = link.Info.Version
 	row.Status, row.Reason = "connected", nil
 	row.Endpoint = &remoteServerEndpoint{link.SocketPath, link.Info.Epoch}
+	row.Route = "ssh"
 }
 
 func (row *Row) setProfile(profile sshprofile.Profile) {
