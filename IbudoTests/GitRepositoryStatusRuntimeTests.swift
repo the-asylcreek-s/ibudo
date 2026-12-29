@@ -427,6 +427,39 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     XCTAssertEqual(scanned.count, 2)
   }
 
+  func testSweepLeavesTheSelectedRepositoryToAShowingPanel() async throws {
+    let roots = try await makeRepositories()
+    defer { try? FileManager.default.removeItem(at: roots.parent) }
+    let store = GitRepositoryStore()
+    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { _ in
+        throw GitRemoteTransportError.unavailable
+      })
+    var scanned: [GitRepositoryID] = []
+    runtime.repositoryStatuses.refresh = { scanned.append($0) }
+    defer { runtime.repositoryStatuses.stop() }
+    let target = target(path: roots.parent.path)
+    runtime.beginFollowing(tabID: "tab", polls: true)
+    let discovery = try await runtime.resolve(target, requestID: GitRequestID("shown")).discovery
+    let selected = try XCTUnwrap(discovery.selectedRepositoryID)
+    try await waitUntil { !scanned.isEmpty }
+    XCTAssertEqual(scanned, discovery.repositories.filter { $0 != selected })
+
+    // The panel's own refresh fills the selected badge; another folder of the repository keeps it.
+    let outcome = await GitRepositoryRefreshService(repositoryStore: store)
+      .refresh(repoRoot: selected.root, slices: [.workingTree])
+    runtime.repositoryStatuses.update(outcome.model)
+    runtime.adoptDiscovery(discovery, for: target)
+    XCTAssertEqual(runtime.repositoryStatuses.summaries[selected], .added)
+
+    scanned = []
+    runtime.beginFollowing(tabID: nil, polls: false)
+    runtime.beginFollowing(tabID: "tab", polls: false)
+    _ = try await runtime.resolve(target, requestID: GitRequestID("hidden"))
+    try await waitUntil { scanned.count == 2 }
+    XCTAssertEqual(Set(scanned), Set(discovery.repositories))
+  }
+
   func testHidingDuringPollSleepDoesNotStartAnotherSweep() async throws {
     let ids = ["a", "b"].map { GitRepositoryID(root: "/work/\($0)") }
     let status = GitRepositoryStatusRuntime(pollInterval: .milliseconds(50))
@@ -457,8 +490,8 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     defer { runtime.repositoryStatuses.stop() }
     let discovery = try await runtime.resolve(target(path: roots.parent.path), requestID: GitRequestID("poll"))
     runtime.followRepositoryStatuses(tabID: "tab", polls: true)
-    try await waitUntil { runtime.repositoryStatuses.summaries.count == 2 }
     let sibling = discovery.discovery.repositories[1]
+    try await waitUntil { runtime.repositoryStatuses.summaries[sibling] == .added }
     try FileManager.default.removeItem(atPath: sibling.root + "/new.txt")
     try await waitUntil { runtime.repositoryStatuses.summaries[sibling] == .clean }
     runtime.beginFollowing(tabID: nil)

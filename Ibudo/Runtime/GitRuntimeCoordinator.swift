@@ -103,7 +103,8 @@ final class GitRuntimeCoordinator {
 
   func reconcileFocusedRepoRuntime(context: ActionContextSnapshot) async {
     latestFocusedContext = context
-    gitFocusedRepoRuntimeStore.executionRuntime?.beginFollowing(tabID: context.workspaceTab?.id)
+    gitFocusedRepoRuntimeStore.executionRuntime?.beginFollowing(
+      tabID: context.workspaceTab?.id, polls: context.activePanelMode == .git)
     let liveTabs = workspaceStore.workspaces.flatMap { $0.tabStore.tabs }
     gitFocusedRepoRuntimeStore.executionRuntime?.retain(
       tabs: Set(liveTabs.map(\.id)), panes: Set(liveTabs.flatMap { $0.paneContents.map(\.id) }))
