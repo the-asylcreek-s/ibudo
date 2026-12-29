@@ -506,7 +506,8 @@ final class GitRepositoryExecutionRuntime {
     repositoryStatuses.update(result.outcome?.model)
   }
 
-  func beginFollowing(tabID: WorkspaceTabID?) {
+  func beginFollowing(tabID: WorkspaceTabID?, polls: Bool? = nil) {
+    if let polls { repositoryStatuses.polls = polls }
     guard followedTabID != tabID else { return }
     if let previous = followedTabID { discoveryRequests[previous] = nil }
     followedTabID = tabID

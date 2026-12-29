@@ -61,6 +61,45 @@ final class GitSidebarReviewFingerprintTests: XCTestCase {
     XCTAssertEqual(GitSidebarDiffState.reviewFingerprint(file), expected)
   }
 
+  func testMarkingAllReviewedReadsUpToFourFilesAtOnce() async {
+    let state = GitSidebarDiffState()
+    let paths = (1...6).map { "file-\($0)" }
+    let repositoryID = GitRepositoryID(root: "/test")
+    let snapshot = GitRepositorySnapshot(repositoryID: repositoryID, displayName: "test",
+      workingTree: GitWorkingTreeSnapshot(changedFiles: paths.map { GitChangedFile(path: $0) }),
+      availability: GitRepositoryAvailability(state: .available))
+    let context = GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab",
+      sourcePaneContentID: "pane", sourcePaneTitle: "Terminal", sourcePaneIndex: 0,
+      localCWD: "/test", cwdSource: .shellReported, terminalProviderGeneration: 1,
+      repositoryID: repositoryID, repoRoot: "/test", pathKind: .directory, snapshot: snapshot,
+      resolvedAt: Date(), requestID: GitRequestID("request"), contextGeneration: 1)
+    let file = DiffFile(fileID: "f", displayPath: "f", oldDisplayPath: nil, status: .modified,
+      stats: DiffStats(additions: 0, deletions: 0), language: nil, isBinary: false, isGenerated: false,
+      sizeClass: .renderable, sizeReasons: [], hunks: nil, fallback: .metadataOnly(reason: "mode"))
+    var held: [CheckedContinuation<Void, Never>] = []
+    var mostHeld = 0
+    let provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in
+      await withCheckedContinuation {
+        held.append($0)
+        mostHeld = max(mostHeld, held.count)
+      }
+      return file
+    })
+    await state.reload(context: context, provider: provider)
+
+    state.markAllReviewed(provider: provider)
+    for _ in 0..<500 where held.count < 4 { await Task.yield() }
+    XCTAssertEqual(held.count, 4)
+    for _ in 0..<1_000 where state.isMarkingAllReviewed {
+      if !held.isEmpty { held.removeFirst().resume() }
+      await Task.yield()
+    }
+
+    XCTAssertFalse(state.isMarkingAllReviewed)
+    XCTAssertEqual(mostHeld, 4)
+    XCTAssertEqual(state.reviewedPaths, Set(paths))
+  }
+
   func testDiffTextViewClipsBackgroundDrawingToGraphicsContextClipRect() {
     let lines = (1...2_000).map { index in
       DiffLine(

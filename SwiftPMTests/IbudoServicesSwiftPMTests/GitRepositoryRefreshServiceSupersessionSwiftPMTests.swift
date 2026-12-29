@@ -35,23 +35,21 @@ extension GitRepositoryRefreshServiceSwiftPMTests {
     let firstBranch = Task {
       await service.refresh(repoRoot: repo.root.path, slices: [.branch])
     }
-    // A branch refresh starts the remote list and the ref listing together.
-    await runner.waitForRequestCount(2)
+    // A branch refresh starts the remote list, the ref listing and the latest commit together.
+    await runner.waitForRequestCount(3)
     let secondBranch = Task {
       await service.refresh(repoRoot: repo.root.path, slices: [.branch])
     }
-    await runner.waitForRequestCount(4)
+    await runner.waitForRequestCount(6)
     let workingTree = Task {
       await service.refresh(repoRoot: repo.root.path, slices: [.workingTree])
     }
-    await runner.waitForRequestCount(5)
+    await runner.waitForRequestCount(7)
 
-    await runner.fail(at: 0)
-    await runner.fail(at: 1)
-    await runner.complete(at: 4)
+    for index in 0..<3 { await runner.fail(at: index) }
+    await runner.complete(at: 6)
     let workingTreeOutcome = await workingTree.value
-    await runner.fail(at: 2)
-    await runner.fail(at: 3)
+    for index in 3..<6 { await runner.fail(at: index) }
     let firstBranchOutcome = await firstBranch.value
     let secondBranchOutcome = await secondBranch.value
     let model = try #require(await store.model(for: repo.root.path))

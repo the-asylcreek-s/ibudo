@@ -16,17 +16,19 @@ final class GitRepositoryStatusRuntime {
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private var leases: [GitRefreshOwnershipLease] = []
   @ObservationIgnored private var generation = 0
-  @ObservationIgnored private var polls = false
+  /// Whether the Git panel shows. It outlives `stop`, so the next sweep starts out knowing.
+  @ObservationIgnored var polls = false
   @ObservationIgnored var pollInterval: Duration
 
   init(pollInterval: Duration = .seconds(5)) { self.pollInterval = pollInterval }
 
   func discover(_ result: GitRepositoryDiscoveryResult, target: GitFocusedRepoTarget) {
+    let known = summaries.filter { result.repositories.contains($0.key) }
     stop()
     self.target = target
     candidates = result.repositories
     selected = result.selectedRepositoryID
-    summaries = [:]
+    summaries = known
     start()
   }
 
@@ -73,7 +75,6 @@ final class GitRepositoryStatusRuntime {
     target = nil
     candidates = []
     summaries = [:]
-    polls = false
   }
 
   private func start() {
@@ -91,7 +92,9 @@ final class GitRepositoryStatusRuntime {
           guard let id = selected.flatMap({ remaining.contains($0) ? $0 : nil })
             ?? candidates.first(where: { remaining.contains($0) }) else { break }
           remaining.remove(id)
-          if initial || id != selected { await refresh(id) }
+          // A showing panel reads the selected repository itself and updates its badge; a read here
+          // would only make it wait.
+          if id != selected || !polls { await refresh(id) }
           guard self.generation == generation else { return }
           leases = []
         }
