@@ -3,6 +3,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoAppShell
@@ -409,5 +410,121 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(previews.textPresentation(for: pane.id, path: path).mode, .source)
     await previews.reconcile(workspaceStore: graph.workspaceStore)
     XCTAssertEqual(previews.model(for: pane.id)?.textPresentationMode, .source)
+  }
+
+  // A preview keeps reading through its SSH pane when that pane is in another tab.
+
+  func testAnSSHPreviewTakesCommentsWhenItsSSHPaneIsInAnotherTab() async throws {
+    let (owner, ssh, _) = try nestedToolOwner(
+      reportsCWD: true, previewRoot: "/repo", initialOtherTab: true, previewInInitialTab: true)
+    await ssh.allowCapturedFileReads(root: "/repo")
+    await ssh.reportFileSearchCWD("/repo")
+    let client = ServerServiceClient(transport: owner)
+    let snapshot = try await ServerSessionService(client: client, identity: owner.identity).read().value
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/fixture/local-ssh.sock", client: client),
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshService: ServerSSHService(client: client),
+      restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+        from: snapshot.snapshot.storageRows),
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    defer { runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations() }
+    let store = runtime.workspaceTabStore
+    runtime.terminalRuntimeBootstrap.prepareRestoredManagedSSH(in: store)
+    try await waitForFiles {
+      runtime.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state == .ready
+        && runtime.refreshedTerminalLikeContext(paneID: "nested-pane", tabID: "files-tab")?.remoteCWD
+          == "/repo"
+    }
+    _ = runtime.paneCreateServer
+    await runtime.reconcileFilePreviewRuntimes()
+    let bridge = FilePreviewSourceCommentRuntimeBridge(
+      workspaceStore: runtime.workspaceStore, runtimeStore: runtime.filePreviewRuntimeStore,
+      refreshWorkspaceProjection: {})
+
+    try await checkSSHComments(
+      in: runtime.filePreviewRuntimeStore, actions: bridge.actions,
+      stored: { store.selectedTabComposerState?.composerDraft.sourceComments ?? [] },
+      open: {
+        openWorkspaceTabComposerSourceComment(
+          tabID: "initial-tab", commentID: $0, runtime: runtime, projection: nil)
+      },
+      closeConnection: {
+        await ssh.simulateClosedConnection()
+        try await self.waitForFiles {
+          runtime.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state != .ready
+        }
+      })
+  }
+
+  func testAForwardedSSHPreviewTakesCommentsWhenItsSSHPaneIsInAnotherTab() async throws {
+    let (owner, ssh, _) = try nestedToolOwner(
+      reportsCWD: true, previewRoot: "/repo", initialOtherTab: true, previewInInitialTab: true)
+    await ssh.allowCapturedFileReads(root: "/repo")
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(ServerComposerService.methods)
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTabID, "initial-tab")
+
+    try await checkSSHComments(
+      in: graph.files.previews, actions: graph.files.commentBridge.actions,
+      stored: { graph.composerProjection(for: "initial-tab")?.composerDraft.sourceComments ?? [] },
+      open: { graph.openComposerSourceComment($0, tabID: "initial-tab") },
+      closeConnection: {
+        await ssh.simulateClosedConnection()
+        try await self.waitForFiles {
+          graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state != .ready
+        }
+      })
+  }
+
+  private func checkSSHComments(
+    in previews: FilePreviewRuntimeStore, actions: FilePreviewSourceCommentActions,
+    stored: @escaping () -> [ComposerSourceComment],
+    open: (ComposerSourceCommentID) -> ComposerActionUpdateResult,
+    closeConnection: () async throws -> Void
+  ) async throws {
+    try await waitForFiles { previews.model(for: "ssh-preview")?.hasLoadedContent == true }
+    let model = try XCTUnwrap(previews.model(for: "ssh-preview"))
+    let location = try XCTUnwrap(model.context.location.remote)
+    let target = try XCTUnwrap(previews.remoteRuntime?.commentTarget(for: location))
+    let add = FilePreviewSourceCommentAddRequest(
+      workspaceTabID: "initial-tab", paneContentID: "ssh-preview", location: .remote(location),
+      remoteTarget: target, previewContentID: model.contentID,
+      lineRange: try .init(startLine: 1, endLine: 1), selectedText: "owner preview",
+      commentText: "Note")
+    let added = await actions.add(add)
+    XCTAssertEqual(added, .updated)
+    try await waitForFiles { stored().count == 1 }
+    let comment = try XCTUnwrap(stored().first)
+
+    // As after a relaunch, when no preview has read the file yet.
+    previews.remoteRuntime?.retainLocations([])
+    XCTAssertEqual(open(comment.id), .updated)
+
+    let edited = await actions.update(
+      .init(
+        workspaceTabID: "initial-tab", paneContentID: "ssh-preview", location: .remote(location),
+        remoteTarget: target, previewContentID: model.contentID, commentID: comment.id,
+        commentText: "Edited"))
+    XCTAssertEqual(edited, .updated)
+    try await waitForFiles { stored().first?.commentText == "Edited" }
+    let deleted = await actions.delete(
+      .init(
+        workspaceTabID: "initial-tab", paneContentID: "ssh-preview", location: .remote(location),
+        remoteTarget: target, previewContentID: model.contentID, commentID: comment.id))
+    XCTAssertEqual(deleted, .updated)
+    try await waitForFiles { stored().isEmpty }
+
+    let again = await actions.add(add)
+    XCTAssertEqual(again, .updated)
+    try await waitForFiles { stored().count == 1 }
+    try await closeConnection()
+    let late = await actions.add(add)
+    XCTAssertEqual(late, .stalePreview)
+    XCTAssertEqual(
+      open(try XCTUnwrap(stored().first).id), .unavailable(ComposerCommentActionHandlers.missingSource))
   }
 }
