@@ -158,6 +158,8 @@ final class FilePreviewRuntimeStore {
           }
           livePaneIDs.insert(pane.id)
           if let model = models[pane.id] {
+            // A preview opened from the floating pane moves to the tab behind it.
+            model.tabID = tab.id
             if model.contextAffectsLoad(context) {
               model.replaceContext(context)
               modelsToLoad.append(model)
