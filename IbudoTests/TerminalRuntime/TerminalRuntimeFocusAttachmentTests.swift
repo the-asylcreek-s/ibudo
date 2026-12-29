@@ -88,6 +88,24 @@ final class TerminalRuntimeFocusAttachmentTests: XCTestCase {
     XCTAssertIdentical(popupWindow.firstResponder, registry.hostView(for: popped))
   }
 
+  /// An SSH reconnect replaces the terminal's view, also while another window has the keyboard.
+  func testAReplacedTerminalViewTakesThePopupsKeyboard() {
+    let registry = TerminalRuntimeRegistry(adapter: AttachmentFocusTerminalRuntimeAdapter())
+    registry.popup.paneID = "popped"
+    let container = TerminalHostContainerView(
+      registry: registry, paneContentID: "popped", isFocused: true, isPopup: true)
+    let popupWindow = NSWindow()
+    popupWindow.contentView = container
+
+    _ = registry.prepareLocalTerminal(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab", paneContentID: "popped", paneIndex: 1, requestedCWD: "/"))
+    container.repairHost()
+
+    XCTAssertFalse(popupWindow.isKeyWindow)
+    XCTAssertIdentical(popupWindow.firstResponder, registry.hostView(for: "popped"))
+  }
+
   func testRealizedFocusRequiresExpectedHostWindowIdentity() {
     let adapter = AttachmentFocusTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)

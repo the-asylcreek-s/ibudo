@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// The popup window. It takes the keyboard without bringing the app forward and is never the main
 /// window.
@@ -19,6 +20,19 @@ public final class PanePopupPanel: NSPanel {
     canHide = false
     isReleasedWhenClosed = false
     contentMinSize = NSSize(width: 190, height: 100)
+  }
+
+  /// The window keeps the size the user gave it. A hosting view that is itself the content view
+  /// resizes the window to an animated change of its content, whatever its sizing options.
+  public func show<Content: View>(_ content: NSHostingView<Content>) {
+    let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
+    content.sizingOptions = []
+    content.frame = container.bounds
+    content.autoresizingMask = [.width, .height]
+    container.addSubview(content)
+    contentView = container
+    content.layoutSubtreeIfNeeded()
+    orderFrontRegardless()
   }
 
   public override var canBecomeKey: Bool { true }

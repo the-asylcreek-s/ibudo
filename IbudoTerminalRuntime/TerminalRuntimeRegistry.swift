@@ -521,6 +521,12 @@ public final class TerminalRuntimeRegistry {
     return popup.show
   }
 
+  /// A link clicked in the popup is followed for as long as the popup keeps the keyboard.
+  public var popupFocusGuard: (@MainActor () -> Bool)? {
+    guard showFromPopup != nil else { return nil }
+    return { [weak self] in self?.showFromPopup != nil }
+  }
+
   public func cancelPendingFocus() {
     if let pending = pendingFocusIntent {
       terminalFocusLogger.notice(

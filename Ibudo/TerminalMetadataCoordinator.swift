@@ -249,11 +249,10 @@ final class TerminalMetadataCoordinator {
     terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
       snapshot.reportedCWD = cwd
     }
-    // A terminal without a title is named after its folder. The popup's header shows both.
-    let isInPopup = terminalRuntimeRegistry.popup.paneID == paneContentID
-    if isSelected(ownerStore) || isInPopup,
+    // A terminal without a title is named after its folder.
+    if isSelected(ownerStore),
       let record = terminalPaneRecord(for: paneContentID, in: ownerStore),
-      record.pane.effectiveTitle != previousTitle || isInPopup
+      record.pane.effectiveTitle != previousTitle
     {
       syncVisiblePaneContent?(record.tab.id, record.pane)
       onProjectionInvalidated()
@@ -296,9 +295,7 @@ final class TerminalMetadataCoordinator {
       titleSource: paneContent?.pane.terminalTitleSource ?? .fallback,
       hasUserTitleOverride: paneContent?.pane.titleOverride != nil
     )
-    if let paneContent,
-      isSelected(ownerStore) || terminalRuntimeRegistry.popup.paneID == paneContentID
-    {
+    if let paneContent, isSelected(ownerStore) {
       syncVisiblePaneContent?(paneContent.tab.id, paneContent.pane)
     }
     if didMutateStore {

@@ -4,6 +4,7 @@ import IbudoCore
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
+import Observation
 import XCTest
 
 @testable import IbudoAppShell
@@ -108,6 +109,36 @@ final class PanePopupTests: XCTestCase {
     try await waitUntil { self.runtime.panePopup.paneID == nil }
     XCTAssertNil(registry.popup.paneID)
     XCTAssertFalse(runtime.panePopup.panel.isVisible)
+  }
+
+  func testThePopupRedrawsForItsPaneInAWorkspaceThatIsNotOnScreen() throws {
+    let tabs = runtime.selectedWorkspaceTabStore
+    runtime.panePopup.open(pane)
+    _ = runtime.workspaceStore.createWorkspace(name: "other")
+    runtime.refreshActionContextProjection()
+    XCTAssertFalse(runtime.selectedWorkspaceTabStore === tabs)
+
+    let popup = runtime.panePopup
+    var redrawn = false
+    withObservationTracking {
+      _ = popup.pane
+    } onChange: {
+      MainActor.assumeIsolated { redrawn = true }
+    }
+    XCTAssertTrue(tabs.recordTerminalReportedCWD("/tmp/ibudo-popup/moved", for: pane))
+
+    XCTAssertTrue(redrawn)
+    XCTAssertEqual(popup.pane?.terminalContext?.reportedCWD, "/tmp/ibudo-popup/moved")
+  }
+
+  func testOnlyALinkClickFollowsTheKeyPopup() {
+    let popup = KeyWindow()
+    popup.contentView = registry.hostView(for: pane)
+    registry.popup.show = { _ in }
+    registry.popup.paneID = pane
+
+    XCTAssertEqual(registry.popupFocusGuard?(), true)
+    XCTAssertFalse(runtime.terminalLinkFocusGuard(in: "hidden-tab")())
   }
 
   func testAnEventInThePopupRoutesAsThePopups() throws {

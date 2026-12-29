@@ -108,7 +108,7 @@ struct BrowserPaneOpener {
 }
 
 extension IbudoRuntime {
-  func browserPaneOpener() -> BrowserPaneOpener {
+  func browserPaneOpener(forLinkClick: Bool = false) -> BrowserPaneOpener {
     let lookup = TerminalLinkOpener.store(workspaceStore)
     return BrowserPaneOpener(
       sender: { [weak self] in BrowserPaneOpener.sender(for: self?.browserSessionCommands) },
@@ -116,10 +116,13 @@ extension IbudoRuntime {
         self.flatMap { FilePreviewOpener.firstPane(in: $0.workspaceStore, tabID) }
       },
       isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
-      focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
+      focusGuard: { [weak self] tabID in
+        (forLinkClick ? self?.terminalRuntimeRegistry.popupFocusGuard : nil)
+          ?? self?.terminalLinkFocusGuard(in: tabID) ?? { false }
+      },
       focus: { [weak self] paneID, tabID in
         guard let self else { return }
-        if let show = terminalRuntimeRegistry.showFromPopup { return show(paneID) }
+        if forLinkClick, let show = terminalRuntimeRegistry.showFromPopup { return show(paneID) }
         guard let context = actionContext(tabID: tabID) else { return }
         _ = focusPaneKeyboardOwner(paneID, tabID: tabID, context: context, reason: .paneFocusAction)
       },
@@ -128,7 +131,7 @@ extension IbudoRuntime {
 }
 
 extension ForwardedWorkspaceGraph {
-  func browserPaneOpener() -> BrowserPaneOpener {
+  func browserPaneOpener(forLinkClick: Bool = false) -> BrowserPaneOpener {
     let lookup = TerminalLinkOpener.store(workspaceStore)
     return BrowserPaneOpener(
       sender: { [weak self] in BrowserPaneOpener.sender(for: self?.sessionWriter.sessionCommands) },
@@ -136,10 +139,13 @@ extension ForwardedWorkspaceGraph {
         self.flatMap { FilePreviewOpener.firstPane(in: $0.workspaceStore, tabID) }
       },
       isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
-      focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
+      focusGuard: { [weak self] tabID in
+        (forLinkClick ? self?.terminalRuntimeRegistry.popupFocusGuard : nil)
+          ?? self?.terminalLinkFocusGuard(in: tabID) ?? { false }
+      },
       focus: { [weak self] paneID, tabID in
         guard let self else { return }
-        if let show = terminalRuntimeRegistry.showFromPopup { return show(paneID) }
+        if forLinkClick, let show = terminalRuntimeRegistry.showFromPopup { return show(paneID) }
         _ = claimFocus(paneID, in: tabID)
       },
       layoutChanges: layoutChanges)

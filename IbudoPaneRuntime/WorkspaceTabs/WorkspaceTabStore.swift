@@ -38,10 +38,20 @@ public final class ManagedSSHCloseState {
   }
 }
 
+/// Redraws a view that shows a pane without its tab's surface.
+@MainActor
+@Observable
+public final class WorkspaceTabChanges {
+  public internal(set) var count = 0
+}
+
 @MainActor
 public final class WorkspaceTabStore {
   public let managedSSHCloseState = ManagedSSHCloseState()
-  public internal(set) var tabs: [WorkspaceTabRecord]
+  public let tabChanges = WorkspaceTabChanges()
+  public internal(set) var tabs: [WorkspaceTabRecord] {
+    didSet { tabChanges.count += 1 }
+  }
   public internal(set) var selectedTabID: WorkspaceTabID
   internal var composerDraftObservers: [UUID: (WorkspaceTabID) -> Void] = [:]
   internal var composerCommentObservers: [UUID: (WorkspaceTabID) -> Void] = [:]

@@ -71,7 +71,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
   required init?(coder: NSCoder) { nil }
 
   func present(addServer: Bool = false, showsServers: Bool = false) {
-    if !Self.owns(NSApp.keyWindow) { previousWindow = NSApp.keyWindow }
+    let previous = NSApp.keyWindowExceptPopup ?? NSApp.mainWindow
+    if !Self.owns(previous) { previousWindow = previous }
     if window?.isVisible == false { model.reopenThemePicker() }
     showWindow(nil)
     window?.makeKeyAndOrderFront(nil)

@@ -257,7 +257,10 @@ extension IbudoRuntime {
       previewPath: { paneID, tabID in
         TerminalLinkOpener.previewPath(of: lookup.record(paneID, tabID))
       },
-      focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
+      focusGuard: { [weak self] tabID in
+        self?.terminalRuntimeRegistry.popupFocusGuard
+          ?? self?.terminalLinkFocusGuard(in: tabID) ?? { false }
+      },
       reveal: { [weak self] paneID, line in
         self?.filePreviewRuntimeStore.requestReveal(line: line, in: paneID)
       },
@@ -284,7 +287,7 @@ extension IbudoRuntime {
     }
     terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
       if let self,
-        browserPaneOpener().openTerminalLink(
+        browserPaneOpener(forLinkClick: true).openTerminalLink(
           text, in: pane,
           destination: (settingsConfiguration?.current ?? configuration)?.config.browser
             .terminalLinkDestination,
@@ -316,10 +319,6 @@ extension IbudoRuntime {
   /// The click keeps the focus while this window shows the tab and the keyboard stays on the pane
   /// it was on. A pane arriving on the stream does not move the keyboard.
   func terminalLinkFocusGuard(in tabID: WorkspaceTabID) -> TerminalLinkOpener.FocusGuard {
-    // A click in the popup is followed for as long as the popup keeps the keyboard.
-    if terminalRuntimeRegistry.showFromPopup != nil {
-      return { [weak self] in self?.terminalRuntimeRegistry.showFromPopup != nil }
-    }
     let keyboardOwner = paneKeyboardOwner(in: tabID)
     return { [weak self] in
       guard let self else { return false }
@@ -339,7 +338,10 @@ extension ForwardedWorkspaceGraph {
       previewPath: { paneID, tabID in
         TerminalLinkOpener.previewPath(of: lookup.record(paneID, tabID))
       },
-      focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
+      focusGuard: { [weak self] tabID in
+        self?.terminalRuntimeRegistry.popupFocusGuard
+          ?? self?.terminalLinkFocusGuard(in: tabID) ?? { false }
+      },
       reveal: { [weak self] paneID, line in
         self?.files.previews.requestReveal(line: line, in: paneID)
       },
@@ -365,7 +367,7 @@ extension ForwardedWorkspaceGraph {
     }
     terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
       if let self,
-        browserPaneOpener().openTerminalLink(
+        browserPaneOpener(forLinkClick: true).openTerminalLink(
           text, in: pane, destination: browserSettings.terminalLinkDestination,
           workspaceStore: workspaceStore)
       {
@@ -396,9 +398,6 @@ extension ForwardedWorkspaceGraph {
   /// The click keeps the focus while this graph is shown on the same workspace and tab and no
   /// focus claim was made since.
   func terminalLinkFocusGuard(in tabID: WorkspaceTabID) -> TerminalLinkOpener.FocusGuard {
-    if terminalRuntimeRegistry.showFromPopup != nil {
-      return { [weak self] in self?.terminalRuntimeRegistry.showFromPopup != nil }
-    }
     let workspaceID = workspaceStore.selectedWorkspaceID
     let focusRevision = focusRevision
     return { [weak self] in

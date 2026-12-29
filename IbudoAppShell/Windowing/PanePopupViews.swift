@@ -59,11 +59,18 @@ public struct PanePopupContent: View {
   }
 
   private func header(_ pane: PaneContentRecord) -> some View {
-    HStack(spacing: 7) {
-      Image(systemName: "terminal")
-      Text(pane.effectiveTitle)
+    let title = pane.effectiveTitle
+    let folder = folder(pane)
+    return HStack(spacing: 7) {
+      Image(systemName: pane.kind.symbolName)
+      Text(title)
         .lineLimit(1)
-      Text(folder(pane) ?? "")
+      if let host = BonsplitWorkspaceTabSurface.tabBadge(for: pane) {
+        Text(host)
+          .foregroundStyle(IbudoTheme.accent)
+          .lineLimit(1)
+      }
+      Text(folder == title ? "" : folder ?? "")
         .foregroundStyle(IbudoTheme.secondaryText)
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)

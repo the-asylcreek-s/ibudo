@@ -14,7 +14,6 @@ final class PanePopupController {
   private struct Home {
     let registry: TerminalRuntimeRegistry
     let store: WorkspaceStore
-    let surfaces: BonsplitWorkspaceTabSurfaceRegistry
     let bootstrap: TerminalRuntimeBootstrap
     let layoutChanges: LayoutChangeSignal
     let graph: ForwardedWorkspaceGraph?
@@ -23,11 +22,11 @@ final class PanePopupController {
       store.workspace(containingPaneContentID: paneID) != nil
     }
 
+    /// A view that reads the pane here redraws when it changes, also in a workspace not on screen.
     func record(of paneID: PaneContentID) -> PaneContentRecord? {
-      let lookup = TerminalLinkOpener.store(store)
-      guard let tabID = lookup.pane(paneID)?.tabID else { return nil }
-      // Only the tab's surface tells a view about a change.
-      return surfaces.surface(for: tabID)?.paneContent(for: paneID) ?? lookup.record(paneID, tabID)
+      guard let owner = store.workspace(containingPaneContentID: paneID) else { return nil }
+      _ = owner.tabStore.tabChanges.count
+      return owner.tabStore.tabs.lazy.flatMap(\.paneContents).first { $0.id == paneID }
     }
   }
 
@@ -56,6 +55,10 @@ final class PanePopupController {
 
   var paneID: PaneContentID? { popup?.paneID }
 
+  var pane: PaneContentRecord? {
+    popup.flatMap { $0.home.record(of: $0.paneID) }
+  }
+
   func hasKeyboard(_ paneID: PaneContentID) -> Bool {
     popup?.home.registry.popupHasKeyboard(paneID) == true
   }
@@ -77,6 +80,8 @@ final class PanePopupController {
   func putBack() {
     guard popup != nil else { return }
     end()
+    // An open palette keeps the keyboard.
+    guard !AppShellRouteContextProvider.isCommandPaletteOpen() else { return }
     runtime.focusActiveWorkspace(in: runtime.terminalRuntimeRegistry.mainWindow)
   }
 
@@ -104,14 +109,12 @@ final class PanePopupController {
     guard let graph else {
       return Home(
         registry: runtime.terminalRuntimeRegistry, store: runtime.workspaceStore,
-        surfaces: runtime.bonsplitWorkspaceTabSurfaceRegistry,
         bootstrap: runtime.terminalRuntimeBootstrap, layoutChanges: runtime.layoutChanges,
         graph: nil)
     }
     return Home(
       registry: graph.terminalRuntimeRegistry, store: graph.workspaceStore,
-      surfaces: graph.surfaceRegistry, bootstrap: graph.terminalBootstrap,
-      layoutChanges: graph.layoutChanges, graph: graph)
+      bootstrap: graph.terminalBootstrap, layoutChanges: graph.layoutChanges, graph: graph)
   }
 
   private func show(_ paneID: PaneContentID, in home: Home) {
@@ -122,13 +125,6 @@ final class PanePopupController {
       self?.reveal($0, server: server)
     }
     home.registry.popup.paneID = paneID
-
-    let content = NSHostingView(rootView: content(paneID, in: home))
-    // The window's size is the user's, not the content's.
-    content.sizingOptions = []
-    panel.contentView = content
-    content.layoutSubtreeIfNeeded()
-    panel.orderFrontRegardless()
 
     let watch = Task { @MainActor [weak self] in
       while !Task.isCancelled {
@@ -141,11 +137,12 @@ final class PanePopupController {
       }
     }
     popup = Popup(paneID: paneID, home: home, watch: watch)
+    panel.show(NSHostingView(rootView: content(in: home)))
   }
 
-  private func content(_ paneID: PaneContentID, in home: Home) -> PanePopupContent {
+  private func content(in home: Home) -> PanePopupContent {
     PanePopupContent(
-      pane: { home.record(of: paneID) },
+      pane: { [weak self] in self?.pane },
       folder: { CommandRoutingLaunchBootstrap.ControllerBuilder.paneDetail($0) },
       terminal: { pane in
         let terminal = home.bootstrap.popupTerminalView(for: pane)
@@ -172,6 +169,6 @@ final class PanePopupController {
     window?.deminiaturize(nil)
     window?.makeKeyAndOrderFront(nil)
     NSApp.activate()
-    runtime.revealPane(paneID, server: server ?? "local")
+    GestureFailurePresenter.report(runtime.revealPane(paneID, server: server ?? "local"))
   }
 }

@@ -235,7 +235,7 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     if let window, hostedView?.window === window {
       registry.hostDidAttach(paneContentID)
     }
-    if replacesPlaceholder, isFocused, window?.isKeyWindow == true {
+    if replacesPlaceholder, isFocused, isPopup || window?.isKeyWindow == true {
       routeFocusPresentationIfNeeded()
     }
   }

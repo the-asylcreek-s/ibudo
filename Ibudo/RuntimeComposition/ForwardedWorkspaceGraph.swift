@@ -797,6 +797,10 @@ final class ForwardedWorkspaceGraph {
         return
       }
       terminalBootstrap.prepareRestoredManagedSSH(in: workspaceStore.selectedTabStore)
+      // The popup's pane may be in another workspace.
+      let popupPane = workspaceStore.workspaces.lazy.flatMap(\.tabStore.tabs)
+        .flatMap(\.paneContents).first { $0.id == self.terminalRuntimeRegistry.popup.paneID }
+      if let popupPane { managed.prepare(popupPane) }
     }
   }
 
