@@ -12,6 +12,7 @@ extension ServerSessionCommands {
   private struct TabCreateArguments: Encodable, Sendable {
     let sourcePaneID: String
     let program: String?
+    let tabID: String?
   }
 
   private struct WorkspaceCreateArguments: Encodable, Sendable {
@@ -24,13 +25,14 @@ extension ServerSessionCommands {
   }
 
   /// Asks the server for a new tab at the end of the source pane's workspace. The server picks
-  /// the terminal's folder from the source pane, unless `program` names one of its programs.
-  public func createTab(sourcePaneID: String, program: String? = nil) async throws
-    -> SessionCreatedTab
+  /// the terminal's folder from the source pane, unless `program` names one of its programs. A
+  /// sender that must know the tab before the reply names it with `tabID`, an upper-case UUID.
+  public func createTab(sourcePaneID: String, program: String? = nil, tabID: String? = nil)
+    async throws -> SessionCreatedTab
   {
     let reply = try await command(
       "tab.create",
-      arguments: TabCreateArguments(sourcePaneID: sourcePaneID, program: program))
+      arguments: TabCreateArguments(sourcePaneID: sourcePaneID, program: program, tabID: tabID))
     return try created(reply, workspace: false)
   }
 

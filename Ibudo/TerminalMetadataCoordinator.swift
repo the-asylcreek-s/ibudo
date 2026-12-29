@@ -196,8 +196,8 @@ final class TerminalMetadataCoordinator {
     let appIsSeen = statusAcknowledger.isDisplayed() && isAppActive()
     acknowledgeProgramStatus(
       of: paneIDs.filter {
-        // The popup is used with the app in the background.
-        terminalRuntimeRegistry.popupHasKeyboard($0)
+        // The popup and the floating pane are used with the app in the background.
+        terminalRuntimeRegistry.ownWindowHasKeyboard($0)
           || appIsSeen && (!requiringVisibleFocus || isFocusedAndVisible($0))
       })
   }
@@ -512,7 +512,7 @@ final class TerminalMetadataCoordinator {
       let unreadCount: Int
       // Only a user looking at the pane has seen it; in the background it waits for activation.
       let isSeen =
-        terminalRuntimeRegistry.popupHasKeyboard(pane.id)
+        terminalRuntimeRegistry.ownWindowHasKeyboard(pane.id)
         || isDisplayed && isAppActive() && terminalRuntimeRegistry.focusedPaneID == pane.id
           && isSelected(pane.store) && pane.store.selectedTabID == pane.tab.id
       if isSeen,

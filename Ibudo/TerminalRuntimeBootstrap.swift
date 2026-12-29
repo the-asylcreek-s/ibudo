@@ -471,14 +471,14 @@ public final class TerminalRuntimeBootstrap {
     )
   }
 
-  /// The pane's terminal as the popup window shows it. It reports no observed focus, so the main
-  /// window's selection stays.
-  func popupTerminalView(for pane: PaneContentRecord) -> AnyView {
-    AnyView(terminalView(for: pane, isFocused: true, isVisible: true, isPopup: true))
+  /// The pane's terminal as the popup or the floating pane shows it. It reports no observed focus,
+  /// so the main window's selection stays.
+  func ownWindowTerminalView(for pane: PaneContentRecord) -> AnyView {
+    AnyView(terminalView(for: pane, isFocused: true, isVisible: true, hasOwnWindow: true))
   }
 
   private func terminalView(
-    for pane: PaneContentRecord, isFocused: Bool, isVisible: Bool, isPopup: Bool = false,
+    for pane: PaneContentRecord, isFocused: Bool, isVisible: Bool, hasOwnWindow: Bool = false,
     onObservedFocus: (@MainActor (PaneContentID) -> Void)? = nil
   ) -> some View {
     terminalHostView(
@@ -489,7 +489,7 @@ public final class TerminalRuntimeBootstrap {
       isVisible: isVisible,
       sshContext: pane.sshTerminalContext,
       allowsSSHReplacement: !isForwarded || managedSSHRuntime != nil,
-      isPopup: isPopup,
+      hasOwnWindow: hasOwnWindow,
       reconnectSSHPane: { [weak self] paneContentID in
         guard let self, canReconnectSSHPane(paneContentID) else { return false }
         // Claim the clicked pane now so a later focus change wins during reconnect.

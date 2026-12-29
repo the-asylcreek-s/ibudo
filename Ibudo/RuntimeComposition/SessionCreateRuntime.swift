@@ -14,7 +14,7 @@ struct SessionCreator {
   typealias Sender = @MainActor (Request) async throws -> SessionCreatedTab
 
   enum Request: Equatable, Sendable {
-    case tab(source: PaneContentID, program: String? = nil)
+    case tab(source: PaneContentID, program: String? = nil, tabID: String? = nil)
     case workspace(name: String)
   }
 
@@ -54,10 +54,11 @@ struct SessionCreator {
   /// refusal comes back as the action's `unavailable`.
   func createTab(
     from source: PaneContentID, in workspaceID: WorkspaceID, program: String? = nil,
-    actionID: ActionID, select: @escaping Select
+    tabID: String? = nil, actionID: ActionID, select: @escaping Select
   ) async -> ActionDispatchResult {
     await create(
-      .tab(source: source, program: program), in: workspaceID, actionID: actionID, select: select)
+      .tab(source: source, program: program, tabID: tabID), in: workspaceID, actionID: actionID,
+      select: select)
   }
 
   func createWorkspace(
@@ -154,8 +155,9 @@ struct SessionCreator {
     guard let commands else { return nil }
     return { request in
       switch request {
-      case .tab(let source, let program):
-        try await commands.createTab(sourcePaneID: source.rawValue, program: program)
+      case .tab(let source, let program, let tabID):
+        try await commands.createTab(
+          sourcePaneID: source.rawValue, program: program, tabID: tabID)
       case .workspace(let name): try await commands.createWorkspace(name: name)
       }
     }

@@ -241,7 +241,7 @@ extension WorkspaceTabStore {
 
   func workspaceTabStripModel() -> WorkspaceTabStripModel {
     WorkspaceTabStripModel(
-      tabs: tabs.map {
+      tabs: visibleTabs.map {
         WorkspaceTabStripItem(
           id: $0.id,
           index: $0.displayIndex,

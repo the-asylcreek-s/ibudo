@@ -299,28 +299,29 @@ extension PaneActionHandlers {
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
   ) -> ActionDispatchResult {
-    guard !store.tabs.isEmpty else {
+    let tabs = store.visibleTabs
+    guard !tabs.isEmpty else {
       return paneUnavailable(
         reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
     }
 
     let sourceTabID = context.workspaceTab?.id ?? store.selectedTabID
-    guard let selectedIndex = store.tabs.firstIndex(where: { $0.id == sourceTabID }) else {
+    guard let selectedIndex = tabs.firstIndex(where: { $0.id == sourceTabID }) else {
       return paneUnavailable(
         reason: "Workspace tab was not found.",
         diagnosticCode: "workspace_tab_not_found"
       )
     }
 
-    guard store.tabs.count > 1 else {
+    guard tabs.count > 1 else {
       return paneUnavailable(
         reason: offset > 0 ? "No next workspace tab." : "No previous workspace tab.",
         diagnosticCode: offset > 0 ? "no_next_workspace_tab" : "no_previous_workspace_tab"
       )
     }
 
-    let targetIndex = (selectedIndex + offset + store.tabs.count) % store.tabs.count
-    let targetTabID = store.tabs[targetIndex].id
+    let targetIndex = (selectedIndex + offset + tabs.count) % tabs.count
+    let targetTabID = tabs[targetIndex].id
     let actionID = ActionID(offset > 0 ? "workspace_tab.next" : "workspace_tab.previous")
     _ = store.selectTab(targetTabID)
     if let claimPaneKeyboardFocus {
@@ -349,7 +350,7 @@ extension PaneActionHandlers {
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
   ) -> ActionDispatchResult {
-    switch WorkspaceTabGotoTarget.resolve(request: request, tabs: store.tabs) {
+    switch WorkspaceTabGotoTarget.resolve(request: request, tabs: store.visibleTabs) {
     case .success(let targetTab):
       _ = store.selectTab(targetTab.id)
       if let claimPaneKeyboardFocus {

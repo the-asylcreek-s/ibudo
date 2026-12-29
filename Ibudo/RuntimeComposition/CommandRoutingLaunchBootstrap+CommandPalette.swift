@@ -27,6 +27,7 @@ struct RuntimeLaunchShellActionInputs {
   var addServer: (@MainActor @Sendable () -> Void)?
   var editPrograms: (@MainActor @Sendable (String?) -> Void)?
   var panePopup: (@MainActor @Sendable () -> PanePopupController?)?
+  var floatingPane: (@MainActor @Sendable () -> FloatingPaneController?)?
   var showUsageReport: (@MainActor @Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
   var setServerEnabledAvailability: ActionAvailabilityEvaluator?
   var setServerEnabled: AsyncActionHandler?
@@ -149,7 +150,8 @@ extension CommandRoutingLaunchBootstrap {
           return .succeeded(ActionDispatchReceipt(actionID: "program.edit"))
         }
       },
-      panePopup: inputs.panePopup.map(panePopupActions)
+      panePopup: inputs.panePopup.map(panePopupActions),
+      floatingPane: inputs.floatingPane.map(floatingPaneActions)
     )
   }
 
@@ -169,6 +171,14 @@ extension CommandRoutingLaunchBootstrap {
       canPutBack: { Thread.isMainThread && MainActor.assumeIsolated { popup()?.paneID != nil } },
       putBack: { runOnMainActor { popup()?.putBack() } },
       toggleMinimised: { runOnMainActor { popup()?.toggleMinimised() } })
+  }
+
+  private nonisolated static func floatingPaneActions(
+    _ floating: @escaping @MainActor @Sendable () -> FloatingPaneController?
+  ) -> FloatingPaneActionHandlers {
+    FloatingPaneActionHandlers(
+      canOpen: { Thread.isMainThread && MainActor.assumeIsolated { floating()?.canOpen == true } },
+      open: { runOnMainActor { floating()?.open() } })
   }
 
   private nonisolated static func openCommandPalette(
@@ -440,6 +450,7 @@ extension CommandRoutingLaunchBootstrap {
             || request.id.rawValue == "servers.add"
             || request.id.rawValue == "program.edit"
             || request.id.rawValue == "popup.open"
+            || request.id.rawValue == "terminal.new_floating_pane"
             // Reopening the popup gives it the keyboard; minimising it returns to the pane.
             || request.id.rawValue == "popup.minimise"
               && inputs.runtimeReference.runtime?.panePopup.isMinimised == false

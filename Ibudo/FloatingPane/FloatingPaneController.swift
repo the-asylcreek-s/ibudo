@@ -1,0 +1,243 @@
+import AppKit
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoServices
+
+/// Opens the floating pane, a new terminal in its own tab that the window shows over everything, and
+/// closes it again.
+@MainActor
+@Observable
+final class FloatingPaneController {
+  private struct Floating {
+    let paneID: PaneContentID
+    let tabID: WorkspaceTabID
+    let tabs: WorkspaceTabStore
+    let home: PaneHome
+    let watch: Task<Void, Never>
+  }
+
+  @ObservationIgnored private unowned let runtime: IbudoRuntime
+  private var floating: Floating?
+  @ObservationIgnored private var isOpening = false
+  @ObservationIgnored private var isClosing = false
+  @ObservationIgnored private(set) var panel: FloatingPanePanel?
+  @ObservationIgnored var confirmClose: @MainActor (ActionConfirmationPrompt) -> Bool =
+    RuntimeLaunchBootstrap.confirmAction
+  @ObservationIgnored var confirmQuit: @MainActor (String) -> Bool = ApplicationQuitConfirmation
+    .confirm(message:)
+
+  init(runtime: IbudoRuntime) {
+    self.runtime = runtime
+  }
+
+  var paneID: PaneContentID? { floating?.paneID }
+
+  var canOpen: Bool { floating == nil && !isOpening }
+
+  private var pane: PaneContentRecord? {
+    floating.flatMap { $0.home.record(of: $0.paneID) }
+  }
+
+  func open() {
+    guard canOpen else { return }
+    guard runtime.displayedWorkspaceStore != nil else {
+      return GestureFailurePresenter.report("disconnected")
+    }
+    let home = PaneHome(runtime, graph: runtime.remoteServers.activeGraph)
+    let workspaceID = home.store.selectedWorkspaceID
+    let tabs = home.store.selectedTabStore
+    guard let tab = tabs.selectedTab,
+      let source = tab.focusState.lastFocusedTerminalLikePaneContentID ?? tab.paneContents.first?.id
+    else { return }
+    let tabID = WorkspaceTabID(UUID().uuidString)
+    // The mark goes on before the command, so the tab never shows in the strip.
+    tabs.floatingTabID = tabID
+    isOpening = true
+    Task { @MainActor in
+      defer { isOpening = false }
+      let creator = SessionCreator(
+        sender: { SessionCreator.sender(for: self.commands(of: home)) }, store: { home.store },
+        layoutChanges: home.layoutChanges)
+      let result = await creator.createTab(
+        from: source, in: workspaceID, tabID: tabID.rawValue,
+        actionID: "terminal.new_floating_pane"
+      ) { _ in }
+      guard case .succeeded = result,
+        let paneID = tabs.tabs.first(where: { $0.id == tabID })?.paneContents.first?.id
+      else {
+        tabs.floatingTabID = nil
+        if case .unavailable(let refusal) = result {
+          GestureFailurePresenter.report(refusal.diagnosticCode)
+        }
+        return
+      }
+      show(paneID, tabID: tabID, tabs: tabs, in: home)
+    }
+  }
+
+  /// Closes the pane and its tab, asking first when something is still running.
+  func close() {
+    guard let floating, !isClosing else { return }
+    isClosing = true
+    Task { @MainActor in
+      defer { isClosing = false }
+      let closer = closer(for: floating.home)
+      var result = await closer.close(
+        pane: floating.paneID, in: floating.tabID, confirmation: .none)
+      if case .requiresConfirmation(let prompt) = result {
+        guard confirmClose(prompt) else { return }
+        result = await closer.close(
+          pane: floating.paneID, in: floating.tabID, confirmation: .confirmed(prompt.id))
+      }
+      GestureFailurePresenter.reportReason(result)
+    }
+  }
+
+  /// Closes the pane before the app quits, so it is not left behind as a tab. Nil when the user
+  /// keeps the app open, else whether the user was asked. A close that fails does not stop the quit.
+  func closeForQuit() async -> Bool? {
+    guard let floating else { return false }
+    let closer = closer(for: floating.home)
+    let result = await closer.close(
+      pane: floating.paneID, in: floating.tabID, confirmation: .none)
+    guard case .requiresConfirmation(let prompt) = result else { return false }
+    let name = pane?.effectiveTitle ?? "A program"
+    guard confirmQuit("\(name) is still running in the floating pane. Quitting ends it.") else {
+      return nil
+    }
+    _ = await closer.close(
+      pane: floating.paneID, in: floating.tabID, confirmation: .confirmed(prompt.id))
+    return true
+  }
+
+  /// A server's graph was loaded again or dropped.
+  func reconcile() {
+    guard let previous = floating, let old = previous.home.graph else { return }
+    let graph = runtime.remoteServers.graph(for: old.serverID)
+    guard graph !== old else { return }
+    guard let graph,
+      let tabs = graph.workspaceStore.workspace(containingTabID: previous.tabID)?.tabStore
+    else { return end() }
+    previous.watch.cancel()
+    old.terminalRuntimeRegistry.floatingPaneID = nil
+    if tabs.selectedTabID == previous.tabID,
+      let other = tabs.tabs.first(where: { $0.id != previous.tabID })
+    {
+      _ = tabs.selectTab(other.id)
+    }
+    tabs.floatingTabID = previous.tabID
+    show(
+      previous.paneID, tabID: previous.tabID, tabs: tabs, in: PaneHome(runtime, graph: graph))
+    graph.refreshProjection()
+  }
+
+  private func show(
+    _ paneID: PaneContentID, tabID: WorkspaceTabID, tabs: WorkspaceTabStore, in home: PaneHome
+  ) {
+    home.registry.cancelPendingFocus()
+    home.registry.floatingPaneID = paneID
+    floating = Floating(
+      paneID: paneID, tabID: tabID, tabs: tabs, home: home,
+      watch: watch(paneID, tabID: tabID, in: home))
+    let panel = self.panel ?? FloatingPanePanel()
+    self.panel = panel
+    panel.requestClose = { [weak self] in self?.close() }
+    if panel.parent == nil, let window = runtime.terminalRuntimeRegistry.mainWindow {
+      panel.cover(window)
+    }
+    panel.setCard(
+      FloatingPaneCard(
+        pane: { [weak self] in self?.pane },
+        folder: { CommandRoutingLaunchBootstrap.ControllerBuilder.paneDetail($0) },
+        terminal: { home.terminalView(for: $0) },
+        close: { [weak self] in self?.close() }))
+  }
+
+  private func watch(
+    _ paneID: PaneContentID, tabID: WorkspaceTabID, in home: PaneHome
+  ) -> Task<Void, Never> {
+    Task { @MainActor [weak self] in
+      let step = {
+        home.store.workspace(containingTabID: tabID)?.tabStore.floatingStep(paneID) ?? .gone
+      }
+      // Each step is acted on once, so a refused command is not sent again and again.
+      var handled = FloatingPaneStep.keep
+      while !Task.isCancelled {
+        guard await home.layoutChanges.wait(timeout: .seconds(3600), until: { step() != handled })
+        else { continue }
+        handled = step()
+        await self?.apply(handled)
+      }
+    }
+  }
+
+  private func apply(_ step: FloatingPaneStep) async {
+    guard let floating else { return }
+    switch step {
+    case .keep: break
+    case .gone: end()
+    case .becomesOrdinary:
+      floating.tabs.floatingTabID = nil
+      if let graph = floating.home.graph {
+        graph.refreshProjection()
+      } else {
+        runtime.refreshActionContextProjection()
+      }
+      end()
+    case .replaced:
+      // The shell ended and the server put a new one in its place. Nobody has used it.
+      GestureFailurePresenter.reportReason(
+        await closer(for: floating.home).closeTab(
+          floating.tabID, confirmation: .confirmed("floating-pane-replaced")))
+    case .moveOut(let paneIDs):
+      // Links and files opened from the floating pane show in the focused slot behind it.
+      let tabs = floating.tabs
+      guard let behind = tabs.selectedTab,
+        let target = behind.focusState.selectedPaneContentID ?? behind.paneContents.first?.id
+      else { return }
+      for paneID in paneIDs {
+        await GestureFailurePresenter.reporting("The pane could not be moved out.") {
+          try await commands(of: floating.home)?.movePaneToTab(
+            paneID: paneID.rawValue, targetPaneID: target.rawValue)
+        }
+        let arrived = await floating.home.layoutChanges.wait(timeout: .seconds(3)) {
+          tabs.tabs.contains { tab in
+            tab.id == behind.id && tab.paneContents.contains { $0.id == paneID }
+          }
+        }
+        if arrived {
+          runtime.revealPane(paneID, server: floating.home.graph?.serverID ?? "local")
+        }
+      }
+    }
+  }
+
+  private func end() {
+    guard let floating else { return }
+    self.floating = nil
+    floating.watch.cancel()
+    floating.tabs.floatingTabID = nil
+    floating.home.registry.floatingPaneID = nil
+    let hadKeyboard = panel?.isKeyWindow == true
+    panel?.dismiss()
+    panel = nil
+    let window = runtime.terminalRuntimeRegistry.mainWindow
+    if hadKeyboard, NSApp.isActive, window?.isVisible == true { window?.makeKey() }
+    runtime.focusMainWindowPane()
+  }
+
+  private func commands(of home: PaneHome) -> ServerSessionCommands? {
+    if let graph = home.graph { return graph.sessionWriter.sessionCommands }
+    return runtime.sessionCommands
+  }
+
+  private func closer(for home: PaneHome) -> PaneCloser {
+    PaneCloser(
+      sender: { PaneCloser.sender(for: self.commands(of: home)) },
+      isPresent: { PaneCloser.isPresent($0, in: home.store) },
+      layoutChanges: home.layoutChanges,
+      isFloating: { PaneCloser.isFloating($0, in: home.store) })
+  }
+}

@@ -190,7 +190,8 @@ extension CommandRoutingLaunchBootstrap {
         },
         isPresent: { PaneCloser.isPresent($0, in: resolvedWorkspaceStore()) },
         sshScope: { PaneCloser.sshScope($0, in: resolvedWorkspaceStore()) },
-        layoutChanges: foundation.layoutChanges)
+        layoutChanges: foundation.layoutChanges,
+        isFloating: { PaneCloser.isFloating($0, in: resolvedWorkspaceStore()) })
     }
 
     /// The owner sends a create to its own server, as a viewer sends it to the one it forwards to.
@@ -676,7 +677,10 @@ extension CommandRoutingLaunchBootstrap {
       sshScope: { [weak graph] target in
         graph.flatMap { PaneCloser.sshScope(target, in: $0.workspaceStore) }
       },
-      layoutChanges: graph.layoutChanges)
+      layoutChanges: graph.layoutChanges,
+      isFloating: { [weak graph] tabID in
+        graph.map { PaneCloser.isFloating(tabID, in: $0.workspaceStore) } ?? false
+      })
     let creator = SessionCreator(
       sender: { [weak graph] in SessionCreator.sender(for: graph?.sessionWriter.sessionCommands) },
       store: { [weak graph] in graph?.workspaceStore }, layoutChanges: graph.layoutChanges)

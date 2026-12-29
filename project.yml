@@ -764,6 +764,7 @@ targets:
           - ForwardedPaneAttentionTests.swift
           - PaneAttentionRevealTests.swift
           - PanePaletteScopeTests.swift
+          - FloatingPaneControllerTests.swift
           - PanePopupTests.swift
           - PaneAlertCoordinatorTests.swift
           - PaneAlertNotifierTests.swift
@@ -1254,6 +1255,7 @@ targets:
       - IbudoTests/ForwardedPaneAttentionTests.swift
       - IbudoTests/PaneAttentionRevealTests.swift
       - IbudoTests/PanePaletteScopeTests.swift
+      - IbudoTests/FloatingPaneControllerTests.swift
       - IbudoTests/PanePopupTests.swift
       - IbudoTests/PaneAlertCoordinatorTests.swift
       - IbudoTests/PaneAlertNotifierTests.swift

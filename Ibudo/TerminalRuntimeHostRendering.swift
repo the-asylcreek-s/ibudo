@@ -14,7 +14,7 @@ func terminalHostView(
   isVisible: Bool = true,
   sshContext: SSHTerminalPaneContext? = nil,
   allowsSSHReplacement: Bool = true,
-  isPopup: Bool = false,
+  hasOwnWindow: Bool = false,
   reconnectSSHPane: @escaping @MainActor (PaneContentID) async -> Bool = { _ in false }
 ) -> some View {
   VStack(spacing: 0) {
@@ -35,7 +35,7 @@ func terminalHostView(
         paneContentID: paneContentID,
         isFocused: isFocused,
         isVisible: isVisible,
-        isPopup: isPopup
+        hasOwnWindow: hasOwnWindow
       )
       .modifier(
         SSHPaneConnectionStatusModifier(
@@ -162,7 +162,7 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
   private var paneContentID: PaneContentID
   private var isFocused: Bool
   private var isVisible: Bool
-  private let isPopup: Bool
+  private let hasOwnWindow: Bool
   private var focusedPaneContentID: PaneContentID?
   private var focusPresentation: TerminalHostFocusPresentation?
   private var hostedView: NSView?
@@ -178,9 +178,9 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     paneContentID: PaneContentID,
     isFocused: Bool,
     isVisible: Bool = true,
-    isPopup: Bool = false
+    hasOwnWindow: Bool = false
   ) {
-    self.isPopup = isPopup
+    self.hasOwnWindow = hasOwnWindow
     self.registry = registry
     self.repairCoordinator = repairCoordinator
     self.paneContentID = paneContentID
@@ -235,7 +235,7 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     if let window, hostedView?.window === window {
       registry.hostDidAttach(paneContentID)
     }
-    if replacesPlaceholder, isFocused, isPopup || window?.isKeyWindow == true {
+    if replacesPlaceholder, isFocused, hasOwnWindow || window?.isKeyWindow == true {
       routeFocusPresentationIfNeeded()
     }
   }
@@ -341,7 +341,7 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     // A cached terminal can already belong to a replacement host during layout.
     guard hostedViewIsAttached else { return }
     // A minimised popup hides its terminal, and updates must not start the drawing again.
-    let isMinimised = isPopup && isHiddenOrHasHiddenAncestor
+    let isMinimised = hasOwnWindow && isHiddenOrHasHiddenAncestor
     registry.setRenderingVisible(
       isVisible && window != nil && !isMinimised, for: paneContentID)
   }
@@ -433,8 +433,9 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
       return
     }
 
-    // The registry's focus belongs to the main window, so the popup only sets its own responder.
-    if isPopup {
+    // The registry's focus belongs to the main window, so a pane in its own window only sets that
+    // window's responder.
+    if hasOwnWindow {
       guard let window else { return }
       window.makeFirstResponder(hostedView)
       focusPresentation = desiredPresentation
@@ -486,7 +487,7 @@ private struct TerminalHostView: NSViewRepresentable {
   let paneContentID: PaneContentID
   let isFocused: Bool
   let isVisible: Bool
-  let isPopup: Bool
+  let hasOwnWindow: Bool
 
   func makeNSView(context: Context) -> TerminalHostContainerView {
     return TerminalHostContainerView(
@@ -495,7 +496,7 @@ private struct TerminalHostView: NSViewRepresentable {
       paneContentID: paneContentID,
       isFocused: isFocused,
       isVisible: isVisible,
-      isPopup: isPopup
+      hasOwnWindow: hasOwnWindow
     )
   }
 

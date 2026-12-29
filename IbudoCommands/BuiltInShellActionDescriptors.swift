@@ -145,18 +145,18 @@ extension BuiltInActions {
 
   static func panePopupDescriptors(_ popup: PanePopupActionHandlers?) -> [ActionDescriptor] {
     [
-      panePopupDescriptor(
+      ownWindowDescriptor(
         id: "popup.open", title: "Open in Popup",
         unavailable: ActionUnavailable(
           reason: "Select a terminal pane to open in a popup.",
           diagnosticCode: "popup_needs_terminal_pane"),
         canRun: popup?.canOpen, run: popup?.open),
-      panePopupDescriptor(
+      ownWindowDescriptor(
         id: "popup.put_back", title: "Put Back Popup",
         unavailable: ActionUnavailable(
           reason: "No pane is in a popup.", diagnosticCode: "popup_not_open"),
         canRun: popup?.canPutBack, run: popup?.putBack),
-      panePopupDescriptor(
+      ownWindowDescriptor(
         id: "popup.minimise", title: "Minimise or Reopen Popup",
         unavailable: ActionUnavailable(
           reason: "No pane is in a popup.", diagnosticCode: "popup_not_open"),
@@ -164,7 +164,19 @@ extension BuiltInActions {
     ]
   }
 
-  private static func panePopupDescriptor(
+  static func floatingPaneDescriptors(
+    _ floating: FloatingPaneActionHandlers?
+  ) -> [ActionDescriptor] {
+    [
+      ownWindowDescriptor(
+        id: "terminal.new_floating_pane", title: "New Floating Pane",
+        unavailable: ActionUnavailable(
+          reason: "A floating pane is already open.", diagnosticCode: "floating_pane_open"),
+        canRun: floating?.canOpen, run: floating?.open)
+    ]
+  }
+
+  private static func ownWindowDescriptor(
     id: ActionID, title: String, unavailable: ActionUnavailable,
     canRun: (@Sendable () -> Bool)?, run: (@Sendable () -> Void)?
   ) -> ActionDescriptor {

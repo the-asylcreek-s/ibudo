@@ -299,6 +299,7 @@ enum CommandRoutingLaunchBootstrap {
       paneKeyboardFocused: routeContext.paneKeyboardFocused,
       terminalFocused: routeContext.terminalFocused,
       popupFocused: routeContext.popupFocused,
+      floatingPaneFocused: routeContext.floatingPaneFocused,
       actionContext: actionContext
     )
 
@@ -464,6 +465,9 @@ enum CommandRoutingLaunchBootstrap {
     let decision = result.decision
     // Modal default/cancel controls still need AppKit delivery after routing blocks workspace actions.
     if decision == .handled(.modal) { return .appKitPassthrough }
+    if decision == .handled(.floatingPaneClose) {
+      (event.window as? FloatingPanePanel)?.requestClose()
+    }
     if routeContext.commandPaletteOpen, decision == .nativeInputPassthrough {
       recordKeyboardMenuFallbackHandled(event, paletteOwned: true)
       CommandPaletteKeyboardInput.deliver(event)

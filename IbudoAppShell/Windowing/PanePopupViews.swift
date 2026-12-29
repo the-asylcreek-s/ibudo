@@ -64,9 +64,28 @@ public struct PanePopupContent: View {
   }
 
   private func header(_ pane: PaneContentRecord) -> some View {
+    PaneWindowHeader(pane: pane, folder: folder(pane)) {
+      PaneWindowButton(title: "Minimise", systemImage: "minus", action: minimise)
+      PaneWindowButton(
+        title: "Put back and go to it", systemImage: "arrow.up.forward.square",
+        action: putBackAndGo)
+      PaneWindowButton(title: "Put back", systemImage: "xmark", action: putBack)
+    }
+    .contentShape(Rectangle())
+    .gesture(WindowDragGesture())
+    .allowsWindowActivationEvents(true)
+  }
+}
+
+/// The header of a pane in its own window: its icon, title and folder, then the window's buttons.
+struct PaneWindowHeader<Buttons: View>: View {
+  let pane: PaneContentRecord
+  let folder: String?
+  @ViewBuilder let buttons: Buttons
+
+  var body: some View {
     let title = pane.effectiveTitle
-    let folder = folder(pane)
-    return HStack(spacing: 7) {
+    HStack(spacing: 7) {
       Image(systemName: pane.kind.symbolName)
       Text(title)
         .lineLimit(1)
@@ -79,24 +98,17 @@ public struct PanePopupContent: View {
         .foregroundStyle(IbudoTheme.secondaryText)
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
-      PanePopupButton(title: "Minimise", systemImage: "minus", action: minimise)
-      PanePopupButton(
-        title: "Put back and go to it", systemImage: "arrow.up.forward.square",
-        action: putBackAndGo)
-      PanePopupButton(title: "Put back", systemImage: "xmark", action: putBack)
+      buttons
     }
     .font(IbudoTheme.swiftUIFont(size: 11))
     .foregroundStyle(IbudoTheme.primaryText)
     .padding(.leading, 11)
     .padding(.trailing, 6)
     .frame(height: 27)
-    .contentShape(Rectangle())
-    .gesture(WindowDragGesture())
-    .allowsWindowActivationEvents(true)
   }
 }
 
-private struct PanePopupButton: View {
+struct PaneWindowButton: View {
   let title: String
   let systemImage: String
   let action: () -> Void
@@ -178,11 +190,11 @@ public struct PanePopupRowContent: View {
       .allowsHitTesting(false)
       if isHovered {
         HStack(spacing: 0) {
-          PanePopupButton(title: "Open", systemImage: "macwindow", action: open)
-          PanePopupButton(
+          PaneWindowButton(title: "Open", systemImage: "macwindow", action: open)
+          PaneWindowButton(
             title: "Put back and go to it", systemImage: "arrow.up.forward.square",
             action: putBackAndGo)
-          PanePopupButton(title: "Put back", systemImage: "xmark", action: putBack)
+          PaneWindowButton(title: "Put back", systemImage: "xmark", action: putBack)
         }
       }
     }

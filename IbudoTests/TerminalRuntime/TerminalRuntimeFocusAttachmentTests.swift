@@ -75,7 +75,7 @@ final class TerminalRuntimeFocusAttachmentTests: XCTestCase {
     registry.popup.paneID = popped
     let popupWindow = NSWindow()
     popupWindow.contentView = TerminalHostContainerView(
-      registry: registry, paneContentID: popped, isFocused: true, isPopup: true)
+      registry: registry, paneContentID: popped, isFocused: true, hasOwnWindow: true)
 
     XCTAssertIdentical(popupWindow.firstResponder, registry.hostView(for: popped))
     registry.adapterObservedFocusChanged(popped, focused: true)
@@ -93,7 +93,7 @@ final class TerminalRuntimeFocusAttachmentTests: XCTestCase {
     let registry = TerminalRuntimeRegistry(adapter: AttachmentFocusTerminalRuntimeAdapter())
     registry.popup.paneID = "popped"
     let container = TerminalHostContainerView(
-      registry: registry, paneContentID: "popped", isFocused: true, isPopup: true)
+      registry: registry, paneContentID: "popped", isFocused: true, hasOwnWindow: true)
     let popupWindow = NSWindow()
     popupWindow.contentView = container
 

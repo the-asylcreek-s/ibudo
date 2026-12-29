@@ -71,6 +71,8 @@ public final class TerminalRuntimeRegistry {
   internal var pendingFocusIntent: PendingFocusIntent?
   public private(set) weak var mainWindow: NSWindow?
   public let popup = PanePopupMark()
+  /// The floating pane, when it is one of this registry's.
+  public var floatingPaneID: PaneContentID?
   internal var focusRealizedHandler: (@MainActor (PaneContentID, String) -> Void)?
   internal var paneFocusedHandler: (@MainActor (PaneContentID) -> Void)?
   internal var observedFocusHandler: (@MainActor (PaneContentID) -> Void)?
@@ -512,7 +514,13 @@ public final class TerminalRuntimeRegistry {
   }
 
   public func popupHasKeyboard(_ paneContentID: PaneContentID) -> Bool {
-    popup.paneID == paneContentID && hostViews[paneContentID]?.window?.isKeyWindow == true
+    popup.paneID == paneContentID && ownWindowHasKeyboard(paneContentID)
+  }
+
+  /// Whether the pane is the popup's or the floating one, and its window has the keyboard.
+  public func ownWindowHasKeyboard(_ paneContentID: PaneContentID) -> Bool {
+    (popup.paneID == paneContentID || floatingPaneID == paneContentID)
+      && hostViews[paneContentID]?.window?.isKeyWindow == true
   }
 
   /// Set while the popup has the keyboard: what the user opens from there is shown in the app.

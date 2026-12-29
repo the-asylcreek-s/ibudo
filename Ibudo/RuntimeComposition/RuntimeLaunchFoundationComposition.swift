@@ -147,6 +147,7 @@ enum RuntimeLaunchFoundationComposition {
           addServer: { runtimeReference.runtime?.openSettings(addServer: true) },
           editPrograms: { runtimeReference.runtime?.openProgramSettings($0) },
           panePopup: { runtimeReference.runtime?.panePopup },
+          floatingPane: { runtimeReference.runtime?.floatingPane },
           showUsageReport: { context in
             runtimeReference.runtime?.showUsageReport(context: context)
               ?? .unavailable(

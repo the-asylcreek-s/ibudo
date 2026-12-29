@@ -26,6 +26,7 @@ extension WorkspaceTabStore {
     } else {
       tabs.append(record)
     }
+    if floatingTabID != nil { reindexTabs() }
     pruneSessionBookkeeping()
     nextPaneSlotIndex = max(
       nextPaneSlotIndex,
@@ -41,7 +42,12 @@ extension WorkspaceTabStore {
     guard tabs.count > 1, let index = tabs.firstIndex(where: { $0.id == id }) else { return false }
     tabs.remove(at: index)
     reindexTabs()
-    if selectedTabID == id { selectedTabID = tabs[max(index - 1, 0)].id }
+    if selectedTabID == id {
+      // The nearest tab before it, else after it. The floating tab only when it is all there is.
+      let preceding = tabs[..<index].last { $0.id != floatingTabID }
+      selectedTabID =
+        (preceding ?? tabs[index...].first { $0.id != floatingTabID } ?? tabs[0]).id
+    }
     pruneSessionBookkeeping()
     return true
   }

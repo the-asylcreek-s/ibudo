@@ -76,7 +76,8 @@ extension TerminalRuntimeRegistry {
       return
     }
 
-    guard isLive(paneContentID), popup.paneID != paneContentID else {
+    guard isLive(paneContentID), popup.paneID != paneContentID, floatingPaneID != paneContentID
+    else {
       return
     }
 

@@ -23,6 +23,16 @@ public struct PanePopupActionHandlers: Sendable {
   }
 }
 
+public struct FloatingPaneActionHandlers: Sendable {
+  public let canOpen: @Sendable () -> Bool
+  public let open: @Sendable () -> Void
+
+  public init(canOpen: @escaping @Sendable () -> Bool, open: @escaping @Sendable () -> Void) {
+    self.canOpen = canOpen
+    self.open = open
+  }
+}
+
 public struct ShellActionHandlers: Sendable {
   public let addServer: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
   public let setServerEnabledAvailability: ActionAvailabilityEvaluator?
@@ -30,6 +40,7 @@ public struct ShellActionHandlers: Sendable {
   public let openSettings: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
   public let editPrograms: (@Sendable (String?) -> ActionDispatchResult)?
   public let panePopup: PanePopupActionHandlers?
+  public let floatingPane: FloatingPaneActionHandlers?
   public let openCommandPaletteAvailability: ActionAvailabilityEvaluator
   public let openCommandPalette: @Sendable (ActionContextSnapshot) -> ActionDispatchResult
   public let openPaletteScope: (@Sendable (ActionContextSnapshot, PaletteScope) -> ActionDispatchResult)?
@@ -49,11 +60,13 @@ public struct ShellActionHandlers: Sendable {
     setServerEnabledAvailability: ActionAvailabilityEvaluator? = nil,
     setServerEnabled: AsyncActionHandler? = nil,
     editPrograms: (@Sendable (String?) -> ActionDispatchResult)? = nil,
-    panePopup: PanePopupActionHandlers? = nil
+    panePopup: PanePopupActionHandlers? = nil,
+    floatingPane: FloatingPaneActionHandlers? = nil
   ) {
     self.openSettings = openSettings
     self.editPrograms = editPrograms
     self.panePopup = panePopup
+    self.floatingPane = floatingPane
     self.addServer = addServer
     self.setServerEnabledAvailability = setServerEnabledAvailability
     self.setServerEnabled = setServerEnabled

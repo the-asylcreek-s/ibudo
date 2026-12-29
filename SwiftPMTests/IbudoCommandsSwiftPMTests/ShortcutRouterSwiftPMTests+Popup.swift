@@ -29,15 +29,22 @@ extension ShortcutRouterSwiftPMTests {
   }
 
   @Test
-  func popupDoesNotStartTheLeader() throws {
+  func popupAndFloatingPaneDoNotStartTheLeader() throws {
     let router = try leaderRouter()
-    var session = LeaderRoutingSession()
-    let result = router.route(
-      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
-      context: Self.popup, session: &session)
-
-    #expect(result.decision == .terminalPassthrough)
-    #expect(session.pendingState == nil)
+    let route = { (popupFocused: Bool, floatingPaneFocused: Bool) in
+      var session = LeaderRoutingSession()
+      let context = ShortcutRouteContext(
+        activeContexts: [.terminalPane, .workspaceTab, .workspace], terminalFocused: true,
+        popupFocused: popupFocused, floatingPaneFocused: floatingPaneFocused,
+        actionContext: ActionContextSnapshot())
+      return router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false), context: context,
+        session: &session
+      ).decision
+    }
+    #expect(route(false, false) == .handled(.leader))
+    #expect(route(true, false) == .terminalPassthrough)
+    #expect(route(false, true) == .terminalPassthrough)
   }
 
   @Test

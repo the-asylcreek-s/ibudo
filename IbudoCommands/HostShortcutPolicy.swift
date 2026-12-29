@@ -62,6 +62,7 @@ public enum HostShortcutOwner: Equatable, Sendable {
   case composer
   case leader
   case popup
+  case floatingPane
   case standardMacCommand(StandardMacCommand)
 }
 
@@ -102,6 +103,8 @@ extension HostShortcutOwner {
       self = .leader
     case .popup:
       self = .popup
+    case .floatingPane, .floatingPaneClose:
+      self = .floatingPane
     }
   }
 }

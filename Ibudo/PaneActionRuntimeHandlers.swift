@@ -328,7 +328,7 @@ extension PaneActionHandlers {
     { request, context in
       MainActor.assumeIsolated {
         let runtime = runtime.scoped(to: context)
-        switch WorkspaceTabGotoTarget.resolve(request: request, tabs: runtime.store().tabs) {
+        switch WorkspaceTabGotoTarget.resolve(request: request, tabs: runtime.store().visibleTabs) {
         case .success:
           return .available
         case .failure(let unavailable):
@@ -784,7 +784,7 @@ extension PaneActionHandlers {
     }
     if case .success(let tab) = WorkspaceTabGotoTarget.resolve(
       request: request,
-      tabs: runtime.store().tabs
+      tabs: runtime.store().visibleTabs
     ) {
       attributes["workspace_tab.resolved_id"] = .string(tab.id.rawValue)
     }

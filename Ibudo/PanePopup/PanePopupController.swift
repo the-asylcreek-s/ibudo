@@ -9,30 +9,9 @@ import SwiftUI
 /// view moves, so nothing restarts.
 @MainActor
 final class PanePopupController {
-  /// Where the popup's pane lives: this Mac, or one forwarded graph.
-  @MainActor
-  private struct Home {
-    let registry: TerminalRuntimeRegistry
-    let store: WorkspaceStore
-    let bootstrap: TerminalRuntimeBootstrap
-    let layoutChanges: LayoutChangeSignal
-    let graph: ForwardedWorkspaceGraph?
-
-    func contains(_ paneID: PaneContentID) -> Bool {
-      store.workspace(containingPaneContentID: paneID) != nil
-    }
-
-    /// A view that reads the pane here redraws when it changes, also in a workspace not on screen.
-    func record(of paneID: PaneContentID) -> PaneContentRecord? {
-      guard let owner = store.workspace(containingPaneContentID: paneID) else { return nil }
-      _ = owner.tabStore.tabChanges.count
-      return owner.tabStore.tabs.lazy.flatMap(\.paneContents).first { $0.id == paneID }
-    }
-  }
-
   private struct Popup {
     let paneID: PaneContentID
-    let home: Home
+    let home: PaneHome
     let watch: Task<Void, Never>
   }
 
@@ -81,14 +60,14 @@ final class PanePopupController {
   /// `paneID` is a terminal pane of the server on screen.
   func open(_ paneID: PaneContentID) {
     putBack()
-    show(paneID, in: home(of: runtime.remoteServers.activeGraph))
+    show(paneID, in: PaneHome(runtime, graph: runtime.remoteServers.activeGraph))
     panel.makeKey()
   }
 
   func putBack() {
     guard popup != nil else { return }
     end()
-    focusMainWindowPane()
+    runtime.focusMainWindowPane()
   }
 
   func toggleMinimised() {
@@ -115,7 +94,7 @@ final class PanePopupController {
     guard hadKeyboard, NSApp.isActive else { return }
     let window = runtime.terminalRuntimeRegistry.mainWindow
     if window?.isVisible == true { window?.makeKey() }
-    focusMainWindowPane()
+    runtime.focusMainWindowPane()
   }
 
   func reopen() {
@@ -133,12 +112,6 @@ final class PanePopupController {
     screenReads?.cancel()
     row.orderOut(nil)
     row.contentView = nil
-  }
-
-  private func focusMainWindowPane() {
-    // An open palette keeps the keyboard.
-    guard !AppShellRouteContextProvider.isCommandPaletteOpen() else { return }
-    runtime.focusActiveWorkspace(in: runtime.terminalRuntimeRegistry.mainWindow)
   }
 
   private var rowContent: PanePopupRowContent {
@@ -172,28 +145,16 @@ final class PanePopupController {
     guard let popup, let previous = popup.home.graph else { return }
     let graph = runtime.remoteServers.graph(for: previous.serverID)
     guard graph !== previous else { return }
-    guard let graph, home(of: graph).contains(popup.paneID) else { return end() }
+    let home = PaneHome(runtime, graph: graph)
+    guard graph != nil, home.contains(popup.paneID) else { return end() }
     popup.watch.cancel()
     previous.terminalRuntimeRegistry.popup.paneID = nil
-    let home = home(of: graph)
     show(popup.paneID, in: home)
     // The new graph may not view an SSH pane in a workspace it does not show.
     if let pane = home.record(of: popup.paneID) { home.bootstrap.managedSSHRuntime?.prepare(pane) }
   }
 
-  private func home(of graph: ForwardedWorkspaceGraph?) -> Home {
-    guard let graph else {
-      return Home(
-        registry: runtime.terminalRuntimeRegistry, store: runtime.workspaceStore,
-        bootstrap: runtime.terminalRuntimeBootstrap, layoutChanges: runtime.layoutChanges,
-        graph: nil)
-    }
-    return Home(
-      registry: graph.terminalRuntimeRegistry, store: graph.workspaceStore,
-      bootstrap: graph.terminalBootstrap, layoutChanges: graph.layoutChanges, graph: graph)
-  }
-
-  private func show(_ paneID: PaneContentID, in home: Home) {
+  private func show(_ paneID: PaneContentID, in home: PaneHome) {
     home.registry.blur(paneID)
     home.registry.cancelPendingFocus()
     home.registry.popup.putBack = { [weak self] in self?.putBack() }
@@ -223,14 +184,11 @@ final class PanePopupController {
     }
   }
 
-  private func content(in home: Home) -> PanePopupContent {
+  private func content(in home: PaneHome) -> PanePopupContent {
     PanePopupContent(
       pane: { [weak self] in self?.pane },
       folder: { CommandRoutingLaunchBootstrap.ControllerBuilder.paneDetail($0) },
-      terminal: { pane in
-        let terminal = home.bootstrap.popupTerminalView(for: pane)
-        return home.graph?.forwardedPane(hasStrip: false) { terminal } ?? terminal
-      },
+      terminal: { home.terminalView(for: $0) },
       minimise: { [weak self] in self?.minimise() },
       putBack: { [weak self] in self?.putBack() },
       putBackAndGo: { [weak self] in self?.putBackAndGo() })

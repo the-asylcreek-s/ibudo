@@ -229,6 +229,7 @@ extension IbudoRuntime {
     remoteServers.onGraphsChanged = { [weak self, weak notifier] in
       notifier?.withdrawUnreachable()
       self?.panePopup.reconcile()
+      self?.floatingPane.reconcile()
     }
     service.isInFront = { [weak self] in self?.isInFront == true }
     service.isMacOSEnabled = { config().macosEnabled }

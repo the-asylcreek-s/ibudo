@@ -13,6 +13,8 @@ struct PaneCloser {
   enum Target: Equatable, Sendable {
     case pane(PaneContentID, in: WorkspaceTabID)
     case tab(WorkspaceTabID)
+    /// The floating pane: asked about as a pane, closed with its tab.
+    case floating(WorkspaceTabID)
     case workspace(WorkspaceID)
   }
 
@@ -31,11 +33,14 @@ struct PaneCloser {
   var sshScope: @MainActor (Target) -> SSHScope? = { _ in nil }
   let layoutChanges: LayoutChangeSignal
   var presenceWait: Duration = .seconds(3)
+  var isFloating: @MainActor (WorkspaceTabID) -> Bool = { _ in false }
 
   func close(
     pane paneID: PaneContentID, in tabID: WorkspaceTabID, confirmation: ActionDispatchConfirmation
   ) async -> ActionDispatchResult {
-    await run(.pane(paneID, in: tabID), confirmation: confirmation)
+    // The server refuses to close a tab's last pane, and the floating pane is its tab's last.
+    await run(
+      isFloating(tabID) ? .floating(tabID) : .pane(paneID, in: tabID), confirmation: confirmation)
   }
 
   func closeTab(
@@ -92,7 +97,7 @@ struct PaneCloser {
     let scope: ManagedSSHCloseState.Scope
     switch target {
     case .pane(let paneID, _): scope = .pane(paneID)
-    case .tab(let tabID): scope = .tab(tabID)
+    case .tab(let tabID), .floating(let tabID): scope = .tab(tabID)
     case .workspace: scope = .workspace
     }
     ssh.state.begin(scope, covering: ssh.paneIDs, managedPaneIDs: ssh.paneIDs)
@@ -106,7 +111,7 @@ struct PaneCloser {
 
   private static func actionID(for target: Target) -> ActionID {
     switch target {
-    case .pane: return "pane.close"
+    case .pane, .floating: return "pane.close"
     case .tab: return "workspace_tab.close"
     case .workspace: return "workspace.delete"
     }
@@ -152,6 +157,9 @@ struct PaneCloser {
     case .pane(let paneID, _):
       subject = paneID.rawValue
       title = "Close Pane?"
+    case .floating(let tabID):
+      subject = tabID.rawValue
+      title = "Close Pane?"
     case .tab(let tabID): subject = tabID.rawValue
     case .workspace(let workspaceID):
       subject = workspaceID.rawValue
@@ -170,7 +178,7 @@ struct PaneCloser {
       switch target {
       case .pane(let paneID, _):
         try await commands.closePane(paneID: paneID.rawValue, acknowledged: acknowledged)
-      case .tab(let tabID):
+      case .tab(let tabID), .floating(let tabID):
         try await commands.closeTab(tabID: tabID.rawValue, acknowledged: acknowledged)
       case .workspace(let workspaceID):
         try await commands.deleteWorkspace(id: workspaceID.rawValue, acknowledged: acknowledged)
@@ -182,7 +190,7 @@ struct PaneCloser {
   static func sshScope(_ target: Target, in workspaceStore: WorkspaceStore) -> SSHScope? {
     let tabID: WorkspaceTabID
     switch target {
-    case .pane(_, let id), .tab(let id): tabID = id
+    case .pane(_, let id), .tab(let id), .floating(let id): tabID = id
     case .workspace(let workspaceID):
       guard let workspace = workspaceStore.workspaces.first(where: { $0.id == workspaceID })
       else { return nil }
@@ -200,6 +208,10 @@ struct PaneCloser {
       ? nil : SSHScope(paneIDs: Set(ssh), state: workspace.tabStore.managedSSHCloseState)
   }
 
+  static func isFloating(_ tabID: WorkspaceTabID, in workspaceStore: WorkspaceStore) -> Bool {
+    workspaceStore.workspace(containingTabID: tabID)?.tabStore.floatingTabID == tabID
+  }
+
   /// A pane's or tab's presence in one workspace store.
   static func isPresent(_ target: Target, in workspaceStore: WorkspaceStore) -> Bool {
     switch target {
@@ -207,7 +219,7 @@ struct PaneCloser {
       return workspaceStore.workspace(containingTabID: tabID)?.tabStore.tabs
         .first(where: { $0.id == tabID })?.paneContents.contains(where: { $0.id == paneID })
         ?? false
-    case .tab(let tabID):
+    case .tab(let tabID), .floating(let tabID):
       return workspaceStore.workspace(containingTabID: tabID) != nil
     case .workspace(let workspaceID):
       return workspaceStore.workspaces.contains { $0.id == workspaceID }
