@@ -1223,9 +1223,9 @@ below that slot. Both panes must be in the same workspace and in different tabs.
 
 The pane keeps its id, terminal, SSH connection and status. Its row and payload
 take the new `workspaceTabID`; a running shell keeps its `IBUDO_WORKSPACE_TAB_ID`.
-A tab the move empties is deleted with its layout and composer comments, and
-later tabs are renumbered; otherwise its layout closes over the pane. It is all
-one batch. The reply is `{commandId,sequence}` with no `created`. Selection and
+A tab the move empties is deleted with its layout, its composer comments go to
+the target pane's tab as far as they fit there, and later tabs are renumbered;
+otherwise its layout closes over the pane. It is all one batch. The reply is `{commandId,sequence}` with no `created`. Selection and
 focus are never written.
 
 Codes: `invalid_request` (a missing id, an unknown `placement`, the same tab,
@@ -1298,8 +1298,9 @@ program; a focus report alone does not. When that command ends (`D`) with exit
 code 0 while the pane's shell is in the foreground and `closeOnQuit` is true,
 the server hangs up the shell and treats it as an exit with code 0 (see
 "Terminal exit policy"). Otherwise the shell stays. A prompt mark (`A` or `B`)
-with the pane's shell in the foreground after `C` also ends the run, and the
-shell stays: the `D` before it was missed.
+with the pane's shell in the foreground after `C` also ends the run: like a `D`
+if the last one had exit code 0, else the shell stays. A prompt hook can hold the
+foreground while these marks arrive, so the server looks again for 2 s after each.
 
 In a managed SSH terminal only a mark types the command (`B`, or 200 ms after
 `A`), never a timeout, and `input` sent before the connection is `connected` (it

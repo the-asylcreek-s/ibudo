@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -72,6 +73,32 @@ func TestSessionMoveToTabKeepsTheTerminal(t *testing.T) {
 	defer term.mu.Unlock()
 	if s.terminals["p1"] != term || term.exited || s.pendingPrograms["p1"].Command != "run" {
 		t.Fatal("the move touched the pane's terminal")
+	}
+}
+
+// The floating pane's comments go with it when it is docked in another tab.
+func TestSessionMoveToTabKeepsTheEmptiedTabsComments(t *testing.T) {
+	t.Parallel()
+	s := exitServer(t, "", exitSnapshot())
+	var comment composerComment
+	if err := json.Unmarshal([]byte(composerOwnerFixture), &comment); err != nil {
+		t.Fatal(err)
+	}
+	for id, tab := range map[string]string{"theirs": "t2", "moved": "t1"} {
+		comment.ID = id
+		if changed, code := s.host.appendComposerComment(tab, comment); !changed || code != "" {
+			t.Fatal(id, changed, code)
+		}
+	}
+
+	moveToTab(t, s.host, "p1", "a", "sameSlot")
+
+	var ids []string
+	for _, entry := range s.host.composerTabs["t2"].entries {
+		ids = append(ids, entry.id)
+	}
+	if !slices.Equal(ids, []string{"theirs", "moved"}) || s.host.composerTabs["t1"] != nil {
+		t.Fatal(ids, s.host.composerTabs["t1"])
 	}
 }
 

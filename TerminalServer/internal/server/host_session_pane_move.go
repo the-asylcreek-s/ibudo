@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -89,6 +90,9 @@ func paneMoveToTab(ctx context.Context, h *hostServices, tx *sql.Tx, arguments j
 	}
 	if err := writeLayoutEffect(ctx, tx, effect, targetTab.ID, version, layout, now); err != nil {
 		return nil, err
+	}
+	if slices.Contains(effect.deletes, sessionRowKey{sessionTableWorkspaceTabs, sourceTab.ID}) {
+		effect.afterCommit = func() { h.moveComposerCommentsLocked(sourceTab.ID, targetTab.ID) }
 	}
 	return effect, nil
 }
