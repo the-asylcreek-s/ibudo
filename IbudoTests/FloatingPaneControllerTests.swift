@@ -391,17 +391,17 @@ final class FloatingPaneControllerTests: XCTestCase {
       isDisplayed: { [unowned runtime = runtime!] in runtime.showsLocalWorkspace })
     defer { coordinator.stopObservingNotifications() }
     let unread = { coordinator.unreadNotificationCount(for: self.pane) }
-    let cover = { (name: String) in
+    let cover = { (name: String, active: Bool) in
       _ = self.runtime.revealPane(self.pane)
       try await self.waitUntil { unread() == 0 }
       let paneID = try await self.open().0
-      await owner.addNotification(name, terminal: self.pane.rawValue, active: true)
+      await owner.addNotification(name, terminal: self.pane.rawValue, active: active)
       try await self.waitUntil { unread() == 1 }
       return paneID
     }
 
     for place in [FloatingPaneDock.tab, .pane] {
-      let docked = try await cover("docked as \(place)")
+      let docked = try await cover("docked as \(place)", true)
       floating.dock(place)
       try await waitUntil {
         floating.paneID == nil
@@ -411,7 +411,8 @@ final class FloatingPaneControllerTests: XCTestCase {
       XCTAssertEqual(unread(), 1, "\(place)")
     }
 
-    _ = try await cover("closed in the background")
+    // From a tmux pane that is not its window's active one, which only focusing the pane reads.
+    _ = try await cover("closed in the background", false)
     isActive = false
     floating.close()
     try await waitUntil { floating.paneID == nil && registry.focusedPaneID == pane }
@@ -419,7 +420,10 @@ final class FloatingPaneControllerTests: XCTestCase {
     XCTAssertEqual(unread(), 1)
 
     isActive = true
-    _ = try await cover("closed in front")
+    NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+    try await waitUntil { unread() == 0 }
+
+    _ = try await cover("closed in front", true)
     floating.close()
     try await waitUntil { unread() == 0 }
   }

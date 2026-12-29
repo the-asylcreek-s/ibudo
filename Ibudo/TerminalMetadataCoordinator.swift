@@ -28,6 +28,8 @@ final class TerminalMetadataCoordinator {
   private var acknowledgingNotifications: Set<String> = []
   private var failedNotificationAcknowledgements: Set<String> = []
   private var retryNotificationRows: (() -> Void)?
+  /// Focused with the app in the background, so the user sees it once the app comes forward.
+  private var paneFocusedInBackground: PaneContentID?
   private var notificationObservation: Task<Void, Never>?
   private var progressStates: [PaneContentID: TerminalMetadataProgressState] = [:]
   private let paneStatusStore: PaneStatusStore
@@ -414,6 +416,7 @@ final class TerminalMetadataCoordinator {
     statusAcknowledger = StatusAcknowledger(service: service, isDisplayed: isDisplayed)
     terminalRuntimeRegistry.bindPaneFocusedHandler { [weak self] paneID in
       guard isDisplayed(), let self else { return }
+      paneFocusedInBackground = isAppActive() ? nil : paneID
       if isAppActive(), let notification = unreadNotifications[paneID] {
         acknowledge(notification, using: service)
       }
@@ -427,6 +430,12 @@ final class TerminalMetadataCoordinator {
       notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated {
           guard let self else { return }
+          if isDisplayed(), self.isAppActive(), let paneID = self.paneFocusedInBackground {
+            self.paneFocusedInBackground = nil
+            if self.isFocusedAndVisible(paneID), let notification = self.unreadNotifications[paneID] {
+              self.acknowledge(notification, using: service)
+            }
+          }
           self.acknowledgeSeenProgramStatus(of: self.programStatusPanes.keys)
           self.retryPendingNotifications()
         }
