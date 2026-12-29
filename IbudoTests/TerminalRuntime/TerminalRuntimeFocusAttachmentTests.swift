@@ -314,10 +314,19 @@ final class TerminalRuntimeFocusAttachmentTests: XCTestCase {
 
 @MainActor
 final class AttachmentFocusTerminalRuntimeAdapter: TerminalRuntimeAdapter,
-  TerminalFocusRealizingAdapter, TerminalRenderingVisibilityAdapter, TerminalScreenReadingAdapter
+  TerminalFocusRealizingAdapter, TerminalRenderingVisibilityAdapter, TerminalScreenReadingAdapter,
+  TerminalKeyInputDeliveringAdapter
 {
   private(set) var renderingVisible: [PaneContentID: Bool] = [:]
   private(set) var screenRequests = 0
+  private(set) var sentKeys: [PaneContentID: [String]] = [:]
+
+  func sendKey(_ key: InputKeyStroke, to paneContentID: PaneContentID)
+    -> TerminalKeyDeliveryResult
+  {
+    sentKeys[paneContentID, default: []].append(key.normalized)
+    return .delivered(paneContentID)
+  }
 
   func setRenderingVisible(_ visible: Bool, for paneContentID: PaneContentID) {
     renderingVisible[paneContentID] = visible

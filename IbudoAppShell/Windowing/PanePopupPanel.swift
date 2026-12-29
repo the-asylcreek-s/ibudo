@@ -1,9 +1,17 @@
 import AppKit
+import IbudoCore
 import SwiftUI
+
+/// A window with one terminal pane of its own.
+public protocol PaneWindow: NSPanel {
+  /// Types a key into the pane, for a keybinding that sends another key.
+  var sendKey: (InputKeyStroke) -> Void { get }
+}
 
 /// The popup window. It takes the keyboard without bringing the app forward and is never the main
 /// window. Minimised, it is a second one of these, a row that never takes the keyboard.
-public final class PanePopupPanel: NSPanel {
+public final class PanePopupPanel: NSPanel, PaneWindow {
+  public var sendKey: (InputKeyStroke) -> Void = { _ in }
   private let isRow: Bool
 
   public init(contentRect: NSRect, isRow: Bool = false) {

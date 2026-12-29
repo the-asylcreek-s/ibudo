@@ -492,6 +492,15 @@ enum CommandRoutingLaunchBootstrap {
       return decision
     }
 
+    // The action sends to the server on screen, and this window's pane can be another server's.
+    if request.id == "input.send_key", let window = event.window as? PaneWindow {
+      if case .string(let key)? = request.payload["key"], let key = InputKeyStroke(key) {
+        window.sendKey(key)
+      }
+      recordKeyboardMenuFallbackHandled(event)
+      return decision
+    }
+
     dispatchRoutedAction(
       request,
       context: context,

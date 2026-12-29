@@ -314,6 +314,9 @@ public struct ShortcutRouter: Sendable {
     guard let binding = map.binding(for: event.shortcut, in: Self.paneWindowContexts) else {
       return .terminalPassthrough
     }
+    if binding.request.id == "input.send_key" {
+      return .dispatch(binding.request, context.actionContext)
+    }
     if context.floatingPaneFocused {
       if binding.request.id == "pane.close" {
         return .handled(.floatingPaneClose)

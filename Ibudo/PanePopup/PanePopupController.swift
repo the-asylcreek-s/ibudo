@@ -27,6 +27,10 @@ final class PanePopupController {
     // A saved frame replaces the bottom right corner above.
     panel.setFrameUsingName("PanePopup")
     panel.setFrameAutosaveName("PanePopup")
+    panel.sendKey = { [weak self] key in
+      guard let popup = self?.popup else { return }
+      _ = popup.home.registry.sendKey(key, to: popup.paneID)
+    }
     return panel
   }()
 

@@ -229,6 +229,7 @@ final class FloatingPaneController {
     let panel = self.panel ?? FloatingPanePanel()
     self.panel = panel
     panel.requestClose = { [weak self] in self?.close() }
+    panel.sendKey = { _ = home.registry.sendKey($0, to: paneID) }
     if panel.parent == nil, let window = runtime.terminalRuntimeRegistry.mainWindow {
       panel.cover(window)
     }

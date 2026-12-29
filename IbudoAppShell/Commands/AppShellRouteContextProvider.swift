@@ -116,7 +116,7 @@ public enum AppShellRouteContextProvider {
   public static func freshRouteContext(for event: NSEvent) -> ShortcutRouteContext {
     let window = event.window
     // Ahead of the focus coordinator, which describes the main window's focus.
-    if let window, window is PanePopupPanel || window is FloatingPanePanel {
+    if let window, window is PaneWindow {
       var actionContext = currentActionContext()
       actionContext.focusedWindowID = String(window.windowNumber)
       return ShortcutRouteContext(

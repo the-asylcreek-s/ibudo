@@ -1,10 +1,12 @@
 import AppKit
+import IbudoCore
 import SwiftUI
 
 /// The floating pane's window: a see-through child of the main window with exactly its frame, which
 /// dims it and draws the card in the centre. Being on top with the keyboard, it keeps the mouse,
 /// drags and keys away from what is behind.
-public final class FloatingPanePanel: NSPanel {
+public final class FloatingPanePanel: NSPanel, PaneWindow {
+  public var sendKey: (InputKeyStroke) -> Void = { _ in }
   /// Closes the floating pane, for the close keybinding pressed in this window.
   public var requestClose: () -> Void = {}
   private var observers: [NSObjectProtocol] = []

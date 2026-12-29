@@ -48,4 +48,27 @@ extension ShortcutRouterSwiftPMTests {
         == .dispatch(
           ActionRequest(id: "terminal.dock_floating_pane"), Self.floatingPane.actionContext))
   }
+
+  @Test(arguments: ["cmd-k", "ctrl-g"])
+  func aKeyMappedToAnotherKeyIsSentFromTheFloatingPaneAndThePopup(shortcut: String) throws {
+    let request = ActionRequest(id: "input.send_key", payload: ["key": .string("alt-z")])
+    let router = ShortcutRouter(
+      map: EffectiveShortcutMap.build(
+        keymap: IbudoKeymap(bindings: [
+          KeymapBinding(
+            context: .terminalPane, shortcut: Shortcut(shortcut),
+            value: .action(request.id, payload: request.payload))
+        ]),
+        registry: try ActionRegistry.builtIns()
+      ).map)
+    for popupFocused in [false, true] {
+      let context = ShortcutRouteContext(
+        activeContexts: [], terminalFocused: true, popupFocused: popupFocused,
+        floatingPaneFocused: !popupFocused, actionContext: ActionContextSnapshot())
+      #expect(
+        router.route(
+          ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false), context: context)
+          == .dispatch(request, context.actionContext))
+    }
+  }
 }

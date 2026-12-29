@@ -14,6 +14,7 @@ final class FloatingPaneControllerTests: XCTestCase {
   private var server: PaneCreateServer!
   private var pane: PaneContentID!
   private var mainWindow: NSWindow!
+  private var adapter: AttachmentFocusTerminalRuntimeAdapter!
 
   private var registry: TerminalRuntimeRegistry { runtime.terminalRuntimeRegistry }
   private var floating: FloatingPaneController { runtime.floatingPane }
@@ -21,13 +22,19 @@ final class FloatingPaneControllerTests: XCTestCase {
 
   override func setUp() async throws {
     let adapter = AttachmentFocusTerminalRuntimeAdapter()
+    self.adapter = adapter
+    let keymap = IbudoKeymap(bindings: [
+      KeymapBinding(
+        context: .terminalPane, shortcut: Shortcut("cmd-k"),
+        value: .action("input.send_key", payload: ["key": .string("option-z")]))
+    ])
     var config = IbudoConfig.defaults
     config.terminal.programs = [
       TerminalProgram(id: "top", name: "Top", command: "top", openIn: .floating)
     ]
     runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: ConfigurationBootstrapResult(
-        config: config, keymap: .defaults,
+        config: config, keymap: keymap,
         paths: ConfigurationPaths(
           configURL: URL(fileURLWithPath: "/dev/null"),
           keymapURL: URL(fileURLWithPath: "/dev/null")),
@@ -50,6 +57,7 @@ final class FloatingPaneControllerTests: XCTestCase {
   }
 
   override func tearDown() async throws {
+    runtime.panePopup.putBack()
     floating.panel?.dismiss()
     mainWindow.close()
     AppShellRouteContextProvider.focusTransitionCoordinator = nil
@@ -110,6 +118,28 @@ final class FloatingPaneControllerTests: XCTestCase {
     XCTAssertNil(registry.floatingPaneID)
     XCTAssertNil(tabs.floatingTabID)
     try await waitUntil { mainWindow.firstResponder === below }
+  }
+
+  func testAKeyMappedToAnotherKeyReachesThePaneOfItsOwnWindowOnce() async throws {
+    let (paneID, _) = try await open()
+    runtime.panePopup.open(pane)
+
+    for panel in [try XCTUnwrap(floating.panel), runtime.panePopup.panel] {
+      let event = try XCTUnwrap(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 1,
+          windowNumber: panel.windowNumber, context: nil, characters: "k",
+          charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40))
+      // AppKit can offer the same event twice.
+      for _ in 0..<2 {
+        CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+          event: event, keyEvent: try XCTUnwrap(ShortcutEventAdapter.keyEvent(from: event)),
+          runtime: runtime.commandRoutingRuntime,
+          routeContext: AppShellRouteContextProvider.freshRouteContext(for: event))
+      }
+    }
+
+    XCTAssertEqual(adapter.sentKeys, [paneID: ["option-z"], pane: ["option-z"]])
   }
 
   func testAPaneThatArrivesInTheFloatingTabIsMovedAndShownBehindIt() async throws {
