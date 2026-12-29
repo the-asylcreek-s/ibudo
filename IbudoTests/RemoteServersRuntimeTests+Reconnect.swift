@@ -270,6 +270,7 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
     await fixture.remote.resumeStage()
     try await forceBackgroundRefresh(on: fixture.remote)
 
+    try await waitUntil { bell.items.contains { $0.app == "Couldn't stash changes" } }
     let stashes = await fixture.remote.stashAttempts
     XCTAssertEqual(stashes, 0)
     let told = bell.items.filter { $0.app?.localizedCaseInsensitiveContains("stash") == true }
