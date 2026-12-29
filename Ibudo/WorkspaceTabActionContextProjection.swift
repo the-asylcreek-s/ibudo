@@ -375,6 +375,7 @@ public final class WorkspaceTabActionContextProjection {
   @ObservationIgnored var paneOwnerServerID: String?
   /// Sends the dividers the user moves; set once the runtime exists.
   @ObservationIgnored var arrangement: PaneArrangement?
+  @ObservationIgnored var openInPopup: @MainActor (PaneContentID) -> Void = { _ in }
   private let selectedTabStore: @MainActor () -> WorkspaceTabStore
   private let tabStoreForTab: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?
   private let selectedWorkspaceContext: @MainActor () -> WorkspaceActionContext?
@@ -671,6 +672,7 @@ public final class WorkspaceTabActionContextProjection {
       managedSSHCloseState: workspaceTabStore.managedSSHCloseState
     )
     surface.paneOwnerServerID = { [weak self] in self?.paneOwnerServerID }
+    surface.openInPopup = { [weak self] in self?.openInPopup($0) }
     surface.setDividerRatio = { [weak self] branch, ratio in
       await self?.arrangement?.setRatio(tab: tabID, branch: branch, ratio: ratio) ?? false
     }

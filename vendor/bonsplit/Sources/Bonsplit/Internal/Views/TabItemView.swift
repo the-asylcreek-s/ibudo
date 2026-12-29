@@ -521,6 +521,9 @@ struct TabItemView: View {
     if contextMenuState.hasSplits {
       addItem(contextMenuState.isZoomed ? "Restore Pane" : "Maximize Pane", action: .toggleZoom)
     }
+    if contextMenuState.isTerminal {
+      addItem("Open in Popup", action: .openInPopup)
+    }
     return menu
   }
 

@@ -774,6 +774,9 @@ final class IbudoAppLaunch {
       [weak initializedRuntime] in
       initializedRuntime
     }
+    workspaceTabActionContextProjection?.openInPopup = { [weak initializedRuntime] in
+      initializedRuntime?.panePopup.open($0)
+    }
     initializedRuntime.remoteServers.localServerID = ownerService?.serverID
     workspaceTabActionContextProjection?.refresh()
     initializedRuntime.installImagePaste(

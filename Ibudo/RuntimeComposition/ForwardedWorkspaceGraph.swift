@@ -29,6 +29,7 @@ final class ForwardedWorkspaceGraph {
 
   var ownsDisplayedGit: @MainActor () -> Bool = { false }
   var floatingPane: @MainActor () -> FloatingPaneController? = { nil }
+  var panePopup: @MainActor () -> PanePopupController? = { nil }
   weak var commandPaletteController: CommandPaletteController?
   private(set) var git: ForwardedGitRuntime?
 
@@ -685,6 +686,7 @@ final class ForwardedWorkspaceGraph {
       layoutLifecycleRecorder: lifecycle, paneContentRenderer: renderer,
       managedSSHCloseState: store.managedSSHCloseState)
     surface.paneOwnerServerID = { [serverID] in serverID }
+    surface.openInPopup = { [weak self] in self?.panePopup()?.open($0) }
     surface.setDividerRatio = { [weak self] branch, ratio in
       let arrangement = PaneArrangement(
         commands: { self?.sessionWriter.sessionCommands },

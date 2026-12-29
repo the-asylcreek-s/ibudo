@@ -179,6 +179,11 @@ extension AppShellBonsplitLayoutAdapterTests {
       ])
     XCTAssertEqual(
       recorder.requests.map { $0.payload["pane_id"] }, Array(repeating: .string("pane-1"), count: 5))
+
+    var popups: [PaneContentID] = []
+    surface.openInPopup = { popups.append($0) }
+    surface.controller.requestTabContextAction(.openInPopup, for: tabID, inPane: paneID)
+    XCTAssertEqual(popups, ["pane-1"])
   }
 
   func testPaneReferenceIsScopedToTheOwningServer() {

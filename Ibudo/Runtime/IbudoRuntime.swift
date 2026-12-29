@@ -56,6 +56,7 @@ final class IbudoRuntime {
       remoteServers.prepareUploadPicker = oldValue.prepareUploadPicker
       remoteServers.bindPalette = oldValue.bindPalette
       remoteServers.floatingPane = oldValue.floatingPane
+      remoteServers.panePopup = oldValue.panePopup
     }
   }
   var ordinaryTerminalTools: ForwardedToolsRuntime?
@@ -515,6 +516,7 @@ final class IbudoRuntime {
       graph.bindPalette(to: controller)
     }
     remoteServers.floatingPane = { [weak self] in self?.floatingPane }
+    remoteServers.panePopup = { [weak self] in self?.panePopup }
     remoteServers.onLocalWorkspaceDisplayChanged = { [weak self] _ in
       self?.observeOwnerComposerTabs()
     }
