@@ -203,7 +203,7 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile
 		closeLink()
 		return nil, failure
 	}
-	f, err := startFront(socket, sshSocket)
+	f, err := startFront(socket, dialUnix(sshSocket))
 	if err != nil {
 		closeLink()
 		return nil, Failure{"ssh_failed", "connect"}
@@ -230,7 +230,7 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile
 func probeLink(ctx context.Context, socket string, stderr *remoteSSHOutput, received *atomic.Uint64, pinned Probe) (Probe, string) {
 	before := received.Load()
 	stderr.reset()
-	info, code := probeRemoteServer(ctx, socket)
+	info, code := probeRemoteServer(ctx, dialUnix(socket))
 	switch code {
 	case "", remoteViewerVersionLower, remoteServerVersionLower:
 	case remoteProbeUnavailable, remoteProbeTimedOut:
@@ -260,7 +260,7 @@ func keepBulk(ctx context.Context, f *front, executable string, args []string, s
 		cancel()
 		works := failure.Code == "" && info.InstallationID == first.InstallationID && info.Epoch == first.Epoch
 		if works {
-			f.useBulk(socket, process.done)
+			f.useBulk(dialUnix(socket), process.done)
 		}
 		process.stop()
 		if !works {
@@ -293,7 +293,7 @@ func waitForRemoteSSH(ctx context.Context, socket string, process *remoteSSHProc
 				return fail("ssh_failed")
 			}
 			phase = "checkVersion"
-			info, code := probeRemoteServer(ctx, socket)
+			info, code := probeRemoteServer(ctx, dialUnix(socket))
 			switch code {
 			case "":
 				select {

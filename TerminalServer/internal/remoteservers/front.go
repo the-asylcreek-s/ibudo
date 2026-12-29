@@ -21,16 +21,21 @@ const (
 	helloLine         = `{"op":"hello"}` + "\n"
 )
 
-type forwardChannel struct {
-	*net.UnixConn
-	reader *bufio.Reader
-	hello  []byte // the reply this channel received, on greeted channels
+// channelConn is one connection to the other server, however it gets there.
+type channelConn interface {
+	net.Conn
+	CloseWrite() error
+	// Idle reports, without waiting, that the other server has neither closed the
+	// connection nor sent anything.
+	Idle() bool
 }
 
-// idle reports, without waiting, that the other server has neither closed the
-// channel nor sent anything. A read deadline cannot tell: one in the past times
-// out before looking at the socket.
-func (c *forwardChannel) idle() bool {
+type dialFunc func(context.Context) (channelConn, error)
+
+type unixChannel struct{ *net.UnixConn }
+
+// A read deadline cannot answer this: one in the past times out before looking at the socket.
+func (c unixChannel) Idle() bool {
 	raw, err := c.SyscallConn()
 	if err != nil {
 		return false
@@ -40,15 +45,33 @@ func (c *forwardChannel) idle() bool {
 		_, _, peek = syscall.Recvfrom(int(fd), make([]byte, 1), syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
 		return true
 	})
-	return err == nil && errors.Is(peek, syscall.EAGAIN) && c.reader.Buffered() == 0
+	return err == nil && errors.Is(peek, syscall.EAGAIN)
 }
+
+func dialUnix(socket string) dialFunc {
+	return func(ctx context.Context) (channelConn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		if err != nil {
+			return nil, err
+		}
+		return unixChannel{conn.(*net.UnixConn)}, nil
+	}
+}
+
+type forwardChannel struct {
+	channelConn
+	reader *bufio.Reader
+	hello  []byte // the reply this channel received, on greeted channels
+}
+
+func (c *forwardChannel) idle() bool { return c.Idle() && c.reader.Buffered() == 0 }
 
 // channelPool opens channels ahead of time, so a stream does not wait a round trip
 // for one. It keeps two kinds because the other server refuses "service" after a
 // "hello", while a stream that starts with "hello" can save that round trip too.
 type channelPool struct {
 	ctx            context.Context
-	socket         string
+	dial           dialFunc
 	fresh, greeted chan *forwardChannel
 	received       atomic.Uint64 // bytes from the other server, for the health check
 }
@@ -65,8 +88,8 @@ func (r countedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func newChannelPool(ctx context.Context, workers *sync.WaitGroup, socket string) *channelPool {
-	pool := &channelPool{ctx: ctx, socket: socket, fresh: make(chan *forwardChannel), greeted: make(chan *forwardChannel)}
+func newChannelPool(ctx context.Context, workers *sync.WaitGroup, dial dialFunc) *channelPool {
+	pool := &channelPool{ctx: ctx, dial: dial, fresh: make(chan *forwardChannel), greeted: make(chan *forwardChannel)}
 	for range readyChannels {
 		workers.Go(func() { pool.fill(pool.fresh, false) })
 		workers.Go(func() { pool.fill(pool.greeted, true) })
@@ -75,11 +98,11 @@ func newChannelPool(ctx context.Context, workers *sync.WaitGroup, socket string)
 }
 
 func (p *channelPool) open(greet bool) (*forwardChannel, error) {
-	conn, err := (&net.Dialer{}).DialContext(p.ctx, "unix", p.socket)
+	conn, err := p.dial(p.ctx)
 	if err != nil {
 		return nil, err
 	}
-	channel := &forwardChannel{UnixConn: conn.(*net.UnixConn), reader: bufio.NewReader(countedReader{conn, &p.received})}
+	channel := &forwardChannel{channelConn: conn, reader: bufio.NewReader(countedReader{conn, &p.received})}
 	if !greet {
 		return channel, nil
 	}
@@ -142,8 +165,8 @@ type front struct {
 	workers  sync.WaitGroup
 }
 
-// startFront serves socket from channels on the ssh forward at sshSocket.
-func startFront(socket, sshSocket string) (*front, error) {
+// startFront serves socket from channels that dial opens to the other server.
+func startFront(socket string, dial dialFunc) (*front, error) {
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		return nil, err
@@ -154,7 +177,7 @@ func startFront(socket, sshSocket string) (*front, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &front{listener: listener, cancel: cancel}
-	f.typing = newChannelPool(ctx, &f.workers, sshSocket)
+	f.typing = newChannelPool(ctx, &f.workers, dial)
 	f.workers.Go(func() {
 		for {
 			conn, err := listener.Accept()
@@ -173,12 +196,12 @@ func (f *front) stop() {
 	f.workers.Wait()
 }
 
-// useBulk sends large transfers over the forward at socket until its ssh exits
-// or the front stops.
-func (f *front) useBulk(socket string, exited <-chan struct{}) {
+// useBulk sends large transfers over the second ssh forward, which dial reaches,
+// until its ssh exits or the front stops.
+func (f *front) useBulk(dial dialFunc, exited <-chan struct{}) {
 	ctx, cancel := context.WithCancel(f.typing.ctx)
 	var workers sync.WaitGroup
-	f.bulk.Store(newChannelPool(ctx, &workers, socket))
+	f.bulk.Store(newChannelPool(ctx, &workers, dial))
 	select {
 	case <-exited:
 	case <-ctx.Done():

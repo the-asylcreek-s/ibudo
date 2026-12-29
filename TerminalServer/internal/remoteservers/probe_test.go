@@ -75,7 +75,7 @@ func TestRemoteServerProbe(t *testing.T) {
 			t.Cleanup(func() { _ = os.RemoveAll(dir) })
 			socket := filepath.Join(dir, "s")
 			serveFakeRemoteProbe(t, socket, func() remoteProbeFrames { return fixture.frames })
-			probe, code := probeRemoteServer(t.Context(), socket)
+			probe, code := probeRemoteServer(t.Context(), dialUnix(socket))
 			if code != fixture.code {
 				t.Fatalf("probe code = %q, want %q", code, fixture.code)
 			}
@@ -175,7 +175,7 @@ func TestRemoteServerProbeProtocolRange(t *testing.T) {
 			t.Cleanup(func() { _ = os.RemoveAll(dir) })
 			socket := filepath.Join(dir, "s")
 			serveFakeRemoteProbe(t, socket, func() remoteProbeFrames { return frames })
-			probe, code := probeRemoteServer(t.Context(), socket)
+			probe, code := probeRemoteServer(t.Context(), dialUnix(socket))
 			if code != fixture.code {
 				t.Fatalf("probe code = %q, want %q", code, fixture.code)
 			}

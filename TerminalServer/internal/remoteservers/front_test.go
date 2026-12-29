@@ -67,7 +67,7 @@ func runTestFront(t *testing.T, hello func(id int) string, serve testChannelHand
 	listener, dir := frontTestListener(t)
 	serveTestForward(t, listener, hello, serve)
 	socket := filepath.Join(dir, "s")
-	front, err := startFront(socket, listener.Addr().String())
+	front, err := startFront(socket, dialUnix(listener.Addr().String()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func addTestBulk(t *testing.T, front *front, hello func(id int) string, serve te
 	serveTestForward(t, listener, hello, serve)
 	exited := make(chan struct{})
 	var using sync.WaitGroup
-	using.Go(func() { front.useBulk(listener.Addr().String(), exited) })
+	using.Go(func() { front.useBulk(dialUnix(listener.Addr().String()), exited) })
 	end := sync.OnceFunc(func() {
 		close(exited)
 		using.Wait()
@@ -328,7 +328,7 @@ func TestFrontSharesStreamsBetweenTwoForwards(t *testing.T) {
 	end()
 
 	// Its ssh stopped listening before the front noticed that it ended.
-	front.bulk.Store(&channelPool{ctx: t.Context(), socket: socket + "-gone"})
+	front.bulk.Store(&channelPool{ctx: t.Context(), dial: dialUnix(socket + "-gone")})
 	expect(false, transfer, "typing")
 	expect(true, relay, "typing")
 }
@@ -376,7 +376,7 @@ func TestFrontCountsWhatTheFirstForwardReceives(t *testing.T) {
 func TestChannelPoolSkipsUnusableReadyChannels(t *testing.T) {
 	t.Parallel()
 	listener, _ := frontTestListener(t)
-	pool := &channelPool{ctx: context.Background(), socket: listener.Addr().String(), fresh: make(chan *forwardChannel, 1)}
+	pool := &channelPool{ctx: context.Background(), dial: dialUnix(listener.Addr().String()), fresh: make(chan *forwardChannel, 1)}
 	for _, fixture := range []struct {
 		name   string
 		server func(net.Conn)
