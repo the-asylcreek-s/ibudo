@@ -38,7 +38,7 @@ struct PaneCloser {
   func close(
     pane paneID: PaneContentID, in tabID: WorkspaceTabID, confirmation: ActionDispatchConfirmation
   ) async -> ActionDispatchResult {
-    // The server refuses to close a tab's last pane, and the floating pane is its tab's last.
+    // The server refuses to close a tab's last pane, and a floating pane alone in its tab is that.
     await run(
       isFloating(tabID) ? .floating(tabID) : .pane(paneID, in: tabID), confirmation: confirmation)
   }
@@ -208,8 +208,12 @@ struct PaneCloser {
       ? nil : SSHScope(paneIDs: Set(ssh), state: workspace.tabStore.managedSSHCloseState)
   }
 
+  /// Whether closing a pane of the tab has to close the floating tab.
   static func isFloating(_ tabID: WorkspaceTabID, in workspaceStore: WorkspaceStore) -> Bool {
-    workspaceStore.workspace(containingTabID: tabID)?.tabStore.floatingTabID == tabID
+    guard let tabs = workspaceStore.workspace(containingTabID: tabID)?.tabStore,
+      tabs.floatingTabID == tabID
+    else { return false }
+    return tabs.tabs.first { $0.id == tabID }?.paneContents.count == 1
   }
 
   /// A pane's or tab's presence in one workspace store.

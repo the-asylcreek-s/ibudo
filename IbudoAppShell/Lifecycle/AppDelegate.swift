@@ -201,6 +201,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     guard
       let window = windows.first(where: {
         ($0.canBecomeMain || $0.canBecomeKey) && !($0 is PanePopupPanel)
+          && !($0 is FloatingPanePanel)
       })
     else {
       return false

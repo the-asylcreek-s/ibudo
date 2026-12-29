@@ -68,6 +68,8 @@ final class FloatingPaneController {
         let paneID = tabs.tabs.first(where: { $0.id == tabID })?.paneContents.first?.id
       else {
         tabs.floatingTabID = nil
+        // The palette leaves the keyboard to the floating pane, so nothing has it now.
+        runtime.focusMainWindowPane()
         if case .unavailable(let refusal) = result {
           GestureFailurePresenter.report(refusal.diagnosticCode)
         }
@@ -167,7 +169,11 @@ final class FloatingPaneController {
       while !Task.isCancelled {
         guard await home.layoutChanges.wait(timeout: .seconds(3600), until: { step() != handled })
         else { continue }
-        handled = step()
+        var next = step()
+        // After a failed move out, what is left without the floating pane is that pane, not a new
+        // shell, so the tab stays.
+        if case .moveOut = handled, next == .replaced { next = .becomesOrdinary }
+        handled = next
         await self?.apply(handled)
       }
     }
@@ -198,9 +204,12 @@ final class FloatingPaneController {
         let target = behind.focusState.selectedPaneContentID ?? behind.paneContents.first?.id
       else { return }
       for paneID in paneIDs {
-        await GestureFailurePresenter.reporting("The pane could not be moved out.") {
+        do {
           try await commands(of: floating.home)?.movePaneToTab(
             paneID: paneID.rawValue, targetPaneID: target.rawValue)
+        } catch {
+          GestureFailurePresenter.report(error, "The pane could not be moved out.")
+          continue
         }
         let arrived = await floating.home.layoutChanges.wait(timeout: .seconds(3)) {
           tabs.tabs.contains { tab in

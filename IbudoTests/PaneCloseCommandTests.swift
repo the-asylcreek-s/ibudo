@@ -281,13 +281,16 @@ final class PaneCloseCommandTests: XCTestCase {
   func testPaneCloseActionSendsOneCommandAndLeavesTheStoreAlone() async throws {
     let fixture = try splitFixture()
     let store = fixture.runtime.workspaceTabStore
+    // A pane beside the floating one closes on its own, not with the floating tab.
+    store.floatingTabID = fixture.tabID
     let before = store.tabs
     let recorder = Recorder()
     // The server's batch has not arrived: the row stays, so the action reports the missing removal.
     let closer = PaneCloser(
       sender: { { target, acknowledged in recorder.sent.append(Sent(target: target, acknowledged: acknowledged)) } },
       isPresent: { PaneCloser.isPresent($0, in: fixture.runtime.workspaceStore) },
-      layoutChanges: LayoutChangeSignal(), presenceWait: .milliseconds(30))
+      layoutChanges: LayoutChangeSignal(), presenceWait: .milliseconds(30),
+      isFloating: { PaneCloser.isFloating($0, in: fixture.runtime.workspaceStore) })
     let dispatcher = try dispatcher(fixture, closer: closer)
 
     _ = try await dispatcher.dispatchAsync(

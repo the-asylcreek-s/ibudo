@@ -114,6 +114,32 @@ final class FloatingPaneControllerTests: XCTestCase {
     XCTAssertEqual(floating.paneID, paneID)
   }
 
+  func testAFailedOpenGivesTheKeyboardBack() async throws {
+    server.refusal = "source_pane_not_found"
+    mainWindow.makeFirstResponder(nil)
+    guard case .succeeded = dispatch() else { return XCTFail("New Floating Pane failed") }
+
+    try await waitUntil { mainWindow.firstResponder === registry.hostView(for: pane) }
+    XCTAssertNil(tabs.floatingTabID)
+    XCTAssertNil(floating.paneID)
+  }
+
+  func testAPaneThatCouldNotBeMovedOutKeepsTheTab() async throws {
+    let (paneID, tabID) = try await open()
+    server.refusal = "slot_not_found"
+    _ = tabs.createLocalTerminalPane(in: tabID, paneID: "beside")
+    runtime.layoutChanges.fire()
+    try await waitUntil { server.moves.count == 1 }
+    server.refusal = nil
+
+    _ = tabs.closePaneContent(paneID, in: tabID)
+    runtime.layoutChanges.fire()
+    try await waitUntil { floating.paneID == nil }
+
+    XCTAssertEqual(server.closedTabs, [])
+    XCTAssertEqual(tabs.visibleTabs.map(\.id).last, tabID)
+  }
+
   func testAReplacedShellClosesTheTab() async throws {
     let (paneID, tabID) = try await open()
 

@@ -225,6 +225,7 @@ final class PaneCreateServer {
   /// Records the move and puts a new pane with the same id in the target's tab.
   private func answerMoveToTab(_ arguments: [String: String], id: String, commandID: String) {
     moves.append(arguments)
+    if let refusal { return deliver(refused(refusal), id: id) }
     let paneID = PaneContentID(arguments["paneID"] ?? "")
     if let tabs = store()?.workspace(containingPaneContentID: paneID)?.tabStore,
       let tab = tabs.tabs.first(where: { $0.paneContents.contains { $0.id == paneID } })
