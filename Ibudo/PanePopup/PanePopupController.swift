@@ -27,7 +27,8 @@ final class PanePopupController {
   }
 
   var openablePaneID: PaneContentID? {
-    guard let pane = runtime.activeActionContext(focusedWindowID: "main-window").selectedPane,
+    guard let tab = runtime.displayedWorkspaceStore?.selectedTabStore.selectedTab,
+      let pane = tab.paneContents.first(where: { $0.id == tab.focusState.selectedPaneContentID }),
       pane.kind.isTerminalLike, popup(of: pane.id) == nil
     else { return nil }
     return pane.id
