@@ -167,7 +167,8 @@ extension CommandRoutingLaunchBootstrap {
         }
       },
       canPutBack: { Thread.isMainThread && MainActor.assumeIsolated { popup()?.paneID != nil } },
-      putBack: { runOnMainActor { popup()?.putBack() } })
+      putBack: { runOnMainActor { popup()?.putBack() } },
+      toggleMinimised: { runOnMainActor { popup()?.toggleMinimised() } })
   }
 
   private nonisolated static func openCommandPalette(
@@ -439,6 +440,9 @@ extension CommandRoutingLaunchBootstrap {
             || request.id.rawValue == "servers.add"
             || request.id.rawValue == "program.edit"
             || request.id.rawValue == "popup.open"
+            // Reopening the popup gives it the keyboard; minimising it returns to the pane.
+            || request.id.rawValue == "popup.minimise"
+              && inputs.runtimeReference.runtime?.panePopup.isMinimised == false
             || request.id.rawValue == "ssh.upload_files"
             || request.id.rawValue == GitBranchActionID.openRenameCurrentBranchModal.rawValue
             || request.id.rawValue

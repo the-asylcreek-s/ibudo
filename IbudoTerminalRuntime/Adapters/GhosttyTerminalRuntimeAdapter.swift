@@ -19,7 +19,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalRuntimeConfigurationReloadingAdapter,
   TerminalAcknowledgedClipboardPasteDeliveringAdapter,
   TerminalKeyInputDeliveringAdapter,
-  TerminalRenderingVisibilityAdapter
+  TerminalRenderingVisibilityAdapter, TerminalScreenReadingAdapter
 {
   internal var confirmProgrammaticPaste: @MainActor (String) -> Bool = terminalConfirmUnsafePaste
   internal var imagePasteHandler: (@MainActor (PaneContentID, NSPasteboard) -> Bool)?
@@ -30,7 +30,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     terminalOpenExternalURL($0, ghosttyFile: $1)
   }
   internal var forwardedPasteHandler: (@MainActor (PaneContentID, NSPasteboard) -> Bool)?
-  /// True while something still has to write into a pane's surface, however long it stays hidden.
+  /// True while something still needs a pane's surface, however long it stays hidden.
   internal var keepsHiddenSurface: @MainActor (PaneContentID) -> Bool = { _ in false }
   public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   public var lifecycleHandler:

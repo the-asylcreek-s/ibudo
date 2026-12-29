@@ -7,6 +7,13 @@ extension TerminalRuntimeRegistry {
       .setRenderingVisible(visible, for: paneContentID)
   }
 
+  public func requestScreen(
+    for paneContentID: PaneContentID, deliver: @escaping @MainActor (TerminalScreen) -> Void
+  ) {
+    (adapter as? TerminalScreenReadingAdapter)?
+      .requestScreen(for: paneContentID, deliver: deliver)
+  }
+
   internal func bindAdapterObservedFocusHandler() {
     guard let adapter = adapter as? TerminalObservedFocusReportingAdapter else {
       return

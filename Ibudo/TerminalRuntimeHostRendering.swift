@@ -327,10 +327,23 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     registry.focus(paneContentID)
   }
 
+  override func viewDidHide() {
+    super.viewDidHide()
+    routeRenderingVisibility()
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    routeRenderingVisibility()
+  }
+
   private func routeRenderingVisibility() {
     // A cached terminal can already belong to a replacement host during layout.
     guard hostedViewIsAttached else { return }
-    registry.setRenderingVisible(isVisible && window != nil, for: paneContentID)
+    // A minimised popup hides its terminal, and updates must not start the drawing again.
+    let isMinimised = isPopup && isHiddenOrHasHiddenAncestor
+    registry.setRenderingVisible(
+      isVisible && window != nil && !isMinimised, for: paneContentID)
   }
 
   private var hostedViewIsAttached: Bool {

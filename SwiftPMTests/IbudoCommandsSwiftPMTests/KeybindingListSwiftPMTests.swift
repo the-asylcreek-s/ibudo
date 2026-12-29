@@ -13,7 +13,7 @@ struct KeybindingListSwiftPMTests {
     let rows = try rows([])
 
     let simple = registry.allDescriptors().filter(ShortcutKeymapEligibility.runsWithoutDetails)
-    #expect(simple.count == 123)
+    #expect(simple.count == 124)
     #expect(
       rows.map(\.actionID.rawValue).sorted()
         == (simple.map(\.id.rawValue)

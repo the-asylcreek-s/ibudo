@@ -476,10 +476,6 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
   }
 
-  public func paneContent(for paneContentID: PaneContentID) -> PaneContentRecord? {
-    contentByID[paneContentID]
-  }
-
   public func updatePaneContent(_ paneContent: PaneContentRecord) {
     guard contentByID[paneContent.id] != nil else {
       return

@@ -483,6 +483,40 @@ struct LocalServerTerminalSessionTests {
     try await waitUntil { !session.busy }
   }
 
+  @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)))
+  func screenIsReadOnTheTerminalsStream() async throws {
+    let peer = try ForwardedPeer()
+    let controller = TerminalController()
+    let session = LocalServerTerminalSession(
+      serverConnection: .forwarded(peer.endpoint), terminalID: "shared", cwd: nil, environment: [:])
+    session.controller = controller
+    defer {
+      session.retire()
+      withExtendedLifetime(controller) {}
+    }
+    try await peer.finishDetachedList()
+    session.attachSurface()
+    session.resizeRequested(
+      TerminalGridMetrics(
+        columns: 80, rows: 24, widthPixels: 0, heightPixels: 0,
+        cellWidthPixels: 0, cellHeightPixels: 0))
+    session.acknowledge(columns: 80, rows: 24)
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    try #require(try await readFrame(fd)?.op == "attach")
+    session.receive(
+      Data(#"{"type":"snapshot","sizeOwner":true,"cols":80,"rows":24,"data":""}"#.utf8))
+
+    var screens: [TerminalScreen] = []
+    session.requestScreen { screens.append($0) }
+    #expect(try await readFrame(fd)?.op == "context")
+    session.receive(
+      Data(#"{"type":"context","context":{"text":"$ make\nok","screen":"primary"}}"#.utf8))
+    #expect(screens == [TerminalScreen(text: "$ make\nok", isAlternate: false)])
+    #expect(session.acceptsInput)
+  }
+
   private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
     for _ in 0..<200 where !condition() {
       try await Task.sleep(for: .milliseconds(10))

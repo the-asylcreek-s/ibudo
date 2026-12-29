@@ -15,11 +15,13 @@ final class PanePopupTests: XCTestCase {
   private var runtime: IbudoRuntime!
   private var pane: PaneContentID!
   private var mainWindow: NSWindow!
+  private var adapter: AttachmentFocusTerminalRuntimeAdapter!
 
   private var registry: TerminalRuntimeRegistry { runtime.terminalRuntimeRegistry }
 
   override func setUp() async throws {
     let adapter = AttachmentFocusTerminalRuntimeAdapter()
+    self.adapter = adapter
     runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: StorageTestFixture.migratedDatabase(),
       activityEventStore: InMemoryActivityEventSink(),
@@ -80,6 +82,62 @@ final class PanePopupTests: XCTestCase {
     try await waitUntil { mainWindow.firstResponder === terminal }
     guard case .unavailable = dispatch("popup.put_back") else {
       return XCTFail("There is no popup to put back")
+    }
+  }
+
+  func testMinimisingKeepsTheTerminalsViewAndSizeAndThePopupsFrame() async throws {
+    let terminal = registry.hostView(for: pane)
+    guard case .succeeded = dispatch("popup.open") else { return XCTFail("Open in Popup failed") }
+    let panel = runtime.panePopup.panel
+    let row = runtime.panePopup.row
+    try await waitUntil { terminal.window === panel }
+    let size = terminal.frame.size
+    let open = panel.frame
+
+    guard case .succeeded = dispatch("popup.minimise") else { return XCTFail("Minimise failed") }
+
+    XCTAssertTrue(row.isVisible)
+    XCTAssertEqual(row.frame.size, NSSize(width: open.width, height: 29))
+    XCTAssertFalse(row.canBecomeKey)
+    XCTAssertFalse(panel.isVisible)
+    // The frame saved for the next popup.
+    XCTAssertEqual(panel.frame, open)
+    XCTAssertEqual(registry.popup.paneID, pane)
+    XCTAssertTrue(terminal.window === panel)
+    XCTAssertEqual(terminal.frame.size, size)
+    XCTAssertEqual(adapter.renderingVisible[pane], false)
+    // SwiftUI can update the hidden terminal, which must not start it drawing again.
+    let host = try XCTUnwrap(terminal.superview as? TerminalHostContainerView)
+    host.update(paneContentID: pane, isFocused: true)
+    XCTAssertEqual(adapter.renderingVisible[pane], false)
+    try await waitUntil { adapter.screenRequests > 0 }
+
+    row.setFrameOrigin(NSPoint(x: row.frame.minX - 20, y: row.frame.minY))
+    // A click on the row, away from its buttons.
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      row.sendEvent(
+        try XCTUnwrap(
+          NSEvent.mouseEvent(
+            with: type, location: NSPoint(x: 60, y: 25), modifierFlags: [], timestamp: 0,
+            windowNumber: row.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+            pressure: 1)))
+    }
+
+    XCTAssertFalse(row.isVisible)
+    XCTAssertTrue(panel.isVisible)
+    XCTAssertEqual(panel.frame, open.offsetBy(dx: -20, dy: 0))
+    XCTAssertEqual(terminal.frame.size, size)
+    XCTAssertTrue(panel.firstResponder === terminal)
+    XCTAssertEqual(adapter.renderingVisible[pane], true)
+
+    guard case .succeeded = dispatch("popup.minimise") else { return XCTFail("Minimise failed") }
+    guard case .succeeded = dispatch("popup.put_back") else { return XCTFail("Put Back failed") }
+    mountSlot()
+    XCTAssertFalse(row.isVisible)
+    XCTAssertTrue(terminal.window === mainWindow)
+    XCTAssertEqual(adapter.renderingVisible[pane], true)
+    guard case .unavailable = dispatch("popup.minimise") else {
+      return XCTFail("There is no popup to minimise")
     }
   }
 

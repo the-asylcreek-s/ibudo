@@ -41,6 +41,23 @@ extension ShortcutRouterSwiftPMTests {
   }
 
   @Test
+  func popupMinimiseKeyWorksInThePopupAndTheMainWindow() throws {
+    let router = try defaultRouter()
+    let minimise = ShortcutRouteDecision.dispatch(
+      ActionRequest(id: "popup.minimise"), ActionContextSnapshot())
+
+    let mainWindow = ShortcutRouteContext(
+      activeContexts: [.terminalPane, .workspaceTab, .workspace], terminalFocused: true,
+      actionContext: ActionContextSnapshot())
+
+    #expect(route("ctrl-cmd-m", with: router) == minimise)
+    #expect(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-cmd-m"), isTextInput: false),
+        context: mainWindow) == minimise)
+  }
+
+  @Test
   func popupClosePutsThePaneBackAndPopupBindingsDispatch() throws {
     let keymap = IbudoKeymap(bindings: [
       KeymapBinding(

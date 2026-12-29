@@ -1,22 +1,25 @@
 import Foundation
 import IbudoCore
 
-/// "Open in Popup" and "Put Back Popup". The availability checks take no context, as the palette
+/// The popup's actions. The availability checks take no context, as the palette
 /// passes none for actions that stay on this app.
 public struct PanePopupActionHandlers: Sendable {
   public let canOpen: @Sendable () -> Bool
   public let open: @Sendable () -> Void
   public let canPutBack: @Sendable () -> Bool
   public let putBack: @Sendable () -> Void
+  public let toggleMinimised: @Sendable () -> Void
 
   public init(
     canOpen: @escaping @Sendable () -> Bool, open: @escaping @Sendable () -> Void,
-    canPutBack: @escaping @Sendable () -> Bool, putBack: @escaping @Sendable () -> Void
+    canPutBack: @escaping @Sendable () -> Bool, putBack: @escaping @Sendable () -> Void,
+    toggleMinimised: @escaping @Sendable () -> Void
   ) {
     self.canOpen = canOpen
     self.open = open
     self.canPutBack = canPutBack
     self.putBack = putBack
+    self.toggleMinimised = toggleMinimised
   }
 }
 

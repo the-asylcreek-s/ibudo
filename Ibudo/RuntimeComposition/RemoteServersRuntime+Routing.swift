@@ -32,6 +32,7 @@ extension RemoteServersRuntime {
     "servers.add", "servers.turn_on", "servers.turn_off", "usage.show_report",
     "terminal.reload_config", "workspace.open_rename_modal", "workspace_tab.focus_sidebar",
     "program.edit", "popup.open", "popup.put_back",
+    "popup.minimise",
   ]).union(PaletteScopes.all.map(\.actionID))
 
   /// With a `server` payload these run on this app and reach that machine themselves.

@@ -354,6 +354,10 @@
                       "description" : "Maximize or Restore Pane"
                     },
                     {
+                      "const" : "popup.minimise",
+                      "description" : "Minimise or Reopen Popup"
+                    },
+                    {
                       "const" : "popup.open",
                       "description" : "Open in Popup"
                     },
@@ -4686,6 +4690,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "popup.minimise"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "popup.open"
                           }
                         ],
@@ -7360,6 +7391,10 @@
                         {
                           "const" : "pane.toggle_maximize",
                           "description" : "Maximize or Restore Pane"
+                        },
+                        {
+                          "const" : "popup.minimise",
+                          "description" : "Minimise or Reopen Popup"
                         },
                         {
                           "const" : "popup.open",

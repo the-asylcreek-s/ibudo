@@ -82,6 +82,7 @@ final class LocalServerTerminalSession {
     }
   }
   var onPresentationGridChanged: (() -> Void)?
+  private var screenReply: (@MainActor (TerminalScreen) -> Void)?
   private var waitingForGrid: (grid: Grid, timeout: Task<Void, Never>, finish: (Bool) -> Void)?
   private var gridWaitBypassedFor: Grid?
   private var surfaceAttached: Bool {
@@ -346,6 +347,20 @@ final class LocalServerTerminalSession {
         if sendResizeSnapshotRequestIfDue() { return }
       }
     }
+  }
+
+  /// Reads the screen as the server holds it, without touching the terminal.
+  func requestScreen(_ deliver: @escaping @MainActor (TerminalScreen) -> Void) {
+    guard let connection, receivedSnapshot else { return }
+    screenReply = deliver
+    connection.send(["op": "context"])
+  }
+
+  private func deliverScreen(_ event: [String: Any]) {
+    guard let context = event["context"] as? [String: Any], let text = context["text"] as? String
+    else { return }
+    let isAlternate = context["screen"] as? String == "alternate"
+    screenReply?(TerminalScreen(text: text, isAlternate: isAlternate))
   }
 
   func detachSurface() {
@@ -743,6 +758,7 @@ final class LocalServerTerminalSession {
       }
       return
     }
+    if type == "context" { return deliverScreen(event) }
     if type == "snapshot", let id = event["resizeSnapshotID"] as? String {
       if sizeOwner == false {
         guard let grid = presentationGrid, event["sizeOwner"] as? Bool == false,

@@ -156,6 +156,11 @@ extension BuiltInActions {
         unavailable: ActionUnavailable(
           reason: "No pane is in a popup.", diagnosticCode: "popup_not_open"),
         canRun: popup?.canPutBack, run: popup?.putBack),
+      panePopupDescriptor(
+        id: "popup.minimise", title: "Minimise or Reopen Popup",
+        unavailable: ActionUnavailable(
+          reason: "No pane is in a popup.", diagnosticCode: "popup_not_open"),
+        canRun: popup?.canPutBack, run: popup?.toggleMinimised),
     ]
   }
 

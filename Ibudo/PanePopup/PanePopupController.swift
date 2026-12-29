@@ -38,6 +38,8 @@ final class PanePopupController {
 
   private unowned let runtime: IbudoRuntime
   private var popup: Popup?
+  private let screen = PanePopupScreen()
+  private var screenReads: Task<Void, Never>?
 
   private(set) lazy var panel: PanePopupPanel = {
     let screen = NSScreen.main?.visibleFrame ?? .zero
@@ -49,11 +51,17 @@ final class PanePopupController {
     return panel
   }()
 
+  /// What shows while the popup is minimised. The popup's own window waits out of view at its size,
+  /// so its program does not redraw.
+  private(set) lazy var row = PanePopupPanel(contentRect: .zero, isRow: true)
+
   init(runtime: IbudoRuntime) {
     self.runtime = runtime
   }
 
   var paneID: PaneContentID? { popup?.paneID }
+
+  var isMinimised: Bool { row.isVisible }
 
   var pane: PaneContentRecord? {
     popup.flatMap { $0.home.record(of: $0.paneID) }
@@ -80,9 +88,77 @@ final class PanePopupController {
   func putBack() {
     guard popup != nil else { return }
     end()
+    focusMainWindowPane()
+  }
+
+  func toggleMinimised() {
+    if isMinimised { reopen() } else { minimise() }
+  }
+
+  func minimise() {
+    guard popup != nil, !isMinimised else { return }
+    let hadKeyboard = panel.isKeyWindow
+    screen.latest = nil
+    row.setFrame(
+      PanePopupRow.frame(from: panel.frame, in: panel.visibleScreenFrame), display: false)
+    row.setContent(NSHostingView(rootView: rowContent))
+    row.orderFrontRegardless()
+    panel.contentView?.isHidden = true
+    // Hands the keyboard back to the window or app that had it.
+    panel.orderOut(nil)
+    screenReads = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        self?.readScreen()
+        try? await Task.sleep(for: .seconds(1))
+      }
+    }
+    guard hadKeyboard, NSApp.isActive else { return }
+    let window = runtime.terminalRuntimeRegistry.mainWindow
+    if window?.isVisible == true { window?.makeKey() }
+    focusMainWindowPane()
+  }
+
+  func reopen() {
+    guard let popup, isMinimised else { return }
+    panel.setFrame(
+      PanePopupRow.openFrame(
+        fromRow: row.frame, size: panel.frame.size, in: row.visibleScreenFrame), display: false)
+    panel.contentView?.isHidden = false
+    panel.makeKeyAndOrderFront(nil)
+    panel.makeFirstResponder(popup.home.registry.hostView(for: popup.paneID))
+    removeRow()
+  }
+
+  private func removeRow() {
+    screenReads?.cancel()
+    row.orderOut(nil)
+    row.contentView = nil
+  }
+
+  private func focusMainWindowPane() {
     // An open palette keeps the keyboard.
     guard !AppShellRouteContextProvider.isCommandPaletteOpen() else { return }
     runtime.focusActiveWorkspace(in: runtime.terminalRuntimeRegistry.mainWindow)
+  }
+
+  private var rowContent: PanePopupRowContent {
+    PanePopupRowContent(
+      pane: { [weak self] in self?.pane },
+      folder: { CommandRoutingLaunchBootstrap.ControllerBuilder.paneDetail($0) },
+      outage: { [weak self] in
+        self?.popup?.home.graph?.servicesAvailable == false ? "Remote server offline." : nil
+      },
+      screen: screen,
+      open: { [weak self] in self?.reopen() },
+      putBack: { [weak self] in self?.putBack() },
+      putBackAndGo: { [weak self] in self?.putBackAndGo() })
+  }
+
+  /// The row shows the terminal's text only while the pane's program has nothing to say itself.
+  private func readScreen() {
+    guard let popup, PaneStatusStore.shared.attentionItem(for: popup.paneID)?.message == nil
+    else { return }
+    popup.home.registry.requestScreen(for: popup.paneID) { [weak self] in self?.screen.latest = $0 }
   }
 
   func putBackAndGo() {
@@ -137,7 +213,14 @@ final class PanePopupController {
       }
     }
     popup = Popup(paneID: paneID, home: home, watch: watch)
-    panel.show(NSHostingView(rootView: content(in: home)))
+    panel.setContent(NSHostingView(rootView: content(in: home)))
+    // A replaced graph leaves a minimised popup minimised.
+    if isMinimised {
+      panel.contentView?.isHidden = true
+      row.setContent(NSHostingView(rootView: rowContent))
+    } else {
+      panel.orderFrontRegardless()
+    }
   }
 
   private func content(in home: Home) -> PanePopupContent {
@@ -148,6 +231,7 @@ final class PanePopupController {
         let terminal = home.bootstrap.popupTerminalView(for: pane)
         return home.graph?.forwardedPane(hasStrip: false) { terminal } ?? terminal
       },
+      minimise: { [weak self] in self?.minimise() },
       putBack: { [weak self] in self?.putBack() },
       putBackAndGo: { [weak self] in self?.putBackAndGo() })
   }
@@ -158,6 +242,7 @@ final class PanePopupController {
     self.popup = nil
     popup.watch.cancel()
     popup.home.registry.popup.paneID = nil
+    removeRow()
     panel.orderOut(nil)
     panel.contentView = nil
     popup.home.graph?.refreshManagedSSHViewers()

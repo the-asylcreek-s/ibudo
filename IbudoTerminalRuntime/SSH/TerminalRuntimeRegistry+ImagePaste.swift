@@ -140,7 +140,10 @@ extension TerminalRuntimeRegistry {
       self?.captureImagePaste(in: pane, pasteboard: board) ?? false
     }
     // A hidden surface is released after a while, and an upload can take longer than that.
-    adapter.keepsHiddenSurface = { [imagePasteCoordinator] in imagePasteCoordinator.isLoading($0) }
+    // The minimised popup's row reads its terminal's screen over the surface's stream.
+    adapter.keepsHiddenSurface = { [imagePasteCoordinator, popup] in
+      imagePasteCoordinator.isLoading($0) || popup.paneID == $0
+    }
   }
 
   @discardableResult

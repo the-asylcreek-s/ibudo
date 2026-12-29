@@ -2,29 +2,43 @@ import AppKit
 import SwiftUI
 
 /// The popup window. It takes the keyboard without bringing the app forward and is never the main
-/// window.
+/// window. Minimised, it is a second one of these, a row that never takes the keyboard.
 public final class PanePopupPanel: NSPanel {
-  public init(contentRect: NSRect) {
+  private let isRow: Bool
+
+  public init(contentRect: NSRect, isRow: Bool = false) {
+    self.isRow = isRow
     super.init(
       contentRect: contentRect,
-      styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel, .resizable],
+      // Clicks do not reach a title bar's area in a window that cannot take the keyboard.
+      styleMask: isRow
+        ? [.borderless, .nonactivatingPanel]
+        : [.titled, .fullSizeContentView, .nonactivatingPanel, .resizable],
       backing: .buffered, defer: false)
-    titleVisibility = .hidden
-    titlebarAppearsTransparent = true
-    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-      standardWindowButton(button)?.isHidden = true
+    if isRow {
+      isOpaque = false
+      backgroundColor = .clear
+      hasShadow = true
+    } else {
+      contentMinSize = NSSize(width: 190, height: 100)
+      titleVisibility = .hidden
+      titlebarAppearsTransparent = true
+      for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+        standardWindowButton(button)?.isHidden = true
+      }
     }
     level = .floating
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     hidesOnDeactivate = false
     canHide = false
     isReleasedWhenClosed = false
-    contentMinSize = NSSize(width: 190, height: 100)
   }
+
+  public var visibleScreenFrame: NSRect { (screen ?? NSScreen.main)?.visibleFrame ?? frame }
 
   /// The window keeps the size the user gave it. A hosting view that is itself the content view
   /// resizes the window to an animated change of its content, whatever its sizing options.
-  public func show<Content: View>(_ content: NSHostingView<Content>) {
+  public func setContent<Content: View>(_ content: NSHostingView<Content>) {
     let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
     content.sizingOptions = []
     content.frame = container.bounds
@@ -32,10 +46,9 @@ public final class PanePopupPanel: NSPanel {
     container.addSubview(content)
     contentView = container
     content.layoutSubtreeIfNeeded()
-    orderFrontRegardless()
   }
 
-  public override var canBecomeKey: Bool { true }
+  public override var canBecomeKey: Bool { !isRow }
   public override var canBecomeMain: Bool { false }
 
   // Tiling window managers such as AeroSpace leave a window of no standard kind alone.

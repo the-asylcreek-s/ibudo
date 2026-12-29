@@ -314,8 +314,21 @@ final class TerminalRuntimeFocusAttachmentTests: XCTestCase {
 
 @MainActor
 final class AttachmentFocusTerminalRuntimeAdapter: TerminalRuntimeAdapter,
-  TerminalFocusRealizingAdapter
+  TerminalFocusRealizingAdapter, TerminalRenderingVisibilityAdapter, TerminalScreenReadingAdapter
 {
+  private(set) var renderingVisible: [PaneContentID: Bool] = [:]
+  private(set) var screenRequests = 0
+
+  func setRenderingVisible(_ visible: Bool, for paneContentID: PaneContentID) {
+    renderingVisible[paneContentID] = visible
+  }
+
+  func requestScreen(
+    for _: PaneContentID, deliver _: @escaping @MainActor (TerminalScreen) -> Void
+  ) {
+    screenRequests += 1
+  }
+
   private var hosts: [PaneContentID: NSView] = [:]
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
