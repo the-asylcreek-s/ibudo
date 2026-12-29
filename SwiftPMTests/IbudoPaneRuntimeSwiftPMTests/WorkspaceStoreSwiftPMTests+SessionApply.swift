@@ -190,7 +190,7 @@ extension WorkspaceStoreSwiftPMTests {
       layoutTab(
         "tab-1", slots: [("slot-1", [terminal("pane-1"), terminal("pane-2")], nil)],
         focus: "pane-1"),
-      saved: SessionSavedValues())
+      saved: SessionSavedValues(), panesElsewhere: source.paneContents)
 
     let moved = try #require(tabStore.tabs[0].paneContents.first { $0.id == "pane-2" })
     #expect(moved.terminalContext?.reportedCWD == "/live/folder")

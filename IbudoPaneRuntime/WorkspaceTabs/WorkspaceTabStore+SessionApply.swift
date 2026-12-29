@@ -18,16 +18,17 @@ public struct SessionSavedValues: Equatable, Sendable {
 
 extension WorkspaceTabStore {
   /// Replaces the tab in place, keeping this device's view state, or appends it. Order is set
-  /// separately by `orderSessionTabs`; selection is never touched.
+  /// separately by `orderSessionTabs`; selection is never touched. `panesElsewhere` are the panes
+  /// the other tabs had before the batch, so one that moved here keeps its live state.
   @discardableResult
-  public func installSessionTab(_ record: WorkspaceTabRecord, saved: SessionSavedValues) -> Bool {
-    // A pane moved from another tab keeps its live state. A batch installs tabs before it removes
-    // the emptied one, so the old record is still here.
+  public func installSessionTab(
+    _ record: WorkspaceTabRecord, saved: SessionSavedValues,
+    panesElsewhere: [PaneContentRecord] = []
+  ) -> Bool {
     var record = record
-    let elsewhere = tabs.filter { $0.id != record.id }.flatMap(\.paneContents)
     for index in record.paneContents.indices {
       let id = record.paneContents[index].id
-      guard let previous = elsewhere.first(where: { $0.id == id }) else { continue }
+      guard let previous = panesElsewhere.first(where: { $0.id == id }) else { continue }
       record.paneContents[index].preserveViewerState(
         from: previous, savedTerminalDirectory: saved.terminalDirectories[id])
       record.paneContents[index].preserveLocalPaneState(from: previous)
