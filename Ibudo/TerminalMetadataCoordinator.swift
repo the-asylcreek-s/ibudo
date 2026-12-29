@@ -414,7 +414,9 @@ final class TerminalMetadataCoordinator {
     statusAcknowledger = StatusAcknowledger(service: service, isDisplayed: isDisplayed)
     terminalRuntimeRegistry.bindPaneFocusedHandler { [weak self] paneID in
       guard isDisplayed(), let self else { return }
-      if let notification = unreadNotifications[paneID] { acknowledge(notification, using: service) }
+      if isAppActive(), let notification = unreadNotifications[paneID] {
+        acknowledge(notification, using: service)
+      }
       acknowledgeSeenProgramStatus(of: [paneID], requiringVisibleFocus: false)
     }
     activationObservers = [
