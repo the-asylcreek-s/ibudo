@@ -58,8 +58,8 @@ final class FilePreviewRuntimeStore {
     models[paneID]
   }
 
-  /// The pane view can appear before its model does and keeps what it first got, so a pane without a
-  /// model answers with the settings.
+  /// The pane view can appear before its model does, so a pane without a model answers with the
+  /// settings.
   func textPresentation(
     for paneID: PaneContentID, path: String
   ) -> (mode: FilePreviewTextPresentationMode, wrapsLines: Bool) {
@@ -73,10 +73,45 @@ final class FilePreviewRuntimeStore {
   }
 
   func requestReveal(line: Int, in paneID: PaneContentID) {
-    // A view rebuilt after this sees no change in the reveal, so the model must say source too.
+    // A line lives in the source text; rendered Markdown has no lines to scroll to.
     models[paneID]?.textPresentationMode = .source
     revealNonce &+= 1
     reveals[paneID] = FilePreviewRevealRequest(line: line, nonce: revealNonce)
+  }
+
+  func textToggleAvailability(_ target: FilePreviewPaneActionTarget) -> ActionAvailability {
+    let paneID = PaneContentID(target.paneID)
+    guard let model = models[paneID],
+      case .ready(.text(let content)) = FilePreviewRuntimePaneStateAdapter(runtimeStore: self)
+        .state(for: paneID)
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "This preview shows no text.", diagnosticCode: "file_preview_not_text"))
+    }
+    if target.actionID == "file_preview.toggle_markdown",
+      !content.isCompleteMarkdown(at: model.context.location.path)
+    {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "This preview is not a complete Markdown file.",
+          diagnosticCode: "file_preview_not_markdown"))
+    }
+    return .available
+  }
+
+  func toggleText(_ target: FilePreviewPaneActionTarget) -> FilePreviewActionResult {
+    if case .unavailable(let reason) = textToggleAvailability(target) {
+      return .unavailable(reason)
+    }
+    let model = models[PaneContentID(target.paneID)]
+    if target.actionID == "file_preview.toggle_markdown" {
+      model?.textPresentationMode =
+        model?.textPresentationMode == .renderedMarkdown ? .source : .renderedMarkdown
+    } else {
+      model?.wrapsTextLines.toggle()
+    }
+    return .succeeded
   }
 
   func removeAll() {

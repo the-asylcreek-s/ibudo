@@ -198,7 +198,7 @@ struct SettingsRootView: View {
         footer:
           "Changes reload open terminals, including SSH and forwarded ones."
       )
-      settingsSection("Behavior", settings: [.lastPaneExit, .newPanePosition, .newTabPosition])
+      settingsSection("Behavior", settings: [.lastPaneExit, .newPanePosition, .newTabPosition, .paneResizeStep])
       settingsSection(
         "Tool detection", settings: [.nvimDiscovery, .tmuxDiscovery],
         footer: "Changes apply to terminals you open afterwards.")

@@ -114,6 +114,14 @@ extension BuiltInActions {
         handler: actions.revealPane
       ),
       descriptor(
+        id: "pane.reveal_next_attention",
+        title: "Go to Next Pane That Needs You",
+        category: .pane,
+        context: .workspace,
+        availability: actions.revealNextAttentionAvailability,
+        handler: actions.revealNextAttention
+      ),
+      descriptor(
         id: "workspace_tab.focus_sidebar",
         title: "Focus Sidebar",
         category: .workspaceTab,

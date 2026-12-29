@@ -126,6 +126,24 @@ extension BuiltInActions {
         availability: actions.downloadAvailability,
         handler: { request, context, _ in actions.download(request, context) }
       ),
+      descriptor(
+        id: "file_preview.toggle_wrap",
+        title: "Toggle Text Wrap in Preview",
+        category: .filePreview,
+        context: .filePreviewPane,
+        payloadSchema: filePreviewPanePayloadSchema,
+        availability: actions.textToggleAvailability,
+        handler: { request, context, _ in actions.toggleText(request, context) }
+      ),
+      descriptor(
+        id: "file_preview.toggle_markdown",
+        title: "Toggle Markdown Preview",
+        category: .filePreview,
+        context: .filePreviewPane,
+        payloadSchema: filePreviewPanePayloadSchema,
+        availability: actions.textToggleAvailability,
+        handler: { request, context, _ in actions.toggleText(request, context) }
+      ),
     ]
   }
 

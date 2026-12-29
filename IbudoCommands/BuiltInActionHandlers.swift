@@ -21,6 +21,8 @@ public struct WorkspaceActionHandlers: Sendable {
   public let openRenameModal: ActionHandler
   public let revealPaneAvailability: ActionAvailabilityEvaluator
   public let revealPane: ActionHandler
+  public let revealNextAttentionAvailability: ActionAvailabilityEvaluator
+  public let revealNextAttention: ActionHandler
   public let focusSidebarAvailability: ActionAvailabilityEvaluator
   public let focusSidebar: ActionHandler
 
@@ -44,11 +46,16 @@ public struct WorkspaceActionHandlers: Sendable {
     openRenameModal: ActionHandler? = nil,
     revealPaneAvailability: ActionAvailabilityEvaluator? = nil,
     revealPane: ActionHandler? = nil,
+    revealNextAttentionAvailability: ActionAvailabilityEvaluator? = nil,
+    revealNextAttention: ActionHandler? = nil,
     focusSidebarAvailability: ActionAvailabilityEvaluator? = nil,
     focusSidebar: ActionHandler? = nil
   ) {
     self.revealPaneAvailability = revealPaneAvailability ?? Self.unavailableAvailability
     self.revealPane = revealPane ?? Self.unavailableHandler
+    self.revealNextAttentionAvailability =
+      revealNextAttentionAvailability ?? Self.unavailableAvailability
+    self.revealNextAttention = revealNextAttention ?? Self.unavailableHandler
     self.focusSidebarAvailability = focusSidebarAvailability ?? Self.unavailableAvailability
     self.focusSidebar = focusSidebar ?? Self.unavailableHandler
     self.openRenameModalAvailability = openRenameModalAvailability ?? Self.unavailableAvailability

@@ -358,58 +358,6 @@ final class AppShortcutMonitorTests: XCTestCase {
     XCTAssertNil(context.actionContext.keyboardOwnerPane)
   }
 
-  func testNativeTextInputFirstResponderBlocksTerminalLeaderRouting() throws {
-    let firstResponder = TerminalTextInputResponder()
-    let actionID = ActionID("pane.focus_right")
-    let registry = try ActionRegistry(descriptors: [
-      actionDescriptor(id: actionID, context: .workspace)
-    ])
-    let keymap = IbudoKeymap(
-      bindingEntries: [
-        .leader(
-          LeaderKeymapBinding(
-            context: .workspace,
-            sequence: LeaderSequence(keys: ["x"]),
-            value: .action(actionID, payload: [:])
-          ))
-      ]
-    )
-    let map = EffectiveShortcutMap.build(
-      keymap: keymap,
-      configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("ctrl-,")),
-      registry: registry
-    ).map
-    let router = ShortcutRouter(map: map)
-    var session = LeaderRoutingSession()
-    let leaderEvent = try keyDown(characters: ",", keyCode: 43, modifiers: .control)
-    let followUpEvent = try keyDown(characters: "x", keyCode: 7)
-
-    let leaderContext = AppShellRouteContextProvider.routeContext(
-      for: leaderEvent,
-      currentActionContext: { terminalActionContext() },
-      firstResponder: firstResponder,
-      focusedWindowID: nil
-    )
-    let leaderResult = router.route(
-      ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
-      context: leaderContext,
-      session: &session
-    )
-    let followUpResult = router.route(
-      ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
-      context: AppShellRouteContextProvider.routeContext(
-        for: followUpEvent,
-        currentActionContext: { terminalActionContext() },
-        firstResponder: firstResponder,
-        focusedWindowID: nil
-      ),
-      session: &session
-    )
-
-    XCTAssertEqual(leaderResult.decision, .nativeInputPassthrough)
-    XCTAssertEqual(followUpResult.decision, .nativeInputPassthrough)
-  }
-
   private func keyDown(
     characters: String,
     keyCode: UInt16,
@@ -429,28 +377,6 @@ final class AppShortcutMonitorTests: XCTestCase {
         isARepeat: false,
         keyCode: keyCode
       ))
-  }
-
-  private func terminalActionContext() -> ActionContextSnapshot {
-    ActionContextSnapshot(
-      keyboardOwnerPane: PaneActionContext(
-        id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
-    )
-  }
-
-  private func actionDescriptor(id: ActionID, context: ActionContext) -> ActionDescriptor {
-    ActionDescriptor(
-      id: id,
-      title: id.rawValue,
-      category: .system,
-      context: context,
-      payloadSchema: .empty,
-      sideEffects: [],
-      requiresConfirmation: false,
-      recordsActivity: false,
-      availability: { _, _ in .available },
-      handler: { request, _, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) }
-    )
   }
 }
 

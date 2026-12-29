@@ -282,6 +282,14 @@ public struct PaneAttentionInbox: Sendable, Equatable {
   /// True when no pane needs the user, has finished or is working.
   public var isEmpty: Bool { needsYou.isEmpty && finished.isEmpty && working.isEmpty }
 
+  /// The panes besides `current` that need the user or have finished, in the bell's order. ibùdó's
+  /// own notices are left out: going to their pane does not clear them.
+  public func waiting(besides current: PaneContentID?) -> [PaneAttentionItem] {
+    (needsYou + finished).map(\.item).filter {
+      $0.noticeID == nil && $0.paneID != nil && $0.paneID != current
+    }
+  }
+
   /// Items whose pane `locate` cannot find are dropped: the pane is gone. A notice outlives it.
   public init(items: [PaneAttentionItem], locate: (PaneContentID) -> PaneAttentionLocation?) {
     let rows = items.compactMap { item -> Row? in
@@ -315,5 +323,32 @@ public struct WorkspaceAttentionSummary: Sendable, Equatable {
     self.init(
       top: PaneStatusIndicator.top(of: statuses.map(\.indicator)),
       needsYou: items.filter { $0.level == .needsYou }.count)
+  }
+}
+
+/// Goes through the waiting panes one at a time and starts over once all were shown. A finished pane
+/// leaves the bell when it is seen, so the pane on screen alone cannot tell how far this has come.
+public struct PaneAttentionWalk: Sendable {
+  /// The update each pane was shown for: one that reports again counts as new.
+  private var shown: [PaneContentID: Int64] = [:]
+
+  public init() {}
+
+  public mutating func next(
+    in inbox: PaneAttentionInbox, from current: PaneContentID?
+  ) -> PaneContentID? {
+    for item in inbox.waiting(besides: nil) where item.paneID == current { show(item) }
+    let waiting = inbox.waiting(besides: current)
+    var next = waiting.first { item in item.paneID.map { shown[$0] != item.updatedAt } ?? false }
+    if next == nil {
+      shown = [:]
+      next = waiting.first
+    }
+    if let next { show(next) }
+    return next?.paneID
+  }
+
+  private mutating func show(_ item: PaneAttentionItem) {
+    if let pane = item.paneID { shown[pane] = item.updatedAt }
   }
 }

@@ -113,4 +113,108 @@ final class DividerDragGeometryTests: XCTestCase {
         XCTAssertEqual(delegate.snapshots.count, 2, "An external restore sends no geometry update")
         XCTAssertTrue(first.resizedTo.isEmpty)
     }
+
+    func testAPositionLessThanOnePercentAwayMovesTheDivider() throws {
+        let controller = BonsplitController()
+        XCTAssertNotNil(controller.splitPane(orientation: .horizontal))
+        guard case .split(let split) = controller.internalController.rootNode else {
+            return XCTFail("Expected a split")
+        }
+        let coordinator = SplitContainerView<EmptyView, EmptyView>.Coordinator(
+            splitState: split, minimumPaneWidth: 1, minimumPaneHeight: 1, onGeometryChange: nil)
+        let splitView = NSSplitView(frame: NSRect(x: 0, y: 0, width: 1201, height: 500))
+        splitView.isVertical = true
+        splitView.dividerStyle = .thin
+        let first = NSView()
+        splitView.addArrangedSubview(first)
+        splitView.addArrangedSubview(NSView())
+        coordinator.syncPosition(0.5, in: splitView)
+        XCTAssertEqual(first.frame.width, 600, accuracy: 1)
+
+        coordinator.syncPosition(0.5 + 8 / 1200, in: splitView)
+
+        XCTAssertEqual(first.frame.width, 608, accuracy: 1)
+    }
+
+    private func hostedWindow(_ controller: BonsplitController, width: CGFloat) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 800), styleMask: .borderless,
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(
+            rootView: BonsplitView(controller: controller) { _, _ in Color.clear })
+        return window
+    }
+
+    private func settle(_ window: NSWindow) {
+        let deadline = Date().addingTimeInterval(0.3)
+        while Date() < deadline {
+            window.contentView?.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+        }
+    }
+
+    private func ratios(in window: NSWindow) -> [Double] {
+        func splitViews(in view: NSView) -> [NSSplitView] {
+            ((view as? NSSplitView).map { [$0] } ?? []) + view.subviews.flatMap(splitViews)
+        }
+        return window.contentView.map(splitViews)?.map { split in
+            let size = split.arrangedSubviews[0].frame.size
+            return split.isVertical
+                ? size.width / split.bounds.width : size.height / split.bounds.height
+        } ?? []
+    }
+
+    func testANestedDividerReturnsToItsPlaceWhenTheWindowShrinksAndGrowsBack() throws {
+        _ = NSApplication.shared
+        let controller = BonsplitController()
+        let right = try XCTUnwrap(controller.splitPane(orientation: .horizontal))
+        let last = try XCTUnwrap(controller.splitPane(right, orientation: .horizontal))
+        XCTAssertNotNil(controller.splitPane(last, orientation: .vertical))
+        guard case .split(let outer) = controller.internalController.rootNode,
+            case .split(let inner) = outer.second
+        else { return XCTFail("Expected a split inside a split") }
+        let window = hostedWindow(controller, width: 1301)
+        defer { window.close() }
+        controller.setDividerPosition(0.37, forSplit: outer.id, fromExternal: true)
+        controller.setDividerPosition(0.15, forSplit: inner.id, fromExternal: true)
+        settle(window)
+        XCTAssertEqual(ratios(in: window)[1], 0.15, accuracy: 0.005)
+
+        window.setContentSize(NSSize(width: 600, height: 800))
+        settle(window)
+        window.setContentSize(NSSize(width: 1301, height: 800))
+        settle(window)
+
+        XCTAssertEqual(ratios(in: window)[0], 0.37, accuracy: 0.005)
+        XCTAssertEqual(ratios(in: window)[1], 0.15, accuracy: 0.005)
+    }
+
+    func testMovingNestedDividersTogetherMovesBoth() throws {
+        _ = NSApplication.shared
+        let controller = BonsplitController()
+        let right = try XCTUnwrap(controller.splitPane(orientation: .horizontal))
+        XCTAssertNotNil(controller.splitPane(right, orientation: .vertical))
+        guard case .split(let outer) = controller.internalController.rootNode,
+            case .split(let inner) = outer.second
+        else { return XCTFail("Expected a split inside a split") }
+        let window = hostedWindow(controller, width: 1000)
+        defer { window.close() }
+        func move(outerTo outerRatio: CGFloat, innerTo innerRatio: CGFloat) {
+            controller.setDividerPosition(outerRatio, forSplit: outer.id, fromExternal: true)
+            controller.setDividerPosition(innerRatio, forSplit: inner.id, fromExternal: true)
+            settle(window)
+        }
+
+        move(outerTo: 0.7, innerTo: 0.25)
+        let skewed = ratios(in: window)
+        XCTAssertEqual(skewed.count, 2)
+        XCTAssertEqual(skewed[0], 0.7, accuracy: 0.005)
+        XCTAssertEqual(skewed[1], 0.25, accuracy: 0.005)
+
+        move(outerTo: 0.5, innerTo: 0.5)
+        let even = ratios(in: window)
+        XCTAssertEqual(even[0], 0.5, accuracy: 0.005)
+        XCTAssertEqual(even[1], 0.5, accuracy: 0.005)
+    }
 }

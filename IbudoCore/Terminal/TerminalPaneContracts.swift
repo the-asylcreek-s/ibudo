@@ -5,6 +5,12 @@ public enum TerminalLastPaneExitPolicy: String, Sendable, Codable, Equatable {
   public static let `default`: Self = .closeWorkspaceTab
 }
 
+/// How many points a Resize Pane keybinding moves a border.
+public enum PaneResizeStep {
+  public static let choices = [10, 20, 30, 40, 50, 60]
+  public static let `default` = 30
+}
+
 /// Where a new pane or workspace tab opens. The owner publishes it; the server places the item.
 public enum NewItemPosition: String, Sendable, Codable, Equatable, CaseIterable {
   case afterCurrent = "after_current"

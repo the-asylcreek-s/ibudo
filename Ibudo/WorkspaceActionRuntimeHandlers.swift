@@ -64,6 +64,8 @@ extension WorkspaceActionHandlers {
       openRenameModal: openRenameModalHandler(runtime),
       revealPaneAvailability: runtimeAvailability(runtime),
       revealPane: revealPaneHandler(runtime),
+      revealNextAttentionAvailability: revealNextAttentionAvailability(runtime),
+      revealNextAttention: revealNextAttentionHandler(runtime),
       focusSidebarAvailability: { _, context in
         switch context.activePanelMode {
         case .ports, .activity:
@@ -428,6 +430,39 @@ extension WorkspaceActionHandlers {
       }
     }
   }
+
+  private static func revealNextAttentionAvailability(
+    _ runtime: WorkspaceActionRuntimeContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, _ in
+      MainActor.assumeIsolated {
+        guard let runtime = runtime.runtime() else {
+          return .unavailable(missingRuntimeUnavailable(request))
+        }
+        return runtime.hasOtherPaneNeedingAttention()
+          ? .available : .unavailable(noOtherPaneNeedsYou)
+      }
+    }
+  }
+
+  private static func revealNextAttentionHandler(
+    _ runtime: WorkspaceActionRuntimeContext
+  ) -> ActionHandler {
+    { request, _, _ in
+      MainActor.assumeIsolated {
+        guard let runtime = runtime.runtime() else { return missingRuntime(request) }
+        guard let paneID = runtime.nextPaneNeedingAttention() else {
+          return .unavailable(noOtherPaneNeedsYou)
+        }
+        let result = runtime.revealPane(paneID)
+        guard case .succeeded = result else { return result }
+        return succeeded("pane.reveal_next_attention")
+      }
+    }
+  }
+
+  private static let noOtherPaneNeedsYou = ActionUnavailable(
+    reason: "No other pane needs you.", diagnosticCode: "no_pane_needs_attention")
 
   /// Dispatches to the owner when the request names a remote machine; nil means act locally.
   private static func dispatchToRemote(

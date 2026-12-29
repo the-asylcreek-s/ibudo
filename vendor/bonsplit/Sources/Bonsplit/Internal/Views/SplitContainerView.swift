@@ -2,6 +2,8 @@ import SwiftUI
 import AppKit
 
 private var splitContainerProgrammaticSyncDepth = 0
+/// Splits that got a new position while the split around them was being laid out.
+private var splitContainerSkippedSyncs: [() -> Void] = []
 
 private protocol SplitDividerTracking: NSSplitViewDelegate {
     @MainActor
@@ -725,6 +727,11 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
             defer {
                 isSyncingProgrammatically = false
                 splitContainerProgrammaticSyncDepth = max(0, splitContainerProgrammaticSyncDepth - 1)
+                if splitContainerProgrammaticSyncDepth == 0 {
+                    let skipped = splitContainerSkippedSyncs
+                    splitContainerSkippedSyncs = []
+                    skipped.forEach { $0() }
+                }
             }
             let clampedPosition = clampedDividerPosition(position, in: splitView)
             splitView.setPosition(clampedPosition, ofDividerAt: 0)
@@ -736,7 +743,13 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
         func syncPosition(_ statePosition: CGFloat, in splitView: NSSplitView) {
             guard !isAnimating else { return }
             guard !isSyncingProgrammatically else { return }
-            guard splitContainerProgrammaticSyncDepth == 0 else { return }
+            guard splitContainerProgrammaticSyncDepth == 0 else {
+                splitContainerSkippedSyncs.append { [weak self, weak splitView] in
+                    guard let self, let splitView else { return }
+                    self.syncPosition(self.splitState.dividerPosition, in: splitView)
+                }
+                return
+            }
 
             guard splitView.arrangedSubviews.count >= 2 else {
                 // Structural updates can temporarily remove an arranged subview.
@@ -769,8 +782,9 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
                 min(stateBounds.upperBound, currentDividerPixels / availableSize)
             )
 
-            if abs(clampedStatePosition - lastAppliedPosition) <= 0.01 &&
-                abs(currentNormalized - clampedStatePosition) <= 0.01 {
+            let tolerance = 1 / availableSize
+            if abs(clampedStatePosition - lastAppliedPosition) <= tolerance &&
+                abs(currentNormalized - clampedStatePosition) <= tolerance {
                 return
             }
 
@@ -900,6 +914,7 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
             dlog("split.didResize split=\(splitState.id.uuidString.prefix(5)) orient=\(splitState.orientation == .horizontal ? "H" : "V") container=\(Int(splitView.frame.width))x\(Int(splitView.frame.height)) subs=[\(subframes)] anim=\(isAnimating ? 1 : 0) sync=\(isSyncingProgrammatically ? 1 : 0)")
 #endif
             if isSyncingProgrammatically || splitContainerProgrammaticSyncDepth > 0 {
+                syncPosition(splitState.dividerPosition, in: splitView)
                 return
             }
             // Prevent stale drag state from persisting through programmatic/async resizes.
@@ -941,7 +956,7 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
                 )
 
                 // Snap to 0.5 if very close (prevents pixel-rounding drift)
-                if abs(normalizedPosition - 0.5) < 0.01 {
+                if abs(normalizedPosition - 0.5) < 1 / availableSize {
                     normalizedPosition = 0.5
                 }
 

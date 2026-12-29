@@ -159,7 +159,8 @@ extension ForwardedWorkspaceGraph {
     case "workspace.select", "workspace.next", "workspace.previous",
       "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.goto",
       "pane.focus", "pane.focus_left", "pane.focus_right", "pane.focus_up", "pane.focus_down",
-      "pane.focus_in_slot", "pane.copy_id", "workspace_tab.toggle_git_sidebar":
+      "pane.focus_in_slot", "pane.copy_id", "workspace_tab.toggle_git_sidebar",
+      "file_preview.toggle_wrap", "file_preview.toggle_markdown":
       return true
     default:
       return false

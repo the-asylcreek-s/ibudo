@@ -75,6 +75,7 @@ shell_integration = true
 [terminal]
 new_pane_position = "end"   # or "after_current": a new pane opens right after the focused pane
 new_tab_position = "end"    # or "after_current": a new workspace tab opens right after the current one
+pane_resize_step = 30       # points a Resize Pane keybinding moves the border; 10 to 60 in steps of 10
 ```
 
 The owner publishes both positions in its terminal policy, so forwarded viewers get the owner's placement. Split right and down are not affected.

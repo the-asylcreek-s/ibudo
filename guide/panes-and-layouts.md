@@ -16,12 +16,15 @@ Every workspace tab in ibùdó holds a split layout made of **slots**, and each 
 | `⌘D` / `⌘⇧D` | Split pane right / split pane down |
 | `⌘⌥←/→/↑/↓` | Move focus to an adjacent slot |
 | `⌃⌥←/→/↑/↓` | Move the active pane into an adjacent slot |
+| `⌃⌘←/→/↑/↓` | Resize: move the active pane's border |
+| `⌃⌘=` | Make panes the same size |
 | `⌃1`–`⌃9` | Switch to pane 1–9 in the current slot |
 | `⌘⌥↩` | Maximize or restore the focused pane |
 | `⌘W` | Close the active pane |
 
 You can also **drag a pane tab** to reorder panes inside a slot, move a pane into another slot, or drop it onto an edge to create a new split.
 
+- **Resizing:** drag a border, or press `⌃⌘` and an arrow to move it. The border moves the way the arrow points: the one to the pane's right or below it, or, if there is none, the one to its left or above it. Hold the key to keep going. Each press moves it 30 points; change that in **Settings → Terminal → Resize panes by**, or press `⌘K` on a **Resize Pane** row in the Command Palette to pick another distance once. **Make Panes the Same Size** (`⌃⌘=`) gives panes side by side the same width and stacked panes the same height.
 - **Renaming:** rename any pane (or clear a custom title) from the Command Palette (`⌘K`) or pane tab menu. Untitled terminals automatically show their current folder name and clear program titles on exit.
 - **Closing:** closing the last pane in a tab closes the tab. Behavior when a workspace's final terminal exits is configurable in **Settings → Terminal → When the last pane exits**.
 - **Placement & appearance:** in Settings you can choose where new panes and tabs appear (`new_pane_position`, `new_tab_position`), adjust **Dim unfocused splits**, and switch pane header tabs between **Classic** (underline) and **Glass**.

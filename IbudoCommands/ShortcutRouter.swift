@@ -143,7 +143,6 @@ public enum LeaderRoutingCancellationContext: Equatable, Sendable {
   case shortcutRecorderActivated
   case modalActivated
   case commandPaletteActivated
-  case nativeTextInputFocused
   case firstResponderMarkedText
   case activeContextsChanged
   case appDeactivated
@@ -266,7 +265,11 @@ public struct ShortcutRouter: Sendable {
       return .nativeInputPassthrough
     }
 
-    if context.nativeTextInputFocused && configuredLeader?.shortcut == event.shortcut {
+    // A leader that types or edits keeps that meaning inside a text field.
+    if (context.composerFocused || context.nativeTextInputFocused)
+      && configuredLeader?.shortcut == event.shortcut
+      && (Self.nativeInputOwns(event) || Self.textSystemControlShortcuts.contains(event.shortcut))
+    {
       return .nativeInputPassthrough
     }
 
@@ -300,18 +303,10 @@ public struct ShortcutRouter: Sendable {
       )
     }
 
-    if context.firstResponderHasMarkedText || (context.nativeTextInputFocused && !context.composerFocused) {
+    if context.firstResponderHasMarkedText {
       session.clearPending()
       return ShortcutRouteResult(
         decision: .nativeInputPassthrough,
-        effects: [.cancelLeaderTimeout]
-      )
-    }
-
-    if context.composerFocused {
-      session.clearPending()
-      return ShortcutRouteResult(
-        decision: preLeaderDecision,
         effects: [.cancelLeaderTimeout]
       )
     }
@@ -412,11 +407,12 @@ public struct ShortcutRouter: Sendable {
       return preLeaderDecision
     case .appKitPassthrough where context.modalState == .active || context.commandPaletteOpen:
       return preLeaderDecision
-    case .nativeInputPassthrough:
+    case .nativeInputPassthrough where context.modalState == .active:
       return preLeaderDecision
     case .handled(.leader),
       .dispatch,
       .terminalPassthrough,
+      .nativeInputPassthrough,
       .appKitPassthrough:
       return nil
     }
@@ -493,6 +489,10 @@ public struct ShortcutRouter: Sendable {
       Shortcut(ShortcutKeyName.returnKey),
       Shortcut(ShortcutKeyName.escape),
     ] + (1...9).map { Shortcut("cmd-\($0)") })
+
+  /// The Control keys macOS binds to text editing.
+  private static let textSystemControlShortcuts: Set<Shortcut> = Set(
+    "abdefhklnoptvy".map { Shortcut("ctrl-\($0)") })
 
   private static let nativeInputOwnedShortcuts = ShortcutKeyName.nativeTextInputOwnedShortcuts
 

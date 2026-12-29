@@ -629,17 +629,22 @@ extension FilePreviewSourceCommentTests {
       presentation: ComposerPresentationState(),
       targetAvailability: .unavailable(.noTerminalLikeTarget)
     )
-    let view = FilePreviewPaneView(
-      request: request,
-      state: .ready(.text(content)),
-      composerProjection: projection,
-      sourceCommentActions: recorder.actions,
-      wrapsTextLines: wrapsTextLines,
-      dispatch: { _ in
-        .unavailable(ActionUnavailable(reason: "unused", diagnosticCode: "unused"))
-      }
-    )
-    let host = NSHostingView(rootView: view)
+    weak var shown: NSHostingView<FilePreviewPaneView>?
+    func view(wraps: Bool) -> FilePreviewPaneView {
+      FilePreviewPaneView(
+        request: request,
+        state: .ready(.text(content)),
+        composerProjection: projection,
+        sourceCommentActions: recorder.actions,
+        wrapsTextLines: wraps,
+        onTextPresentationChange: { _, wraps in shown?.rootView = view(wraps: wraps) },
+        dispatch: { _ in
+          .unavailable(ActionUnavailable(reason: "unused", diagnosticCode: "unused"))
+        }
+      )
+    }
+    let host = NSHostingView(rootView: view(wraps: wrapsTextLines))
+    shown = host
     host.frame = NSRect(origin: .zero, size: size)
     let window = hostInWindow(host)
     window.setContentSize(size)

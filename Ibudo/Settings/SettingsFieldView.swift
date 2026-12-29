@@ -176,22 +176,12 @@ struct SettingsFieldView: View {
           })
       ).labelsHidden().toggleStyle(.switch).accessibilityIdentifier(setting.rawValue)
     case .choice(let values):
-      IbudoPopUpButton(
-        selection: field.text,
-        options: values.map {
+      popUp(
+        values.map {
           .option($0, title: $0.replacingOccurrences(of: "_", with: " ").capitalized)
-        },
-        sizesToSelection: true,
-        accessibilityLabel: setting.label,
-        accessibilityIdentifier: setting.rawValue
-      ) { value in
-        beginEditing()
-        field.text = value
-        field.removesOverride = false
-        field.dirty = true
-        commit()
-      }
-      .fixedSize()
+        })
+    case .points(let values):
+      popUp(values.map { .option(String($0), title: "\($0) points") })
     case .opacity(let range):
       let current =
         Double(field.text) ?? Double(setting.value(in: configuration.current.config)) ?? 0
@@ -222,6 +212,24 @@ struct SettingsFieldView: View {
           .monospacedDigit().frame(width: IbudoTheme.scaled(45), alignment: .trailing)
       }.accessibilityElement(children: .contain)
     }
+  }
+
+  /// Choosing saves at once.
+  private func popUp(_ options: [IbudoPopUpOption<String>]) -> some View {
+    IbudoPopUpButton(
+      selection: field.text,
+      options: options,
+      sizesToSelection: true,
+      accessibilityLabel: setting.label,
+      accessibilityIdentifier: setting.rawValue
+    ) { value in
+      beginEditing()
+      field.text = value
+      field.removesOverride = false
+      field.dirty = true
+      commit()
+    }
+    .fixedSize()
   }
 
   /// The unset default is the first item, and choosing saves at once.

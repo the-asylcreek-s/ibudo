@@ -112,6 +112,10 @@ final class ForwardedWorkspaceGraph {
   var filesSettings: IbudoConfig.Files {
     configurationProvider?()?.config.files ?? launchFilesSettings
   }
+  /// The viewer's own step for the Resize Pane keybindings, read per use like `browserSettings`.
+  var paneResizeStep: Int {
+    configurationProvider?()?.config.terminal.paneResizeStep ?? PaneResizeStep.default
+  }
   private let focus = PaneKeyboardFocusState()
   private(set) var focusRevision: UInt64 = 0
   private var focusRevisionAtPaletteOpen: UInt64 = 0
@@ -851,12 +855,13 @@ private struct ForwardedPane: View {
   var body: some View {
     if !writer.hidesContent {
       // The content keeps its place in the view tree through a drop, and so keeps its state.
-      content().overlay(alignment: .bottom) {
+      VStack(spacing: 0) {
         if hasStrip && !writer.acceptsStructuralActions {
           LocalServerPaneStatusView(
             message: "Remote server offline.", actionTitle: "Reconnect", action: reconnect,
             isStrip: true)
         }
+        content().frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     } else {
       VStack {

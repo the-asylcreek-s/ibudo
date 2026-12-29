@@ -143,6 +143,55 @@ struct PaneAttentionSwiftPMTests {
     #expect(inbox.needsYouCount == 2)
   }
 
+  @Test func theWalkFollowsTheBellAndStartsOver() {
+    var items = [
+      PaneAttentionItem(paneID: "working", level: .working, updatedAt: 9),
+      PaneAttentionItem(paneID: "failed", level: .finished(.failed), updatedAt: 8, ackThrough: 8),
+      PaneAttentionItem(paneID: "notice", level: .finished(.done), updatedAt: 7, noticeID: "n"),
+      PaneAttentionItem(paneID: "done", level: .finished(.done), updatedAt: 6, ackThrough: 6),
+      PaneAttentionItem(paneID: "older", level: .needsYou, updatedAt: 1),
+      PaneAttentionItem(paneID: "newer", level: .needsYou, updatedAt: 2),
+    ]
+    var walk = PaneAttentionWalk()
+    func next(from current: PaneContentID?) -> PaneContentID? {
+      walk.next(
+        in: PaneAttentionInbox(items: items) { _ in
+          PaneAttentionLocation(workspaceName: "w", tabTitle: "t", paneTitle: "p")
+        }, from: current)
+    }
+    #expect(next(from: "elsewhere") == "newer")
+    #expect(next(from: "newer") == "older")
+    #expect(next(from: "older") == "failed")
+    // Seeing a finished pane takes it out of the bell.
+    items.removeAll { $0.paneID == "failed" }
+    #expect(next(from: "failed") == "done")
+    items.removeAll { $0.paneID == "done" }
+    #expect(next(from: "done") == "newer")
+    // A pane that needs you again comes before the ones not shown yet.
+    items.append(PaneAttentionItem(paneID: "working", level: .needsYou, updatedAt: 10))
+    #expect(next(from: "newer") == "working")
+    #expect(next(from: "working") == "older")
+    #expect(next(from: "older") == "working")
+
+    items.removeAll { $0.paneID != "newer" }
+    #expect(next(from: "newer") == nil)
+  }
+
+  @Test func theWalkStartsAfterThePaneYouAreIn() {
+    let items = [
+      PaneAttentionItem(paneID: "a", level: .needsYou, updatedAt: 3),
+      PaneAttentionItem(paneID: "b", level: .needsYou, updatedAt: 2),
+      PaneAttentionItem(paneID: "c", level: .needsYou, updatedAt: 1),
+    ]
+    let inbox = PaneAttentionInbox(items: items) { _ in
+      PaneAttentionLocation(workspaceName: "w", tabTitle: "t", paneTitle: "p")
+    }
+    var walk = PaneAttentionWalk()
+    #expect(walk.next(in: inbox, from: "a") == "b")
+    #expect(walk.next(in: inbox, from: "b") == "c")
+    #expect(walk.next(in: inbox, from: "c") == "a")
+  }
+
   @Test func aNoticeOutlivesItsPaneAndNamesItsPlace() {
     let items = [
       PaneAttentionItem(

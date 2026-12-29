@@ -30,6 +30,7 @@ final class ForwardedFilesRuntime {
   static let previewActionIDs: Set<ActionID> = [
     "file_preview.open", "file_preview.refresh", "file_preview.copy_path",
     "file_preview.copy_selection", "file_preview.open_remote_sibling", "file_preview.download",
+    "file_preview.toggle_wrap", "file_preview.toggle_markdown",
   ]
   static let unavailable = ActionUnavailable(
     reason: "Files are unavailable on the owning server.",
@@ -142,7 +143,9 @@ final class ForwardedFilesRuntime {
   }
 
   func actionRefusal(_ id: ActionID) -> ActionUnavailable? {
-    if Self.previewActionIDs.contains(id), !supports(Self.previewMethods) {
+    if Self.previewActionIDs.contains(id), graph?.allowsOfflineNavigation(id) != true,
+      !supports(Self.previewMethods)
+    {
       return Self.unavailable
     }
     switch id {
@@ -814,7 +817,9 @@ final class ForwardedFilesRuntime {
         return service.download(location, serverID: graph.serverID) {
           try await graph.filePreviewDownloadReader(location)
         }
-      })
+      },
+      textToggleAvailability: previews.textToggleAvailability,
+      toggleText: previews.toggleText)
   }
 }
 

@@ -28,6 +28,7 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   let closer: PaneCloser?
   let creation: PaneCreation?
   let arrangement: PaneArrangement?
+  let resizeStep: @MainActor () -> Int
   let copyToPasteboard: @MainActor (String) -> Bool
 
   @MainActor
@@ -50,9 +51,35 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
       closer: closer,
       creation: creation,
       arrangement: arrangement,
+      resizeStep: resizeStep,
       copyToPasteboard: copyToPasteboard
     )
   }
+}
+
+/// The border a `pane.resize_…` request moves: left and up are negative.
+private struct PaneBorderMove {
+  let axis: SerializedSplitAxis
+  let points: Double
+
+  /// Nil when the request names a distance that is not above zero.
+  init?(_ request: ActionRequest, step: Int) {
+    let sign: Double
+    switch request.id {
+    case "pane.resize_left": (axis, sign) = (.horizontal, -1)
+    case "pane.resize_right": (axis, sign) = (.horizontal, 1)
+    case "pane.resize_up": (axis, sign) = (.vertical, -1)
+    default: (axis, sign) = (.vertical, 1)
+    }
+    switch request.payload["points"] {
+    case nil: points = sign * Double(step)
+    case .number(let value)? where value > 0 && value.isFinite: points = sign * value
+    default: return nil
+    }
+  }
+
+  static let invalidPoints = ActionUnavailable(
+    reason: "points must be a number above 0.", diagnosticCode: "invalid_request")
 }
 
 @MainActor
@@ -67,6 +94,7 @@ extension PaneActionHandlers {
     closer: PaneCloser? = nil,
     creation: PaneCreation? = nil,
     arrangement: PaneArrangement? = nil,
+    resizeStep: @escaping @MainActor () -> Int = { PaneResizeStep.default },
     titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil },
     askForTitle: @escaping @MainActor (String) -> String? = {
       AppShellTitleRenamePrompt.title(for: "Pane", currentTitle: $0)
@@ -84,6 +112,7 @@ extension PaneActionHandlers {
       closer: closer,
       creation: creation,
       arrangement: arrangement,
+      resizeStep: resizeStep,
       titleOrderSender: titleOrderSender,
       askForTitle: askForTitle,
       surfaceForTab: surfaceForTab,
@@ -102,6 +131,7 @@ extension PaneActionHandlers {
     closer: PaneCloser? = nil,
     creation: PaneCreation? = nil,
     arrangement: PaneArrangement? = nil,
+    resizeStep: @escaping @MainActor () -> Int = { PaneResizeStep.default },
     titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil },
     askForTitle: @escaping @MainActor (String) -> String? = {
       AppShellTitleRenamePrompt.title(for: "Pane", currentTitle: $0)
@@ -121,6 +151,7 @@ extension PaneActionHandlers {
       closer: closer,
       creation: creation,
       arrangement: arrangement,
+      resizeStep: resizeStep,
       copyToPasteboard: copyToPasteboard
     )
 
@@ -190,6 +221,10 @@ extension PaneActionHandlers {
       clearTitleAvailability: focusedAvailability(runtime),
       clearTitle: clearTitle.sync,
       clearTitleAsync: clearTitle.async,
+      resizeAvailability: resizeAvailability(runtime),
+      resize: resizeHandler(runtime),
+      balanceAvailability: balanceAvailability(runtime),
+      balance: balanceHandler(runtime),
       toggleMaximizeAvailability: maximizeAvailability(runtime),
       toggleMaximize: toggleMaximizeHandler(runtime),
       copyIDAvailability: focusedAvailability(runtime),
@@ -659,6 +694,68 @@ extension PaneActionHandlers {
         copy: runtime.copyToPasteboard
       )
     }
+  }
+
+  private static func resizeAvailability(
+    _ runtime: PaneActionRuntimeContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, context in
+      MainActor.assumeIsolated {
+        let runtime = runtime.scoped(to: context)
+        guard let border = PaneBorderMove(request, step: 0) else {
+          return .unavailable(PaneBorderMove.invalidPoints)
+        }
+        return borderAvailability(
+          request: request, context: context, store: runtime.store(), axis: border.axis)
+      }
+    }
+  }
+
+  private static func resizeHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedPaneHandler(runtime, spanName: "pane.operation.resize") {
+      request, target, runtime, _, _ in
+      guard let border = PaneBorderMove(request, step: runtime.resizeStep()) else {
+        return .unavailable(PaneBorderMove.invalidPoints)
+      }
+      return moveBorders(request, target: target, runtime: runtime) { surface, paneID in
+        surface.moveDivider(beside: paneID, along: border.axis, by: border.points)
+      }
+    }
+  }
+
+  private static func balanceAvailability(
+    _ runtime: PaneActionRuntimeContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, context in
+      MainActor.assumeIsolated {
+        let runtime = runtime.scoped(to: context)
+        return borderAvailability(
+          request: request, context: context, store: runtime.store(), axis: nil)
+      }
+    }
+  }
+
+  private static func balanceHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedPaneHandler(runtime, spanName: "pane.operation.balance") {
+      request, target, runtime, _, _ in
+      moveBorders(request, target: target, runtime: runtime) { surface, _ in surface.balancePanes() }
+    }
+  }
+
+  private static func moveBorders(
+    _ request: ActionRequest, target: PaneActionTarget, runtime: PaneActionRuntimeContext,
+    move: (BonsplitWorkspaceTabSurface, PaneContentID) -> PaneSurfaceOperationResult
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID, let paneID = target.paneID,
+      let surface = runtime.surfaceForTab(tabID)
+    else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard case .succeeded = move(surface, paneID) else {
+      return .unavailable(noBorderToMove)
+    }
+    return succeeded(request.id)
   }
 
   private static func toggleMaximizeHandler(
