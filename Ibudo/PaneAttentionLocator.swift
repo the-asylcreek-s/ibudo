@@ -52,9 +52,9 @@ extension IbudoRuntime {
   }
 
   /// True when the displayed server, workspace and tab show the pane. A pane behind another one in
-  /// its slot, or behind a maximized pane, is not shown.
+  /// its slot, behind a maximized pane, or behind the floating pane is not shown.
   func isPaneDisplayed(_ paneID: PaneContentID) -> Bool {
-    if floatingPane.paneID == paneID { return true }
+    if let floatingPaneID = floatingPane.paneID { return floatingPaneID == paneID }
     return displayedWorkspaces?.selectedTabStore.selectedTab?.isPaneVisible(paneID) == true
   }
 

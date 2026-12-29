@@ -356,6 +356,15 @@ final class FloatingPaneControllerTests: XCTestCase {
     XCTAssertTrue(
       questions[0].hasSuffix("is still running in the floating pane. Quitting ends it."))
   }
+
+  func testAPaneBehindTheFloatingPaneIsNotOnScreen() async throws {
+    XCTAssertTrue(runtime.isPaneDisplayed(pane))
+
+    let (paneID, _) = try await open()
+
+    XCTAssertTrue(runtime.isPaneDisplayed(paneID))
+    XCTAssertFalse(runtime.isPaneDisplayed(pane))
+  }
 }
 
 @MainActor

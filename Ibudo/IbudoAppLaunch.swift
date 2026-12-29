@@ -800,6 +800,7 @@ final class IbudoAppLaunch {
         isDisplayed: { [weak initializedRuntime] in
           guard let initializedRuntime else { return false }
           return initializedRuntime.remoteServers.activeServerID == nil
+            && initializedRuntime.floatingPane.paneID == nil
         })
     }
     let gitBranchInputModalCoordinator = installGitBranchInputModal(
