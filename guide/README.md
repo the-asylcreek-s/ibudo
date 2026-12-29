@@ -54,7 +54,7 @@ Workspace (local Mac or connected remote Mac)
 
 ## Guide contents
 
-- **[Panes & Layouts](panes-and-layouts.md)** — Terminal panes, splits vs. slots, Programs, Browser panes, File Previews, and Diff panes
+- **[Panes & Layouts](panes-and-layouts.md)** — Terminal panes, splits vs. slots, floating panes, popups, Programs, Browser panes, File Previews, and Diff panes
 - **[Command Palette & Keybindings](command-palette-and-shortcuts.md)** — All 14 palette scopes, leader key groups, complete default keybindings, **Settings → Keybindings**, and editing `keymap.jsonc`
 - **[Sidebars, Git, Composer & Snippets](sidebars-and-workflows.md)** — Context-following Files, Git & GitHub PRs, Ports, Composer & comment chips, and Snippets
 - **[Remote Macs & SSH](remote-and-ssh.md)** — Remote Mac workspaces vs. managed SSH panes, SSH profiles, uploads, and port forwarding
