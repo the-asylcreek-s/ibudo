@@ -86,6 +86,7 @@ extension ForwardedWorkspaceGraph {
       isActive: { [weak self] in
         guard let self, servicesAvailable else { return false }
         return isDisplayed || terminalRuntimeRegistry.popup.paneID != nil
+          || terminalRuntimeRegistry.floatingPaneID != nil
       })
     terminalRuntimeRegistry.bindSSHStartupProgressHandler { [weak self] paneID, progress in
       self?.updateSSHPane(paneID) { $0.updateSSHStartupProgress(progress, for: paneID) }

@@ -800,45 +800,45 @@ final class ForwardedWorkspaceGraph {
         return
       }
       terminalBootstrap.prepareRestoredManagedSSH(in: workspaceStore.selectedTabStore)
-      // The popup's pane may be in another workspace.
-      let popupPane = workspaceStore.workspaces.lazy.flatMap(\.tabStore.tabs)
-        .flatMap(\.paneContents).first { $0.id == self.terminalRuntimeRegistry.popup.paneID }
-      if let popupPane { managed.prepare(popupPane) }
+      // A pane in its own window may be in another workspace.
+      for pane in workspaceStore.workspaces.flatMap(\.tabStore.tabs).flatMap(\.paneContents)
+      where terminalRuntimeRegistry.hasOwnWindow(pane.id) {
+        managed.prepare(pane)
+      }
     }
   }
 
-  /// Whether the pane can be on screen: its graph is, or it is in the popup.
+  /// Whether the pane can be on screen: its graph is, or it has its own window.
   func views(_ paneID: PaneContentID) -> Bool {
-    isDisplayed || terminalRuntimeRegistry.popup.paneID == paneID
+    isDisplayed || terminalRuntimeRegistry.hasOwnWindow(paneID)
   }
 
   /// A viewer with a paste still running stays until it ends, while the server is reachable. The
   /// owner's connections stay observed that long, so a dropped one still ends the paste. The
-  /// popup's viewer stays, and keeps its screen through a drop.
+  /// viewer of a pane in its own window stays, and keeps its screen through a drop.
   func releaseHiddenSSHViewers() {
     // A shown graph keeps its viewers, and so their screens, through a drop.
     let keepsViewers = isDisplayed && suspended && !retired && !sessionWriter.hidesContent
     var pasting = false
-    var popupPane: PaneContentRecord?
+    var ownWindowPanes: [PaneContentRecord] = []
     for pane in workspaceStore.workspaces.flatMap({ $0.tabStore.tabs }).flatMap(\.paneContents)
     where pane.kind == .sshTerminal {
-      let inPopup =
-        !retired && !sessionWriter.hidesContent
-        && terminalRuntimeRegistry.popup.paneID == pane.id
-      if inPopup { popupPane = pane }
+      let hasOwnWindow =
+        !retired && !sessionWriter.hidesContent && terminalRuntimeRegistry.hasOwnWindow(pane.id)
+      if hasOwnWindow { ownWindowPanes.append(pane) }
       guard terminalRuntimeRegistry.hasLiveEntry(pane.id) else { continue }
-      if keepsViewers || (inPopup && !servicesAvailable) {
+      if keepsViewers || (hasOwnWindow && !servicesAvailable) {
         // The paste must not arrive after the reconnect.
         terminalRuntimeRegistry.cancelImagePaste(for: pane.id)
       } else if servicesAvailable && terminalRuntimeRegistry.isImagePasteLoading(for: pane.id) {
         pasting = true
-      } else if !inPopup {
+      } else if !hasOwnWindow {
         terminalRuntimeRegistry.destroy(pane.id)
       }
     }
     if !pasting {
       terminalBootstrap.managedSSHRuntime?.cancelPreparations()
-      if let popupPane { terminalBootstrap.managedSSHRuntime?.prepare(popupPane) }
+      for pane in ownWindowPanes { terminalBootstrap.managedSSHRuntime?.prepare(pane) }
     }
   }
 

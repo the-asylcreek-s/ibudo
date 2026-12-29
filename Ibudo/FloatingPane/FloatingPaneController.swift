@@ -301,6 +301,7 @@ final class FloatingPaneController {
     floating.watch.cancel()
     floating.tabs.floatingTabID = nil
     floating.home.registry.floatingPaneID = nil
+    floating.home.graph?.refreshManagedSSHViewers()
     let hadKeyboard = panel?.isKeyWindow == true
     panel?.dismiss()
     panel = nil

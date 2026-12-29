@@ -29,9 +29,9 @@ extension RuntimePersistenceComposition {
       dependencies.inputs.presentation.workspaceProjectionInvalidationObserver
     let traceRecorder = dependencies.foundation.traceRecorder
     let bootstrap = dependencies.terminal.bootstrap
-    // A pane of this Mac can be reconnected from the popup while another Mac is on screen.
+    // A pane of this Mac can be reconnected in its own window while another Mac is on screen.
     let views: @MainActor (PaneContentID) -> Bool = { paneID in
-      runtimeReference.runtime?.remoteServers.activeGraph == nil || registry.popup.paneID == paneID
+      runtimeReference.runtime?.remoteServers.activeGraph == nil || registry.hasOwnWindow(paneID)
     }
     bootstrap.reconnectSSHPane = { [weak bootstrap] paneID in
       guard views(paneID) else { return false }

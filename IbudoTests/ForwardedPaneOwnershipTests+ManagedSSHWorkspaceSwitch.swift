@@ -4,6 +4,7 @@ import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
+import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoAppShell
@@ -108,6 +109,16 @@ extension ForwardedPaneOwnershipTests {
   }
 
   func testHidingTheGraphKeepsTheSSHViewerOfThePopupPane() async throws {
+    try await assertHidingKeepsTheViewer { $0.popup.paneID = $1 }
+  }
+
+  func testHidingTheGraphKeepsTheSSHViewerOfTheFloatingPane() async throws {
+    try await assertHidingKeepsTheViewer { $0.floatingPaneID = $1 }
+  }
+
+  private func assertHidingKeepsTheViewer(
+    ofPaneMarkedBy mark: (TerminalRuntimeRegistry, PaneContentID?) -> Void
+  ) async throws {
     let (stream, resource) = try await startSSHWorkspaceStream()
     let graph = stream.graph
     defer { graph.retire() }
@@ -116,13 +127,13 @@ extension ForwardedPaneOwnershipTests {
     await stream.owner.publishSSH(state: "connected", milestones: [])
     try await eventually { registry.managedSSHResource(for: Self.sshPane) == resource }
     select("base", on: graph)
-    registry.popup.paneID = Self.sshPane
+    mark(registry, Self.sshPane)
 
     graph.isDisplayed = false
 
     XCTAssertEqual(registry.managedSSHResource(for: Self.sshPane), resource)
     XCTAssertEqual(stream.adapter.destroyedPaneContentIDs, [])
-    registry.popup.paneID = nil
+    mark(registry, nil)
     graph.refreshManagedSSHViewers()
     XCTAssertEqual(stream.adapter.destroyedPaneContentIDs, [Self.sshPane])
   }

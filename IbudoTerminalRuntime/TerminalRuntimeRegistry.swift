@@ -517,9 +517,13 @@ public final class TerminalRuntimeRegistry {
     popup.paneID == paneContentID && ownWindowHasKeyboard(paneContentID)
   }
 
-  /// Whether the pane is the popup's or the floating one, and its window has the keyboard.
+  /// Whether the pane is the popup's or the floating one.
+  public func hasOwnWindow(_ paneContentID: PaneContentID) -> Bool {
+    popup.paneID == paneContentID || floatingPaneID == paneContentID
+  }
+
   public func ownWindowHasKeyboard(_ paneContentID: PaneContentID) -> Bool {
-    (popup.paneID == paneContentID || floatingPaneID == paneContentID)
+    hasOwnWindow(paneContentID)
       && hostViews[paneContentID]?.window?.isKeyWindow == true
   }
 
