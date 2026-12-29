@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
 )
@@ -120,9 +119,14 @@ func serveFakeRemoteProbe(t *testing.T, socket string, reply func() remoteProbeF
 			if err != nil {
 				return
 			}
-			func() {
-				defer conn.Close()
-				_ = conn.SetDeadline(time.Now().Add(time.Second))
+			// Idle connections wait, as the front holds channels open ahead of time.
+			go func() {
+				// Close alone is not seen while a process another test is spawning
+				// still holds the descriptor.
+				defer func() {
+					_ = conn.(*net.UnixConn).CloseWrite()
+					_ = conn.Close()
+				}()
 				line, err := bufio.NewReader(conn).ReadString('\n')
 				if err != nil {
 					return
@@ -134,6 +138,9 @@ func serveFakeRemoteProbe(t *testing.T, socket string, reply func() remoteProbeF
 				case strings.Contains(line, `"method":"server.info"`) &&
 					strings.Contains(line, fmt.Sprintf(`"version":%d,`, hostapi.Version)):
 					_, _ = fmt.Fprint(conn, frames.info)
+				default:
+					// Any other request learns which forward carried it.
+					_, _ = fmt.Fprintln(conn, filepath.Base(socket))
 				}
 			}()
 		}

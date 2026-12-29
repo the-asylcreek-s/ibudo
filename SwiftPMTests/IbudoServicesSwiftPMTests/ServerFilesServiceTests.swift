@@ -13,6 +13,7 @@ final class ServerFilesServiceTests: XCTestCase {
     let unavailable: Bool
     let watchedDirectories: [String]?
     let watchesOneWrite: Bool
+    var restartsBeforeEveryStat = false
     init(
       unavailable: Bool = false, watchedDirectories: [String]? = nil, watchesOneWrite: Bool = false
     ) {
@@ -21,18 +22,33 @@ final class ServerFilesServiceTests: XCTestCase {
       self.watchesOneWrite = watchesOneWrite
     }
     func changeOwner() { installation = "other" }
-    func changeEpoch() { epoch = "next" }
+    func changeEpoch() { epoch += "+" }
+    func restartBeforeEveryStat() { restartsBeforeEveryStat = true }
     func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
       if unavailable { throw ServerServiceError.disconnected }
       let envelope = try JSONSerialization.jsonObject(with: request) as! [String: Any]
       let service = envelope["service"] as! [String: Any]
       let method = service["method"] as! String
       methods.append(method)
+      if method == "files.stat" {
+        if restartsBeforeEveryStat { changeEpoch() }
+        if (service["identity"] as! [String: String])["epoch"] != epoch {
+          return try reply(
+            to: service,
+            with: [
+              "error": [
+                "code": "stale_identity", "message": "stale", "phase": "before_execution",
+              ]
+            ])
+        }
+      }
       let value: Any
       switch method {
       case "server.info":
         value =
           ["hostname": "host", "home": "/owner", "os": "darwin", "methods": []] as [String: Any]
+      case "files.stat":
+        value = ["kind": "file", "size": 5] as [String: Any]
       case "files.list":
         listNoise.append((service["payload"] as! [String: Any])["noise"] as? [String])
         value =
@@ -65,15 +81,55 @@ final class ServerFilesServiceTests: XCTestCase {
         value = reply
       default: throw ServerServiceError.unsupported
       }
-      return try JSONSerialization.data(withJSONObject: [
-        "type": "service",
-        "service": [
-          "version": 1, "id": service["id"]!,
-          "identity": ["serverID": installation, "epoch": epoch],
-          "revision": 0, "result": value,
-        ],
-      ])
+      return try reply(to: service, with: ["result": value])
     }
+    private func reply(to service: [String: Any], with body: [String: Any]) throws -> Data {
+      var response: [String: Any] = [
+        "version": 1, "id": service["id"]!,
+        "identity": ["serverID": installation, "epoch": epoch], "revision": 0,
+      ]
+      response.merge(body) { _, new in new }
+      return try JSONSerialization.data(withJSONObject: ["type": "service", "service": response])
+    }
+  }
+
+  func testALaterOpenSkipsServerInfo() async throws {
+    let transport = Transport()
+    let service = ServerFilesService(client: ServerServiceClient(transport: transport))
+
+    _ = try await service.openingStat(root: "/root", path: "/root/file")
+    _ = try await service.openingStat(root: "/root", path: "/root/file")
+
+    let methods = await transport.methods
+    XCTAssertEqual(methods, ["server.info", "files.stat", "files.stat"])
+  }
+
+  func testAnOpenAfterAServerRestartRunsOnceMoreOnTheNewRun() async throws {
+    let transport = Transport()
+    let service = ServerFilesService(client: ServerServiceClient(transport: transport))
+    let first = try await service.openingStat(root: "/root", path: "/root/file")
+    await transport.changeEpoch()
+
+    let next = try await service.openingStat(root: "/root", path: "/root/file")
+
+    XCTAssertNotEqual(next.identity.epoch, first.identity.epoch)
+    let methods = await transport.methods
+    XCTAssertEqual(
+      methods, ["server.info", "files.stat", "files.stat", "server.info", "files.stat"])
+  }
+
+  func testASecondStaleRefusalSurfaces() async throws {
+    let transport = Transport()
+    await transport.restartBeforeEveryStat()
+    let service = ServerFilesService(client: ServerServiceClient(transport: transport))
+
+    do {
+      _ = try await service.openingStat(root: "/root", path: "/root/file")
+      XCTFail("Accepted a refused stat")
+    } catch { XCTAssertEqual(error as? ServerServiceError, .staleIdentity) }
+
+    let methods = await transport.methods
+    XCTAssertEqual(methods.filter { $0 == "files.stat" }.count, 2)
   }
 
   func testListingSendsTheNoiseNamesAndNoneWithNoiseShown() async throws {

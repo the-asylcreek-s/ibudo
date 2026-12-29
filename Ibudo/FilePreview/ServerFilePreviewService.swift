@@ -17,9 +17,8 @@ struct ServerFilePreviewService: Sendable {
     var unanswered = false
     do {
       guard let local = location.local else { throw ServerServiceError.invalidResponse }
-      let owner = try await service.identity()
       let root = local.rootPath ?? "/"
-      let stat = try await service.stat(root: root, path: local.path, identity: owner)
+      let (stat, owner) = try await service.openingStat(root: root, path: local.path)
       byteCount = stat.size
       if stat.kind == "directory" {
         resolution = .directory

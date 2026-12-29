@@ -137,9 +137,7 @@ struct FilePreviewExternalActions {
   ) -> FilePreviewActionResult {
     Task { @MainActor in
       do {
-        let owner = try await service.identity()
-        _ = try await service.stat(
-          root: location.rootPath ?? "/", path: location.path, identity: owner)
+        _ = try await service.openingStat(root: location.rootPath ?? "/", path: location.path)
         guard model(for: target)?.context.location.local == location else { return }
         let url = URL(fileURLWithPath: location.path)
         _ = open ? openExternally(url) : revealInFinder(url)

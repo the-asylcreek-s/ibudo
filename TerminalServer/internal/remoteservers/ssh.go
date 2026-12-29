@@ -1,11 +1,13 @@
 package remoteservers
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"ibudo-terminal-server/internal/sshprofile"
@@ -17,6 +19,7 @@ const (
 	remoteDiscoveryLimit  = 4096
 	remoteDiscoveryMarker = "ibudo-remote-server-v1"
 	remoteSSHReadyPoll    = 50 * time.Millisecond
+	bulkRestartPause      = 5 * time.Second
 )
 
 const remoteDiscoveryScript = `set -eu
@@ -65,7 +68,9 @@ func remoteSSHArguments(profile sshprofile.Profile, localSocket, remoteSocket, r
 	args = append(args, "-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none",
 		"-o", "ForkAfterAuthentication=no", "-o", "PermitLocalCommand=no", "-o", "ForwardAgent=no",
 		"-o", "ForwardX11=no", "-o", "RemoteCommand=none",
-		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
+		// Nothing else watches the second ssh. This ends it about 20 s after the other
+		// side goes silent; a slow transfer is not silence, as every packet counts.
+		"-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
 		"-o", "ConnectTimeout="+strconv.Itoa(timeout))
 	if localSocket == "" {
 		args = append(args, "-o", "SessionType=default", "-o", "ClearAllForwardings=yes")
@@ -130,6 +135,10 @@ func remoteSSHFailure(stderr, fallback string) string {
 // Connect reaches the other Mac's server. A non-empty remoteSocket from an earlier
 // link skips discovery, which costs a second ssh handshake.
 func Connect(ctx context.Context, executable, relativeSocket string, profile sshprofile.Profile, remoteSocket string) (*Link, Failure) {
+	return connect(ctx, executable, relativeSocket, profile, remoteSocket, bulkRestartPause)
+}
+
+func connect(ctx context.Context, executable, relativeSocket string, profile sshprofile.Profile, remoteSocket string, bulkPause time.Duration) (*Link, Failure) {
 	args, err := remoteSSHArguments(profile, "", "", relativeSocket)
 	if err != nil {
 		return nil, Failure{"profile_missing", "connect"}
@@ -138,7 +147,7 @@ func Connect(ctx context.Context, executable, relativeSocket string, profile ssh
 		return nil, Failure{"ssh_failed", "findServer"}
 	}
 	if remoteSocket != "" {
-		link, failure := forwardRemoteSSH(ctx, executable, profile, remoteSocket)
+		link, failure := forwardRemoteSSH(ctx, executable, profile, remoteSocket, bulkPause)
 		if failure.Code != "server_not_running" {
 			return link, failure
 		}
@@ -164,17 +173,19 @@ func Connect(ctx context.Context, executable, relativeSocket string, profile ssh
 	if code != "" {
 		return nil, Failure{code, "findServer"}
 	}
-	return forwardRemoteSSH(ctx, executable, profile, remoteSocket)
+	return forwardRemoteSSH(ctx, executable, profile, remoteSocket, bulkPause)
 }
 
-func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile.Profile, remoteSocket string) (*Link, Failure) {
+func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile.Profile, remoteSocket string, bulkPause time.Duration) (*Link, Failure) {
 	directory, err := os.MkdirTemp("/tmp", "ibudo-forward-")
 	if err != nil {
 		return nil, Failure{"ssh_failed", "connect"}
 	}
-	socket := filepath.Join(directory, "s")
-	args, err := remoteSSHArguments(profile, socket, remoteSocket, "")
-	if err != nil || len(socket) > remoteUnixPathLimit {
+	socket, sshSocket := filepath.Join(directory, "s"), filepath.Join(directory, "ssh")
+	bulkSocket := filepath.Join(directory, "bulk")
+	args, err := remoteSSHArguments(profile, sshSocket, remoteSocket, "")
+	bulkArgs, bulkErr := remoteSSHArguments(profile, bulkSocket, remoteSocket, "")
+	if err != nil || bulkErr != nil || len(bulkSocket) > remoteUnixPathLimit {
 		_ = os.RemoveAll(directory)
 		return nil, Failure{"ssh_failed", "connect"}
 	}
@@ -187,26 +198,80 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile
 		process.stop()
 		_ = os.RemoveAll(directory)
 	}
-	info, failure := waitForRemoteSSH(ctx, socket, process)
+	info, failure := waitForRemoteSSH(ctx, sshSocket, process)
 	if failure.Code != "" {
 		closeLink()
 		return nil, failure
 	}
+	f, err := startFront(socket, sshSocket)
+	if err != nil {
+		closeLink()
+		return nil, Failure{"ssh_failed", "connect"}
+	}
+	// ctx bounds this connect attempt only; the second ssh lives as long as the front.
+	f.workers.Go(func() {
+		keepBulk(f.typing.ctx, f, executable, bulkArgs, bulkSocket, info, bulkPause)
+	})
 	return &Link{
-		Info: info, SocketPath: socket, RemoteSocket: remoteSocket, Exited: process.done, Close: closeLink,
+		Info: info, SocketPath: socket, RemoteSocket: remoteSocket, Exited: process.done,
+		Close: func() {
+			f.stop()
+			closeLink()
+		},
+		// The health check dials ssh itself: it must show that a new channel still opens.
 		probe: func(ctx context.Context) (Probe, string) {
-			process.stderr.reset()
-			info, code := probeRemoteServer(ctx, socket)
-			switch code {
-			case "", remoteViewerVersionLower, remoteServerVersionLower:
-			case remoteProbeUnavailable:
-				code = remoteSSHFailure(process.stderr.text(), "connection_lost")
-			default:
-				code = "connection_lost"
-			}
-			return info, code
+			return probeLink(ctx, sshSocket, &process.stderr, &f.typing.received, info)
 		},
 	}, Failure{}
+}
+
+// probeLink checks a connection. Its answer can wait behind a large transfer
+// past the deadline, so data still arriving there also shows that it is alive.
+func probeLink(ctx context.Context, socket string, stderr *remoteSSHOutput, received *atomic.Uint64, pinned Probe) (Probe, string) {
+	before := received.Load()
+	stderr.reset()
+	info, code := probeRemoteServer(ctx, socket)
+	switch code {
+	case "", remoteViewerVersionLower, remoteServerVersionLower:
+	case remoteProbeUnavailable, remoteProbeTimedOut:
+		explained := remoteSSHFailure(stderr.text(), "")
+		if explained == "" && code == remoteProbeTimedOut && received.Load() != before {
+			return pinned, ""
+		}
+		code = cmp.Or(explained, "connection_lost")
+	default:
+		code = "connection_lost"
+	}
+	return info, code
+}
+
+// keepBulk runs the second ssh and starts it again when it ends. One that cannot
+// connect is left alone until the next link: some key agents ask the user for every login.
+func keepBulk(ctx context.Context, f *front, executable string, args []string, socket string, first Probe, bulkPause time.Duration) {
+	for {
+		// A killed ssh leaves its socket behind, and the next one cannot bind over it.
+		_ = os.Remove(socket)
+		process, err := startRemoteSSH(ctx, executable, args, false)
+		if err != nil {
+			return
+		}
+		ready, cancel := context.WithTimeout(ctx, remoteAddTimeout)
+		info, failure := waitForRemoteSSH(ready, socket, process)
+		cancel()
+		works := failure.Code == "" && info.InstallationID == first.InstallationID && info.Epoch == first.Epoch
+		if works {
+			f.useBulk(socket, process.done)
+		}
+		process.stop()
+		if !works {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(bulkPause):
+		}
+	}
 }
 
 func waitForRemoteSSH(ctx context.Context, socket string, process *remoteSSHProcess) (Probe, Failure) {
@@ -237,7 +302,7 @@ func waitForRemoteSSH(ctx context.Context, socket string, process *remoteSSHProc
 				default:
 					return info, Failure{}
 				}
-			case remoteProbeUnavailable, remoteProbeEpochChanged:
+			case remoteProbeUnavailable, remoteProbeTimedOut, remoteProbeEpochChanged:
 			default:
 				return fail(code)
 			}

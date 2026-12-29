@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +22,7 @@ const (
 	remoteProbeDeadline      = 5 * time.Second
 	remoteProbeFrameLimit    = 64 * 1024
 	remoteProbeUnavailable   = "probe_unavailable"
+	remoteProbeTimedOut      = "probe_timed_out"
 	remoteProbeEpochChanged  = "probe_epoch_changed"
 	remoteViewerVersionLower = hostapi.ViewerVersionLower
 	remoteServerVersionLower = hostapi.RemoteVersionLower
@@ -126,15 +129,23 @@ func remoteServerExchange(ctx context.Context, socket, request string, reply any
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
-	if _, err := io.WriteString(conn, request); err != nil {
+	// A timeout can be a busy link that is still alive. A connection that ended is not.
+	unanswered := func(err error) string {
+		if ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded) {
+			return remoteProbeTimedOut
+		}
 		return remoteProbeUnavailable
+	}
+	if _, err := io.WriteString(conn, request); err != nil {
+		return unanswered(err)
 	}
 	frame, err := bufio.NewReaderSize(conn, remoteProbeFrameLimit).ReadSlice('\n')
 	if err != nil {
-		if err == bufio.ErrBufferFull || len(frame) != 0 {
+		code := unanswered(err)
+		if code != remoteProbeTimedOut && (err == bufio.ErrBufferFull || len(frame) != 0) {
 			return "ssh_failed"
 		}
-		return remoteProbeUnavailable
+		return code
 	}
 	if json.Unmarshal(frame, reply) != nil {
 		return "ssh_failed"

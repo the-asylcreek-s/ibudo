@@ -26,14 +26,14 @@ extension FileTreeRuntimeStore {
     }
     Task { @MainActor in
       do {
-        let owner = try await service.identity()
         let metadata: ServerFilesService.Metadata
         var linkTarget: (path: String, root: String)?
         do {
-          metadata = try await service.stat(root: root.rootPath, path: path, identity: owner)
+          metadata = try await service.openingStat(root: root.rootPath, path: path).metadata
         } catch ServerServiceError.remote("invalid_path", let message)
           where followsLinkedFiles
         {
+          let owner = try await service.identity(reusingVerified: true)
           let linked = try await service.resolve(path: path, identity: owner)
           guard linked.kind != "directory" else { throw ServerServiceError.remote(code: "invalid_path", message: message) }
           let folder = FilePreviewSymlinkTarget.containingFolder(of: linked.path)
