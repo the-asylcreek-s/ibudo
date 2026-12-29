@@ -39,9 +39,7 @@ struct SettingsFieldView: View {
 
   var body: some View {
     row
-      // The grouped form's row padding is fixed, so larger text gets the difference here.
-      .padding(.vertical, IbudoTheme.scaledExtra(4))
-      .help(setting.help)
+      .help(help)
       .onAppear { if !field.dirty { reset() } }
       .onChange(of: focused) { _, focused in
         if focused { beginEditing() } else if field.dirty { commit() }
@@ -84,7 +82,7 @@ struct SettingsFieldView: View {
             SettingsResetButton(setting: setting, action: remove)
           }
         }
-        SettingsHelpText(rowHelp)
+        if let note { SettingsHelpText(note) }
         if configuration.isPendingRestart(setting) {
           SettingsHelpText("Pending restart", color: IbudoTheme.warning)
         }
@@ -102,20 +100,34 @@ struct SettingsFieldView: View {
     case .uiFontStyle, .monoFontStyle: "Style"
     case .uiFontSize, .monoFontSize: "Size"
     case .monoFontWeight: "Weight"
+    case .ghosttyConfigPath: "Config path"
+    case .paneTabs: "Tabs"
     default: setting.label
     }
   }
 
-  private var rowHelp: String {
+  /// Only what someone needs before they choose. The rest shows on hover.
+  private var note: String? {
+    switch setting {
+    case .notificationsEnabled: "When off, they wait in the bell."
+    case .monoFontWeight: "Variable fonts only, such as Maple Mono."
+    case .shellIntegration: "Shells already open keep how they started."
+    case .tmuxDiscovery: "Also needed for Neovim inside tmux."
+    default: nil
+    }
+  }
+
+  private var help: String {
     switch setting {
     case .uiFont: "Unset uses the system font."
     case .uiFontStyle: "Heavier text, like titles, keeps its weight and only follows italic."
     case .uiFontSize: "In points. The interface scales with it."
-    case .monoFont: "Unset follows Ghostty, then the system monospaced font."
+    case .monoFont:
+      "Unset follows Ghostty, then the system monospaced font. Changes reload open terminals, including SSH and forwarded ones."
     case .monoFontStyle: "On variable fonts the weight setting overrides the weight of the face."
     case .monoFontSize: "In points, for terminals and code."
     case .shellIntegration:
-      "Follows Ghostty until you change it. Existing shells keep their startup behavior."
+      "Follows Ghostty until you change it. Changes reload open terminals, including SSH and forwarded ones."
     default: setting.help
     }
   }
@@ -132,30 +144,27 @@ struct SettingsFieldView: View {
     switch setting.controlKind {
     case .names:
       EmptyView()  // Drawn by `SettingsNamesRow`, across the whole row.
-    case .text, .number:
-      TextField(
-        setting.label,
-        text: Binding(
-          get: { field.text },
-          set: { value in
-            beginEditing()
-            field.text = value
-            field.removesOverride = false
-            field.dirty = true
-          })
-      )
-      .labelsHidden().textFieldStyle(.roundedBorder)
-      .frame(width: IbudoTheme.scaled(setting.controlKind == .number ? 80 : 190))
-      .focused($focused).onSubmit { commit() }
-      .accessibilityIdentifier(setting.rawValue)
+    case .text:
+      textField.frame(width: IbudoTheme.scaled(220))
+    case .number:
+      HStack(spacing: IbudoTheme.scaled(9)) {
+        textField.multilineTextAlignment(.trailing).frame(width: IbudoTheme.scaled(58))
+          // Saved on release, so a held key writes the file once.
+          .onKeyPress(keys: [.upArrow, .downArrow], phases: .all) { press in
+            // macOS sends no key release while ⌘ is down, so the step would not be saved.
+            guard !press.modifiers.contains(.command) else { return .ignored }
+            if press.phase == .up { commit() } else { step(up: press.key == .upArrow) }
+            return .handled
+          }
+        // As wide as the longest unit in the section, so the boxes line up.
+        Text(setting == .runtimeLogRetention ? "minutes" : setting.unit(for: "") ?? "").hidden()
+          .overlay(alignment: .leading) { Text(setting.unit(for: field.text) ?? "").fixedSize() }
+      }
     case .folder:
       // Like Safari's download location: one pop-up for the folder, "Ask every time" and Other….
-      IbudoPopUpButton(
-        selection: field.text,
-        options: folderOptions,
-        sizesToSelection: true,
-        accessibilityLabel: setting.label,
-        accessibilityIdentifier: setting.rawValue
+      SettingsPopUp(
+        selection: field.text, options: folderOptions, label: setting.label,
+        identifier: setting.rawValue
       ) { value in
         if value.isEmpty { remove() } else if value != field.text { choose(value) }
       }
@@ -174,11 +183,14 @@ struct SettingsFieldView: View {
             field.dirty = true
             commit()
           })
-      ).labelsHidden().toggleStyle(.switch).accessibilityIdentifier(setting.rawValue)
+      ).labelsHidden().accessibilityIdentifier(setting.rawValue)
     case .choice(let values):
       popUp(
         values.map {
-          .option($0, title: $0.replacingOccurrences(of: "_", with: " ").capitalized)
+          .option(
+            $0,
+            title: $0 == BrowserSearchEngine.duckDuckGo.rawValue
+              ? "DuckDuckGo" : $0.replacingOccurrences(of: "_", with: " ").capitalized)
         })
     case .points(let values):
       popUp(values.map { .option(String($0), title: "\($0) points") })
@@ -186,7 +198,7 @@ struct SettingsFieldView: View {
       let current =
         Double(field.text) ?? Double(setting.value(in: configuration.current.config)) ?? 0
       HStack {
-        Slider(
+        SettingsSlider(
           value: Binding(
             get: { current },
             set: { raw in
@@ -198,7 +210,7 @@ struct SettingsFieldView: View {
               field.dirty = true
               // Only the window background has a live preview; other sliders apply on release.
               if setting == .backgroundOpacity { configuration.previewOpacity(value) }
-            }), in: range, step: 0.01,
+            }), range: range,
           onEditingChanged: { editing in
             if editing { beginEditing() } else if field.dirty { commit() }
           }
@@ -214,14 +226,38 @@ struct SettingsFieldView: View {
     }
   }
 
+  private var textField: some View {
+    TextField(
+      setting.label,
+      text: Binding(
+        get: { field.text },
+        set: { value in
+          beginEditing()
+          field.text = value
+          field.removesOverride = false
+          field.dirty = true
+        }), prompt: Text(verbatim: "")
+    )
+    .labelsHidden().settingsField()
+    .focused($focused).onSubmit { commit() }
+    .accessibilityIdentifier(setting.rawValue)
+  }
+
+  private func step(up: Bool) {
+    let saved = setting.value(in: configuration.current.config)
+    guard let value = Int(field.text) ?? Int(saved),
+      let next = setting.stepped(value, up: up)
+    else { return }
+    beginEditing()
+    field.text = String(next)
+    field.removesOverride = false
+    field.dirty = true
+  }
+
   /// Choosing saves at once.
   private func popUp(_ options: [IbudoPopUpOption<String>]) -> some View {
-    IbudoPopUpButton(
-      selection: field.text,
-      options: options,
-      sizesToSelection: true,
-      accessibilityLabel: setting.label,
-      accessibilityIdentifier: setting.rawValue
+    SettingsPopUp(
+      selection: field.text, options: options, label: setting.label, identifier: setting.rawValue
     ) { value in
       beginEditing()
       field.text = value
@@ -241,9 +277,8 @@ struct SettingsFieldView: View {
       options.append(.option(selection, title: selection))
     }
     options += items.map { .option($0.value, title: $0.label) }
-    return IbudoPopUpButton(
-      selection: selection, options: options, sizesToSelection: true,
-      accessibilityLabel: setting.label, accessibilityIdentifier: setting.rawValue
+    return SettingsPopUp(
+      selection: selection, options: options, label: setting.label, identifier: setting.rawValue
     ) { $0.isEmpty ? remove() : choose($0) }
     // Hugs the selected title like the other pop-ups instead of the longest family name.
     .fixedSize()

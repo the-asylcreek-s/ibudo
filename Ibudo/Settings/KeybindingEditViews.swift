@@ -34,7 +34,7 @@ struct KeybindingKeysBox: View {
     }
     .padding(.horizontal, IbudoTheme.scaled(8))
     .frame(minHeight: IbudoTheme.scaled(24))
-    .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 6))
+    .background(SettingsStyle.fieldFill, in: .rect(cornerRadius: 6))
     .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(IbudoTheme.accent, lineWidth: 1.5) }
     .contentShape(Rectangle())
   }
@@ -163,10 +163,10 @@ struct KeybindingStrip: View {
       HStack(spacing: IbudoTheme.scaled(8)) {
         if case .ask = open.step {
           button("Replace", identifier: "replace") { editor.replace() }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(SettingsButtonStyle(tint: IbudoTheme.accent))
         } else if isFirstStep, let row, row.entry != nil {
           button(removeTitle, identifier: "remove") { editor.remove() }
-            .buttonStyle(.borderedProminent).tint(IbudoTheme.error)
+            .buttonStyle(SettingsButtonStyle(tint: IbudoTheme.error))
         }
         button("Cancel", identifier: "cancel") { editor.cancel(restoringFocus: true) }
       }
@@ -269,7 +269,6 @@ struct KeybindingLeaderRow: View {
               SettingsResetButton(setting: setting) { editor.saveLeader(nil) }
             }
           }
-          if open == nil { SettingsHelpText(help) }
         }
       }
       if let open {
@@ -278,7 +277,7 @@ struct KeybindingLeaderRow: View {
         KeybindingNoteLine(note: note) { editor.undo() }
       }
     }
-    .padding(.vertical, IbudoTheme.scaledExtra(4))
+    .help(help)
     .onChange(of: editor.focusRequest) { _, id in
       guard id == KeybindingsEditor.leaderID else { return }
       focused = true

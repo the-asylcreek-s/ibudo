@@ -12,7 +12,7 @@ struct SettingsRootView: View {
   /// Without it the Keybindings page has no list, and the Programs page shows no keys.
   var routing: CommandRoutingRuntime?
 
-  /// Set while the Keybindings page shows its list, which is not part of the grouped form.
+  /// Set while the Keybindings page shows its list, which scrolls on its own.
   private var listRouting: CommandRoutingRuntime? {
     navigation.search.isEmpty
       && navigation.category == ConfigurationSettingCategory.keybindings.rawValue ? routing : nil
@@ -38,7 +38,6 @@ struct SettingsRootView: View {
       VStack(spacing: 0) {
         if let listRouting { keybindingList(listRouting) } else { pageForm }
       }
-      .background { if listRouting != nil { SettingsPageBackground().ignoresSafeArea() } }
       .font(IbudoTheme.swiftUIFont(size: 13))
       .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
       .sheet(isPresented: $navigation.showsAddServer) {
@@ -66,7 +65,7 @@ struct SettingsRootView: View {
   }
 
   private var pageForm: some View {
-    Form {
+    SettingsForm {
       attentionSection
       if !navigation.search.isEmpty {
         searchResults
@@ -84,11 +83,14 @@ struct SettingsRootView: View {
         settingsControls
       }
     }
-    .formStyle(.grouped)
+    // Each page, and each search, opens at its top.
+    .id(navigation.search.isEmpty ? navigation.category : "search")
   }
 
   @ViewBuilder private func keybindingList(_ routing: CommandRoutingRuntime) -> some View {
-    if needsAttention { StaticSettingsForm { attentionSection } }
+    if needsAttention {
+      SettingsSections { attentionSection }.padding(.horizontal, SettingsStyle.margin)
+    }
     KeybindingsSettingsView(routing: routing, navigation: navigation, editor: editor) {
       keymapSettings
     }
@@ -136,106 +138,88 @@ struct SettingsRootView: View {
       .contains { $0.localizedCaseInsensitiveContains(navigation.search) }
   }
 
+  private var matchingCategories: [ConfigurationSettingCategory] {
+    let matched = Set(matches.map(\.category))
+    return ConfigurationSettingCategory.allCases.filter {
+      matched.contains($0) || ($0 == .appearance && matchesTheme)
+    }
+  }
+
   @ViewBuilder private var searchResults: some View {
     if matches.isEmpty && !matchesTheme && !matchesPrograms {
       Section { Text("No settings match your search.").foregroundStyle(IbudoTheme.secondaryText) }
     }
-    ForEach(ConfigurationSettingCategory.allCases, id: \.rawValue) { category in
-      let settings = matches.filter { $0.category == category }
-      let showsTheme = category == .appearance && matchesTheme
-      if !settings.isEmpty || showsTheme {
-        Section {
-          if showsTheme {
-            Button {
-              navigation.revealThemes()
-            } label: {
-              LabeledContent {
-                Image(systemName: "chevron.forward").foregroundStyle(IbudoTheme.tertiaryText)
-              } label: {
-                VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
-                  Text("Theme")
-                  Text(SettingsNavigationModel.themesAnchor).font(IbudoTheme.swiftUIFont(size: 11))
-                    .foregroundStyle(IbudoTheme.secondaryText)
-                }
-              }.contentShape(Rectangle())
-                .padding(.vertical, IbudoTheme.scaledExtra(4))
-            }.buttonStyle(.plain)
-          }
-          ForEach(settings) { setting in
-            Button {
-              navigation.reveal(setting)
-            } label: {
-              LabeledContent {
-                Image(systemName: "chevron.forward").foregroundStyle(IbudoTheme.tertiaryText)
-              } label: {
-                VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
-                  Text(setting.label)
-                  Text(setting.rawValue).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(
-                    IbudoTheme.secondaryText)
-                }
-              }.contentShape(Rectangle())
-                .padding(.vertical, IbudoTheme.scaledExtra(4))
-            }.buttonStyle(.plain)
-          }
-        } header: {
-          SettingsSectionHeader(category.rawValue)
+    // Filtered before the loop: when an `if` inside it leaves out the first category, SwiftUI takes
+    // the next one's heading for a row.
+    ForEach(matchingCategories, id: \.rawValue) { category in
+      Section {
+        if category == .appearance && matchesTheme {
+          result("Theme") { navigation.revealThemes() }
         }
+        ForEach(matches.filter { $0.category == category }) { setting in
+          result(setting.label) { navigation.reveal(setting) }.help(setting.help)
+        }
+      } header: {
+        SettingsSectionHeader(category.rawValue)
       }
     }
     if matchesPrograms {
       Section {
-        Button {
-          navigation.select(SettingsNavigationModel.programsCategory)
-        } label: {
-          LabeledContent {
-            Image(systemName: "chevron.forward").foregroundStyle(IbudoTheme.tertiaryText)
-          } label: {
-            Text("Programs")
-          }.contentShape(Rectangle())
-            .padding(.vertical, IbudoTheme.scaledExtra(4))
-        }.buttonStyle(.plain)
+        result("Programs") { navigation.select(SettingsNavigationModel.programsCategory) }
       } header: {
         SettingsSectionHeader(SettingsNavigationModel.programsCategory)
       }
     }
   }
 
+  private func result(_ title: String, open: @escaping () -> Void) -> some View {
+    Button(action: open) {
+      LabeledContent {
+        Image(systemName: "chevron.forward").font(IbudoTheme.iconFont(size: 10, weight: .semibold))
+          .foregroundStyle(IbudoTheme.tertiaryText)
+      } label: {
+        Text(title)
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+
   @ViewBuilder private var settingsControls: some View {
     switch navigation.category {
+    case ConfigurationSettingCategory.general.rawValue:
+      Section {
+        field(.restoreOnStartup)
+        if let updater = AppUpdater.shared { UpdatesSettingsView(updater: updater) }
+      } header: {
+        SettingsSectionHeader("Startup")
+      }
+      settingsSection(
+        "Notifications", settings: [.notificationsEnabled, .notificationSound, .dockBadge])
+      settingsSection(
+        "Links", settings: [.searchEngine, .pullRequestDestination, .terminalLinkDestination])
+      settingsSection(
+        "Storage", settings: [.downloadsDirectory, .githubCacheTTL, .runtimeLogRetention])
     case ConfigurationSettingCategory.appearance.rawValue:
       AppearanceSettingsView(configuration: configuration, navigation: navigation)
     case ConfigurationSettingCategory.terminal.rawValue:
-      settingsSection("Ghostty", settings: [.ghosttyConfigPath, .ghosttyReadUserConfig])
       settingsSection(
-        "Terminal overrides", settings: [.shellIntegration],
-        footer:
-          "Changes reload open terminals, including SSH and forwarded ones."
-      )
-      settingsSection("Behavior", settings: [.lastPaneExit, .newPanePosition, .newTabPosition, .paneResizeStep])
+        "Ghostty", settings: [.ghosttyReadUserConfig, .ghosttyConfigPath, .shellIntegration])
       settingsSection(
-        "Tool detection", settings: [.nvimDiscovery, .tmuxDiscovery],
+        "Panes and tabs",
+        settings: [.lastPaneExit, .newPanePosition, .newTabPosition, .paneResizeStep])
+      settingsSection(
+        "Detection", settings: [.nvimDiscovery, .tmuxDiscovery],
         footer: "Changes apply to terminals you open afterwards.")
-    case ConfigurationSettingCategory.browser.rawValue:
-      settingsSection(
-        nil, settings: [.searchEngine, .pullRequestDestination, .terminalLinkDestination])
     case ConfigurationSettingCategory.filesAndGit.rawValue:
       settingsSection(
         "Files panel", settings: [.showDotfiles, .showNoise, .noise],
-        footer:
-          "Show dotfiles and Show noise apply to workspace tabs you open afterwards; the buttons in the panel still switch them for the current tab. Noise names apply right away."
+        footer: "Show dotfiles and Show noise apply to workspace tabs you open afterwards."
       )
       settingsSection("File preview", settings: [.previewWrapLines, .previewMarkdown])
       settingsSection("Git panel", settings: [.showAuthorPhotos])
-    case ConfigurationSettingCategory.notifications.rawValue:
-      settingsSection(
-        nil, settings: [.notificationsEnabled, .notificationSound, .dockBadge])
     case ConfigurationSettingCategory.keybindings.rawValue:
       keymapSettings
-    case ConfigurationSettingCategory.startupAndStorage.rawValue:
-      settingsSection("Startup", settings: [.restoreOnStartup])
-      if let updater = AppUpdater.shared { UpdatesSettingsView(updater: updater) }
-      settingsSection("Storage", settings: [.githubCacheTTL, .runtimeLogRetention])
-      settingsSection("Downloads", settings: [.downloadsDirectory])
     default:
       EmptyView()
     }
@@ -245,31 +229,26 @@ struct SettingsRootView: View {
     Section {
       KeybindingLeaderRow(editor: editor, configuration: configuration)
         .id(ConfigurationSetting.leader)
-      ForEach([ConfigurationSetting.leaderTimeout, .paletteNumberHintDelay]) { setting in
-        SettingsFieldView(
-          setting: setting, configuration: configuration,
-          field: navigation.draft(for: setting, configuration: configuration),
-          fontFamilies: navigation.fontFamilies
-        )
-        .id(setting)
-      }
+      field(.leaderTimeout)
+      field(.paletteNumberHintDelay)
+      SettingsSourceFileRow(configuration: configuration, file: .keymap)
     } header: {
       SettingsSectionHeader("Leader and hints")
     }
-    Section {
-      SettingsSourceFileRow(configuration: configuration, file: .keymap)
-    } header: {
-      SettingsSectionHeader("Keymap file")
-    } footer: {
-      SettingsHelpText("Keybindings apply when you save the file.")
-    }
+  }
+
+  private func field(_ setting: ConfigurationSetting) -> some View {
+    SettingsFieldView(
+      setting: setting, configuration: configuration,
+      field: navigation.draft(for: setting, configuration: configuration),
+      fontFamilies: navigation.fontFamilies
+    )
+    .id(setting)
   }
 
   private func settingsSection(
-    _ title: String?, settings: [ConfigurationSetting], footer: String? = nil
-  )
-    -> some View
-  {
+    _ title: String, settings: [ConfigurationSetting], footer: String? = nil
+  ) -> some View {
     SettingsSection(
       title: title, settings: settings, footer: footer, configuration: configuration,
       navigation: navigation)
@@ -283,6 +262,18 @@ private struct SettingsFilesView: View {
       Section {
         SettingsSourceFileRow(configuration: configuration, file: .config)
         SettingsSourceFileRow(configuration: configuration, file: .keymap)
+        LabeledContent {
+          Button {
+            Task { await configuration.reloadFiles(forceTerminalReload: true) }
+          } label: {
+            Text("Reload Files").font(IbudoTheme.swiftUIFont(size: 13))
+          }
+        } label: {
+          VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
+            Text("Reload")
+            SettingsHelpText("Saved changes apply by themselves. This also reloads open terminals.")
+          }
+        }
       } header: {
         SettingsSectionHeader("Files")
       }
@@ -290,13 +281,10 @@ private struct SettingsFilesView: View {
         if configuration.current.diagnostics.isEmpty {
           Text("No current source diagnostics.").foregroundStyle(IbudoTheme.secondaryText)
         } else {
-          // One form row: as separate rows, the form draws them without their card.
-          VStack(alignment: .leading, spacing: IbudoTheme.scaled(10)) {
-            ForEach(
-              Array(configuration.current.diagnostics.prefix(100).enumerated()), id: \.offset
-            ) { _, diagnostic in
-              diagnosticRow(diagnostic)
-            }
+          ForEach(
+            Array(configuration.current.diagnostics.prefix(100).enumerated()), id: \.offset
+          ) { _, diagnostic in
+            diagnosticRow(diagnostic)
           }
         }
       } header: {

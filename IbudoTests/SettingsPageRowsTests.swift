@@ -23,24 +23,51 @@ final class SettingsPageRowsTests: SettingsViewTestCase {
   func testChoiceRowsShowReadableTitles() async throws {
     let restore = enableAccessibility()
     defer { restore() }
-    func titles(_ setting: ConfigurationSetting) async throws -> [String] {
+    for (setting, value, title) in [
+      (ConfigurationSetting.previewMarkdown, "source", "Source"),
+      (.previewMarkdown, "rendered", "Rendered"),
+      (.terminalLinkDestination, "embedded_browser", "Embedded Browser"),
+      (.pullRequestDestination, "embedded_browser", "Embedded Browser"),
+      (.searchEngine, "duckduckgo", "DuckDuckGo"),
+    ] {
+      try await assertAsync(
+        true, await owner.save(setting, value: value, expected: try owner.source()))
       let page = try await settingsPage(setting.category)
       defer { page.window.close() }
-      let popUp = try XCTUnwrap(page.elements()[setting.rawValue] as? NSPopUpButton)
-      return popUp.itemTitles
+      // The view a menu opens from has the same identifier and no value.
+      let shown = accessibilityTree(try XCTUnwrap(page.window.contentView))
+        .filter { $0.accessibilityIdentifier?() == setting.rawValue }
+        .compactMap { ($0 as? NSObject).flatMap(accessibilityText) }
+      XCTAssertEqual(shown, [title])
     }
-    let markdown = try await titles(.previewMarkdown)
-    XCTAssertEqual(markdown, ["Source", "Rendered"])
-    let terminalLinks = try await titles(.terminalLinkDestination)
-    let pullRequests = try await titles(.pullRequestDestination)
-    XCTAssertEqual(terminalLinks, pullRequests)
+  }
+
+  func testSearchKeepsAHeadingAboveItsCard() async throws {
+    let restore = enableAccessibility()
+    defer { restore() }
+    let navigation = SettingsNavigationModel()
+    let page = try await settingsPage(.general, navigation: navigation)
+    defer { page.window.close() }
+    // General comes first and has no match.
+    navigation.search = "opacity"
+    func left(_ name: String) -> CGFloat? {
+      accessibilityTree(page.window.contentView as Any).first {
+        $0.accessibilityLabel?() == name || ($0 as? NSObject).flatMap(accessibilityText) == name
+      }?.accessibilityFrame?().minX
+    }
+    for _ in 0..<400 where left("Background opacity") == nil {
+      try await Task.sleep(for: .milliseconds(5))
+      page.window.layoutIfNeeded()
+    }
+    XCTAssertLessThan(
+      try XCTUnwrap(left("Appearance")), try XCTUnwrap(left("Background opacity")))
   }
 
   func testSoundRowIsDisabledWhileNotificationsAreOff() async throws {
     let restore = enableAccessibility()
     defer { restore() }
     func isEnabled(_ identifier: String) async throws -> Bool {
-      let page = try await settingsPage(.notifications)
+      let page = try await settingsPage(.general)
       defer { page.window.close() }
       let element = try XCTUnwrap(page.elements()[identifier] as AnyObject?)
       return try XCTUnwrap(element.isAccessibilityEnabled?())

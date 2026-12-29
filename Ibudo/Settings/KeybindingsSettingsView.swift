@@ -3,20 +3,29 @@ import IbudoCommands
 import IbudoCore
 import SwiftUI
 
-/// A grouped form as tall as its content, for the sections above the keybinding list.
-struct StaticSettingsForm<Content: View>: View {
-  @ViewBuilder let content: Content
+/// Hides the rows that scroll under the pinned search. The page has no colour of its own to cover
+/// them with, because the window's glass shows through it.
+private struct HiddenUnderSearch: ViewModifier {
+  @State private var hiddenHeight: CGFloat = 0
 
-  var body: some View {
-    Form { content }.formStyle(.grouped).scrollDisabled(true).scrollContentBackground(.hidden)
-      .fixedSize(horizontal: false, vertical: true)
+  func body(content: Content) -> some View {
+    content
+      .onGeometryChange(for: CGFloat.self) {
+        max(0, -$0.frame(in: .scrollView).minY)
+      } action: {
+        hiddenHeight = $0
+      }
+      .clipShape(Below(top: hiddenHeight))
   }
-}
 
-/// An empty form, for the page color of the grouped forms on the other pages.
-struct SettingsPageBackground: View {
-  var body: some View {
-    Form {}.formStyle(.grouped).accessibilityHidden(true).allowsHitTesting(false)
+  private struct Below: Shape {
+    let top: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+      Path(
+        CGRect(
+          x: rect.minX, y: rect.minY + top, width: rect.width, height: max(0, rect.height - top)))
+    }
   }
 }
 
@@ -44,10 +53,10 @@ private struct KeybindingSearchBar: View {
     }
     .padding(.leading, IbudoTheme.scaled(11)).padding(.trailing, IbudoTheme.scaled(5))
     .frame(minHeight: IbudoTheme.scaled(34))
-    .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 9))
+    .background(SettingsStyle.fieldFill, in: .rect(cornerRadius: 8))
     .overlay {
-      RoundedRectangle(cornerRadius: 9).strokeBorder(
-        isFocused ? IbudoTheme.accent : IbudoTheme.foreground.opacity(0.16))
+      RoundedRectangle(cornerRadius: 8).strokeBorder(
+        isFocused ? IbudoTheme.accent : SettingsStyle.line)
     }
     .onChange(of: isFocused) { _, isFocused in if isFocused { focused() } }
   }
@@ -92,8 +101,7 @@ private struct KeybindingSearchBar: View {
 }
 
 /// The Keybindings page: its settings, then the list under a search that stays in view. The list is
-/// a lazy stack rather than the grouped form the other pages use, because a form builds every row
-/// again on each search.
+/// lazy, unlike the other pages, which would build every row again on each search.
 struct KeybindingsSettingsView<Settings: View>: View {
   private static var listID: String { "keybindings.list" }
   let routing: CommandRoutingRuntime
@@ -114,7 +122,8 @@ struct KeybindingsSettingsView<Settings: View>: View {
       ScrollViewReader { proxy in
         ScrollView {
           VStack(spacing: 0) {
-            StaticSettingsForm { settings }
+            SettingsSections { settings }.padding(.horizontal, SettingsStyle.margin)
+              .padding(.bottom, IbudoTheme.scaled(12))
             // Not a pinned section header of the list: a lazy one is made anew, and loses the
             // keyboard, when a search shortens a list that is scrolled far down.
             header(note: note, edits: edits) {
@@ -133,16 +142,15 @@ struct KeybindingsSettingsView<Settings: View>: View {
             LazyVStack(alignment: .leading, spacing: 0) {
               if let sections { rows(sections, edits: edits, note: note) }
             }
-            .padding(.horizontal, 20)
+            .buttonStyle(SettingsButtonStyle())
+            .padding(.horizontal, SettingsStyle.margin)
             // A short list still leaves the search room to reach the top.
             .frame(minHeight: max(0, page.size.height - headerHeight), alignment: .top)
+            .modifier(HiddenUnderSearch())
             .id(Self.listID)
           }
           .padding(.top, -headerHeight)
-          // A scroll bar that is always shown narrows the content. The form lets it cover the margin
-          // instead, so the cards keep their edge.
-          .frame(width: page.size.width)
-          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+          .settingsPageWidth(page.size.width)
         }
         // Scrolling to a row stops below the search. The padding above takes the margin back.
         .contentMargins(.top, headerHeight, for: .scrollContent)
@@ -176,12 +184,11 @@ struct KeybindingsSettingsView<Settings: View>: View {
       KeybindingSearchBar(navigation: navigation, focused: focused)
       // Rows change a moment before a save is done, and its note comes after that.
       if let note, !editor.isSaving, !hasRow(note, edits: edits) {
-        KeybindingNoteLine(note: note) { editor.undo() }.padding(.horizontal, 10)
+        KeybindingNoteLine(note: note) { editor.undo() }
       }
     }
-    .padding(.horizontal, 20).padding(.vertical, IbudoTheme.scaled(8))
+    .padding(.horizontal, SettingsStyle.margin).padding(.vertical, IbudoTheme.scaled(8))
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background { SettingsPageBackground() }
   }
 
   /// Whether the page has the row that `note` belongs to.
@@ -201,13 +208,13 @@ struct KeybindingsSettingsView<Settings: View>: View {
     let isBroken = editor.isBroken
     ForEach(sections) { section in
       let sendsKeys = section.topic == .sendKeys
-      // Matches the grouped form on the other pages, with shorter rows because there are many.
+      // Matches the other pages, with shorter rows because there are many.
       SettingsSectionHeader(section.topic.rawValue)
-        .padding(.horizontal, 10).padding(.bottom, sendsKeys ? 3 : 10)
-        .padding(.top, section.id == sections.first?.id ? 8 : 29)
+        .padding(.horizontal, 2).padding(.bottom, IbudoTheme.scaled(9))
+        .padding(.top, IbudoTheme.scaled(section.id == sections.first?.id ? 10 : 26))
       if sendsKeys {
         SettingsHelpText("You press one key and the terminal gets another.")
-          .padding(.horizontal, 10).padding(.bottom, 10)
+          .padding(.horizontal, 2).padding(.bottom, IbudoTheme.scaled(9))
       }
       ForEach(section.actions) { action in
         let lines = lines(of: action)
@@ -218,7 +225,7 @@ struct KeybindingsSettingsView<Settings: View>: View {
           action: action, lines: lines, leader: leader, editor: editor, resets: resets,
           note: itsNote, isBroken: isBroken, focus: $focusedRow
         )
-        .keybindingCardRow(
+        .keybindingRow(
           first: action.id == section.actions.first?.id,
           last: !sendsKeys && action.id == section.actions.last?.id,
           isOpen: lines.contains { $0.id == editor.openID }, isChanged: itsNote != nil)
@@ -230,7 +237,7 @@ struct KeybindingsSettingsView<Settings: View>: View {
         KeybindingAddSendKeyRow(
           editor: editor, leader: leader, note: itsNote, isBroken: isBroken, focus: $focusedRow
         )
-        .keybindingCardRow(
+        .keybindingRow(
           first: section.actions.isEmpty, last: true, isOpen: isOpen, isChanged: itsNote != nil
         )
         .id(id)
@@ -241,7 +248,7 @@ struct KeybindingsSettingsView<Settings: View>: View {
         navigation.keybindingSearch.isEmpty
           ? "You haven't changed any keybindings." : "No action, place or keys match."
       )
-      .foregroundStyle(IbudoTheme.secondaryText).padding(10)
+      .foregroundStyle(IbudoTheme.secondaryText).padding(.vertical, 10)
     }
   }
 
@@ -588,18 +595,22 @@ private struct KeybindingAddSendKeyRow: View {
 
 extension View {
   /// One row of a section's card, which is drawn a row at a time because the list is lazy.
-  fileprivate func keybindingCardRow(first: Bool, last: Bool, isOpen: Bool, isChanged: Bool)
+  fileprivate func keybindingRow(first: Bool, last: Bool, isOpen: Bool, isChanged: Bool)
     -> some View
   {
-    let color =
-      isChanged
-      ? IbudoTheme.accent.opacity(0.08) : IbudoTheme.foreground.opacity(isOpen ? 0.07 : 0.03)
-    return padding(.horizontal, 10).padding(.vertical, 7)
-      .overlay(alignment: .top) { if !first { Divider().padding(.horizontal, 10) } }
+    let top = first ? SettingsStyle.cardRadius : 0
+    let bottom = last ? SettingsStyle.cardRadius : 0
+    let shape = UnevenRoundedRectangle(
+      topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom,
+      topTrailingRadius: top)
+    return padding(.vertical, IbudoTheme.scaled(8))
+      .overlay(alignment: .top) { if !first { SettingsLine() } }
+      .padding(.horizontal, SettingsStyle.cardPadding)
       .background(
-        color,
-        in: UnevenRoundedRectangle(
-          topLeadingRadius: first ? 12 : 0, bottomLeadingRadius: last ? 12 : 0,
-          bottomTrailingRadius: last ? 12 : 0, topTrailingRadius: first ? 12 : 0))
+        isChanged
+          ? IbudoTheme.accent.opacity(0.08) : IbudoTheme.foreground.opacity(isOpen ? 0.05 : 0),
+        in: shape
+      )
+      .background(SettingsStyle.cardFill, in: shape)
   }
 }

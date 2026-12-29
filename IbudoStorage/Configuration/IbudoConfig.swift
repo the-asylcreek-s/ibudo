@@ -140,6 +140,10 @@ public struct IbudoConfig: Equatable, Sendable {
   /// Above this the text of an unfocused split is too faint to follow.
   public static let unfocusedSplitDimmingRange: ClosedRange<Double> = 0...0.8
   public static let sidebarWidthRange: ClosedRange<Int> = 320...1200
+  public static let leaderTimeoutRange: ClosedRange<Int> = 1...5000
+  public static let paletteNumberHintDelayRange: ClosedRange<Int> = 0...5000
+  public static let githubCacheTTLRange: ClosedRange<Int> = 0...1440
+  public static let runtimeLogRetentionRange: ClosedRange<Int> = 0...365
 
   public struct Browser: Equatable, Sendable {
     public var defaultSearchEngine: BrowserSearchEngine

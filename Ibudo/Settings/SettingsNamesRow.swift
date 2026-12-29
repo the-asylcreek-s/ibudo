@@ -27,7 +27,7 @@ struct SettingsNamesRow: View {
           Text(setting.label)
           if !isDefault { SettingsResetButton(setting: setting, action: resetToDefault) }
         }
-        SettingsHelpText(setting.help)
+        SettingsHelpText("Left out of the Files panel and file search.")
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       ChipFlowLayout {
@@ -40,7 +40,7 @@ struct SettingsNamesRow: View {
           .padding(.vertical, 2)
         }
         TextField(setting.label, text: typedName, prompt: Text("Add name"))
-          .labelsHidden().textFieldStyle(.roundedBorder).multilineTextAlignment(.leading)
+          .labelsHidden().settingsField()
           .frame(width: IbudoTheme.scaled(140))
           .focused($adding)
           .onSubmit(add)

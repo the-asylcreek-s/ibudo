@@ -20,11 +20,11 @@ struct AddRemoteServerSheet: View {
           Text("Create an SSH profile for the other Mac first.").foregroundStyle(IbudoTheme.secondaryText)
         } else {
           LabeledContent("SSH profile") {
-            IbudoPopUpButton(
+            SettingsPopUp(
               selection: selection,
-              options: [(nil as UUID?, "Choose a profile")]
-                + profiles.map { (Optional($0.id), $0.displayName) },
-              accessibilityLabel: "SSH profile"
+              options: [.option(nil as UUID?, title: "Choose a profile")]
+                + profiles.map { .option(Optional($0.id), title: $0.displayName) },
+              label: "SSH profile", identifier: "servers.add.profile"
             ) { value in
               selection = value
               failure = nil
@@ -32,6 +32,7 @@ struct AddRemoteServerSheet: View {
           }
           .disabled(attempt != nil)
           TextField("Name", text: $name, prompt: Text("Hostname of the other Mac"))
+            .settingsField()
             .disabled(attempt != nil)
         }
       } else if profilesFailed {
@@ -67,6 +68,7 @@ struct AddRemoteServerSheet: View {
             Text("Retry").font(IbudoTheme.swiftUIFont(size: 13))
           }
           .keyboardShortcut(.defaultAction)
+          .buttonStyle(SettingsButtonStyle(tint: IbudoTheme.accent))
         } else {
           Button {
             failure = nil
@@ -75,6 +77,7 @@ struct AddRemoteServerSheet: View {
             Text(failure == nil ? "Add" : "Retry").font(IbudoTheme.swiftUIFont(size: 13))
           }
           .keyboardShortcut(.defaultAction)
+          .buttonStyle(SettingsButtonStyle(tint: IbudoTheme.accent))
           .disabled(selection == nil || attempt != nil)
         }
       }
@@ -82,7 +85,7 @@ struct AddRemoteServerSheet: View {
     .font(IbudoTheme.swiftUIFont(size: 13))
     .padding(20)
     .frame(width: 440)
-    .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
+    .settingsSheet()
     .task { await loadProfiles() }
     .task(id: attempt) {
       guard attempt != nil, let selection else { return }
@@ -152,7 +155,7 @@ struct RenameRemoteServerSheet: View {
     let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     VStack(alignment: .leading, spacing: 16) {
       Text("Rename Server").font(IbudoTheme.swiftUIFont(size: 14, weight: .semibold))
-      TextField("Name", text: $name)
+      TextField("Name", text: $name).settingsField()
       HStack {
         Spacer()
         Button(role: .cancel) {
@@ -168,13 +171,14 @@ struct RenameRemoteServerSheet: View {
           Text("Save").font(IbudoTheme.swiftUIFont(size: 13))
         }
         .keyboardShortcut(.defaultAction)
+        .buttonStyle(SettingsButtonStyle(tint: IbudoTheme.accent))
         .disabled(displayName.isEmpty || displayName == currentName)
       }
     }
     .font(IbudoTheme.swiftUIFont(size: 13))
     .padding(20)
     .frame(width: 340)
-    .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
+    .settingsSheet()
   }
 }
 
@@ -224,13 +228,14 @@ struct RemoteServerDetailsSheet: View {
           Text("Retry").font(IbudoTheme.swiftUIFont(size: 13))
         }
         .keyboardShortcut(.defaultAction)
+        .buttonStyle(SettingsButtonStyle(tint: IbudoTheme.accent))
         .disabled(retrying || row == nil || row?.status == .connecting || row?.status == .off)
       }
     }
     .font(IbudoTheme.swiftUIFont(size: 13))
     .padding(20)
     .frame(width: 440)
-    .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
+    .settingsSheet()
   }
 }
 

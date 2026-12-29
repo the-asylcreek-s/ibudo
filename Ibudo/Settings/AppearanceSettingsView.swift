@@ -4,8 +4,7 @@ import SwiftUI
 
 /// One titled group of setting rows, shared by every settings page.
 struct SettingsSection: View {
-  /// Nil when it would only repeat the page title.
-  let title: String?
+  let title: String
   var preview: SettingsFontPreview?
   let settings: [ConfigurationSetting]
   var footer: String?
@@ -24,7 +23,7 @@ struct SettingsSection: View {
         .id(setting)
       }
     } header: {
-      if let title { SettingsSectionHeader(title) }
+      SettingsSectionHeader(title)
     } footer: {
       if let footer { SettingsHelpText(footer) }
     }
@@ -58,17 +57,16 @@ struct AppearanceSettingsView: View {
       title: "Monospace font",
       preview: SettingsFontPreview(
         sample: #"0O 1lI {} => let value = "ibudo""#, font: IbudoTheme.swiftUICodeFont()),
-      settings: [.monoFont, .monoFontStyle, .monoFontSize, .monoFontWeight],
-      footer: "Changes reload open terminals, including SSH and forwarded ones.",
+      settings: [.monoFont, .monoFontStyle, .monoFontWeight, .monoFontSize],
       configuration: configuration, navigation: navigation
     )
+    section("Window", [.backgroundOpacity, .backgroundGlass])
+    section("Panes", [.paneTabs, .unfocusedSplitDimming, .floatingPaneBlur, .floatingPaneShadow])
+    section("Bars", [.bottomBar, .bottomBarFadedOpacity, .bottomBarPinnedSidebar, .sidebarWidth])
+  }
+
+  private func section(_ title: String, _ settings: [ConfigurationSetting]) -> some View {
     SettingsSection(
-      title: "Window",
-      settings: [
-        .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
-        .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .floatingPaneBlur,
-        .floatingPaneShadow, .sidebarWidth,
-      ],
-      configuration: configuration, navigation: navigation)
+      title: title, settings: settings, configuration: configuration, navigation: navigation)
   }
 }

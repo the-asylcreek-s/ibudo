@@ -370,24 +370,14 @@ final class SettingsConfigurationTests: SettingsViewTestCase {
       owner.current.configSourcePresence.contains(ConfigurationSetting.monoFontSize.rawValue))
   }
 
-  func testNativeNavigationHistoryAndSearchReveal() {
+  func testSearchAndThemesRevealTheirPage() {
     let navigation = SettingsNavigationModel()
-    XCTAssertFalse(navigation.canGoBack)
     navigation.select("Terminal")
-    navigation.select("Browser")
-    navigation.goBack()
-    XCTAssertEqual(navigation.category, "Terminal")
-    XCTAssertTrue(navigation.canGoForward)
     navigation.search = "opacity"
     navigation.reveal(.backgroundOpacity)
     XCTAssertEqual(navigation.category, "Appearance")
     XCTAssertEqual(navigation.search, "")
     XCTAssertEqual(navigation.revealedSetting, .backgroundOpacity)
-    XCTAssertFalse(navigation.canGoForward)
-    navigation.goBack()
-    XCTAssertEqual(navigation.category, "Terminal")
-    navigation.goForward()
-    XCTAssertEqual(navigation.category, "Appearance")
     navigation.search = "no match"
     navigation.search = ""
     XCTAssertEqual(navigation.category, "Appearance")
@@ -530,49 +520,35 @@ final class SettingsConfigurationTests: SettingsViewTestCase {
     XCTAssertNil(owner.operationError)
   }
 
-  func testNativeSplitSidebarAndTrackingToolbarOwnWindowChrome() throws {
+  func testTheSidebarSwitchesPagesAndSkipsItsLine() throws {
     let controller = SettingsWindowController(configuration: owner)
+    defer { controller.close() }
     let window = try XCTUnwrap(controller.window)
-    let split = try XCTUnwrap(window.contentViewController as? NSSplitViewController)
-    XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
-    XCTAssertEqual(window.toolbarStyle, .unified)
-    XCTAssertEqual(split.splitViewItems.count, 2)
-    XCTAssertTrue(split.splitViewItems[0].allowsFullHeightLayout)
-    XCTAssertEqual(split.splitViewItems[0].behavior, .sidebar)
-    let sidebar = try XCTUnwrap(
-      split.splitViewItems[0].viewController as? SettingsSidebarController)
-    XCTAssertEqual(sidebar.tableView.style, .sourceList)
-    XCTAssertEqual(sidebar.tableView.numberOfRows, 10)
-    XCTAssertEqual(sidebar.searchField.placeholderString, "Search Settings")
-    let separator = window.toolbar?.items.first as? NSTrackingSeparatorToolbarItem
-    XCTAssertTrue(separator?.splitView === split.splitView)
-    XCTAssertEqual(window.title, "Appearance")
-    let navigation = try XCTUnwrap(
-      window.toolbar?.items.compactMap { $0 as? NSToolbarItemGroup }.first)
-    XCTAssertFalse(navigation.subitems[0].isEnabled)
-    XCTAssertFalse(navigation.subitems[1].isEnabled)
-    sidebar.tableView.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
-    XCTAssertEqual(window.title, "Terminal")
-    XCTAssertTrue(navigation.subitems[0].isEnabled)
-    navigation.selectedIndex = 0
-    NSApp.sendAction(try XCTUnwrap(navigation.action), to: navigation.target, from: navigation)
-    XCTAssertEqual(window.title, "Appearance")
-    XCTAssertTrue(navigation.subitems[1].isEnabled)
-    navigation.selectedIndex = 1
-    NSApp.sendAction(try XCTUnwrap(navigation.action), to: navigation.target, from: navigation)
-    XCTAssertEqual(window.title, "Terminal")
-    controller.close()
+    let sidebar = try XCTUnwrap(controller.sidebarController)
+    sidebar.loadViewIfNeeded()
+    let table = sidebar.tableView
+    XCTAssertEqual(window.title, "General")
+    XCTAssertEqual(
+      SettingsSidebarController.rows.compactMap { $0 }, SettingsNavigationModel.categories)
+
+    for (row, title) in SettingsSidebarController.rows.enumerated() {
+      guard let title else {
+        XCTAssertEqual(table.delegate?.tableView?(table, shouldSelectRow: row), false)
+        continue
+      }
+      table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+      XCTAssertEqual(window.title, title)
+    }
   }
 
   func testThemeRefreshKeepsSelectedCategory() throws {
     let controller = SettingsWindowController(configuration: owner)
     defer { controller.close() }
     let window = try XCTUnwrap(controller.window)
-    let split = try XCTUnwrap(window.contentViewController as? NSSplitViewController)
-    let sidebar = try XCTUnwrap(
-      split.splitViewItems[0].viewController as? SettingsSidebarController)
+    let sidebar = try XCTUnwrap(controller.sidebarController)
+    sidebar.loadViewIfNeeded()
     let servers = try XCTUnwrap(
-      SettingsNavigationModel.categories.firstIndex(of: SettingsNavigationModel.serversCategory))
+      SettingsSidebarController.rows.firstIndex(of: SettingsNavigationModel.serversCategory))
     sidebar.tableView.selectRowIndexes(IndexSet(integer: servers), byExtendingSelection: false)
     XCTAssertEqual(window.title, "Servers")
 
@@ -637,6 +613,7 @@ final class SettingsConfigurationTests: SettingsViewTestCase {
     }
     let controller = SettingsWindowController(configuration: owner)
     defer { controller.close() }
+    controller.model.select("Appearance")
     let picker = controller.model.themePicker(configuration: owner)
     apply("bundled:Gruvbox Dark Hard")
     controller.present()

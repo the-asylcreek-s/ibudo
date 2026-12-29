@@ -16,18 +16,14 @@ public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
   private let selection: Selection
   private let options: [IbudoPopUpOption<Selection>]
   private let fontSize: CGFloat
-  private let sizesToSelection: Bool
   private let accessibilityLabel: String
   private let accessibilityIdentifier: String?
   private let onSelect: (Selection) -> Void
 
-  /// `sizesToSelection` makes the button as wide as the selected title instead of the widest item,
-  /// for long lists such as font families.
   public init(
     selection: Selection,
     options: [IbudoPopUpOption<Selection>],
     fontSize: CGFloat = 13,
-    sizesToSelection: Bool = false,
     accessibilityLabel: String,
     accessibilityIdentifier: String? = nil,
     onSelect: @escaping (Selection) -> Void
@@ -35,7 +31,6 @@ public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
     self.selection = selection
     self.options = options
     self.fontSize = fontSize
-    self.sizesToSelection = sizesToSelection
     self.accessibilityLabel = accessibilityLabel
     self.accessibilityIdentifier = accessibilityIdentifier
     self.onSelect = onSelect
@@ -81,8 +76,7 @@ public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
   }
 
   public func makeNSView(context: Context) -> NSPopUpButton {
-    let button = SelectionSizedPopUpButton(frame: .zero, pullsDown: false)
-    button.sizesToSelection = sizesToSelection
+    let button = NSPopUpButton(frame: .zero, pullsDown: false)
     let font = IbudoTheme.uiFont(size: fontSize)
     button.font = font
     button.menu?.font = font
@@ -186,23 +180,6 @@ public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
       guard let value = valuesByIndex[sender.indexOfSelectedItem] else { return }
       onSelect(value)
     }
-  }
-}
-
-/// AppKit sizes a pop-up to its widest item; this one can size to the selected title instead, up
-/// to a cap past which a long title (a font family, a folder name) is truncated in the middle.
-final class SelectionSizedPopUpButton: NSPopUpButton {
-  var sizesToSelection = false
-
-  override var intrinsicContentSize: NSSize {
-    let size = super.intrinsicContentSize
-    guard sizesToSelection, let font else { return size }
-    func width(_ title: String) -> CGFloat {
-      ceil((title as NSString).size(withAttributes: [.font: font]).width)
-    }
-    let widest = itemArray.map { width($0.title) }.max() ?? 0
-    let fitted = size.width - widest + width(titleOfSelectedItem ?? "")
-    return NSSize(width: min(fitted, IbudoTheme.scaled(220)), height: size.height)
   }
 }
 
@@ -438,20 +415,24 @@ public enum IbudoAppKitMenu {
 
 public struct IbudoMenuButton<Label: View>: View {
   private let fontSize: CGFloat
+  private let opensAtSelection: Bool
   private let makeItems: () -> [IbudoMenuItem]
   private let label: () -> Label
   private let sharedAnchor: IbudoMenuAnchor?
   @State private var ownAnchor = IbudoMenuAnchor()
 
   /// Pass an `anchor` to open the same menu from elsewhere, such as a keybinding.
+  /// `opensAtSelection` puts the selected item over the button, as a pop-up does.
   public init(
     anchor: IbudoMenuAnchor? = nil,
     fontSize: CGFloat = 13,
+    opensAtSelection: Bool = false,
     items: @escaping () -> [IbudoMenuItem],
     @ViewBuilder label: @escaping () -> Label
   ) {
     sharedAnchor = anchor
     self.fontSize = fontSize
+    self.opensAtSelection = opensAtSelection
     self.makeItems = items
     self.label = label
   }
@@ -459,7 +440,7 @@ public struct IbudoMenuButton<Label: View>: View {
   public var body: some View {
     let anchor = sharedAnchor ?? ownAnchor
     Button {
-      anchor.open(makeItems(), fontSize: fontSize)
+      anchor.open(makeItems(), fontSize: fontSize, atSelection: opensAtSelection)
     } label: {
       label()
         .contentShape(Rectangle())
@@ -476,9 +457,14 @@ public final class IbudoMenuAnchor {
 
   public init() {}
 
-  public func open(_ items: [IbudoMenuItem], fontSize: CGFloat = 13) {
+  public func open(_ items: [IbudoMenuItem], fontSize: CGFloat = 13, atSelection: Bool = false) {
     guard let view, !items.isEmpty else { return }
     let menu = IbudoAppKitMenu.makeMenu(items: items, fontSize: fontSize)
+    if atSelection, let selected = menu.items.first(where: { $0.state == .on }) {
+      let top = NSPoint(x: -14, y: view.isFlipped ? view.bounds.minY : view.bounds.maxY)
+      menu.popUp(positioning: selected, at: top, in: view)
+      return
+    }
     let origin = NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 2 : -2)
     menu.popUp(positioning: nil, at: origin, in: view)
   }

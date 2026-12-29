@@ -11,16 +11,8 @@ struct UpdatesSettingsView: View {
   }
 
   var body: some View {
-    Section {
-      Toggle(isOn: $checksAutomatically) {
-        VStack(alignment: .leading, spacing: 3) {
-          Text("Check for updates automatically")
-          SettingsHelpText("Once a day. ibùdó asks before it installs an update.")
-        }
-      }
+    Toggle("Check for updates automatically", isOn: $checksAutomatically)
+      .help("Once a day. ibùdó asks before it installs an update.")
       .onChange(of: checksAutomatically) { _, enabled in updater.checksAutomatically = enabled }
-    } header: {
-      SettingsSectionHeader("Updates")
-    }
   }
 }

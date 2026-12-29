@@ -18,7 +18,7 @@ final class SettingsNavigationModel {
   }()
   static let themesAnchor = "appearance.theme"
   var showsAddServer = false
-  private(set) var category = ConfigurationSettingCategory.appearance.rawValue {
+  private(set) var category = ConfigurationSettingCategory.general.rawValue {
     // Leaving a page removes its fields without a focus change, so the open row saves here.
     didSet { programDraft?.commit() }
   }
@@ -38,8 +38,6 @@ final class SettingsNavigationModel {
   }
   private(set) var revealedSetting: ConfigurationSetting?
   private(set) var revealsThemes = false
-  private(set) var history = [ConfigurationSettingCategory.appearance.rawValue]
-  private var historyIndex = 0
   var drafts: [ConfigurationSetting: SettingsFieldDraft] = [:]
   @ObservationIgnored var changed: (() -> Void)?
   let fontFamilies = InstalledFontFamilies()
@@ -75,8 +73,6 @@ final class SettingsNavigationModel {
     Task { await themePicker.open() }
   }
 
-  var canGoBack: Bool { historyIndex > 0 }
-  var canGoForward: Bool { historyIndex + 1 < history.count }
   var title: String { search.isEmpty ? category : "Search Results" }
 
   func select(_ category: String) {
@@ -87,9 +83,6 @@ final class SettingsNavigationModel {
     revealsThemes = false
     if self.category != category {
       keybindingsEditor?.leave()
-      history = Array(history.prefix(historyIndex + 1))
-      history.append(category)
-      historyIndex = history.count - 1
       self.category = category
     }
     changed?()
@@ -103,28 +96,6 @@ final class SettingsNavigationModel {
   func revealThemes() {
     select(ConfigurationSettingCategory.appearance.rawValue)
     revealsThemes = true
-  }
-
-  func goBack() {
-    guard canGoBack else { return }
-    historyIndex -= 1
-    restoreHistoryEntry()
-  }
-
-  func goForward() {
-    guard canGoForward else { return }
-    historyIndex += 1
-    restoreHistoryEntry()
-  }
-
-  private func restoreHistoryEntry() {
-    keybindingsEditor?.leave()
-    search = ""
-    keybindingSearch = ""
-    revealedSetting = nil
-    revealsThemes = false
-    category = history[historyIndex]
-    changed?()
   }
 
   /// Opens the page on this program. An id that is not in the config leaves no row open.

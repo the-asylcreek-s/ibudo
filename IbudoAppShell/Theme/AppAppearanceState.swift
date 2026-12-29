@@ -48,11 +48,11 @@ public protocol ThemeRefreshing: AnyObject {
   func refreshTheme()
 }
 
-/// Gives auxiliary Settings windows the same native background as workspace windows.
+/// Gives the Settings and About windows the same background as a pane.
 public struct SettingsWindowBackground: View {
   public init() {}
 
   public var body: some View {
-    WindowGlassBackground().ignoresSafeArea()
+    PaneWindowBackground().ignoresSafeArea()
   }
 }
