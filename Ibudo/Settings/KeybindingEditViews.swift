@@ -158,31 +158,17 @@ struct KeybindingStrip: View {
   }
 
   var body: some View {
-    Group {
-      if isFirstStep, let row, row.entry != nil {
-        VStack(alignment: .leading, spacing: IbudoTheme.scaled(8)) {
-          message
-          HStack(spacing: IbudoTheme.scaled(8)) {
-            button(removeTitle, identifier: "remove") { editor.remove() }
-            Spacer(minLength: IbudoTheme.scaled(8))
-            cancelButton
-          }
+    VStack(alignment: .leading, spacing: IbudoTheme.scaled(8)) {
+      message
+      HStack(spacing: IbudoTheme.scaled(8)) {
+        if case .ask = open.step {
+          button("Replace", identifier: "replace") { editor.replace() }
+            .buttonStyle(.borderedProminent)
+        } else if isFirstStep, let row, row.entry != nil {
+          button(removeTitle, identifier: "remove") { editor.remove() }
+            .buttonStyle(.borderedProminent).tint(IbudoTheme.error)
         }
-      } else {
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: IbudoTheme.scaled(8)) {
-            message.frame(
-              idealWidth: IbudoTheme.scaled(240), maxWidth: .infinity, alignment: .leading)
-            answerButtons.fixedSize()
-          }
-          VStack(alignment: .leading, spacing: IbudoTheme.scaled(6)) {
-            message
-            HStack(spacing: 0) {
-              Spacer(minLength: 0)
-              answerButtons
-            }
-          }
-        }
+        button("Cancel", identifier: "cancel") { editor.cancel(restoringFocus: true) }
       }
     }
     .font(IbudoTheme.swiftUIFont(size: 12))
@@ -226,20 +212,6 @@ struct KeybindingStrip: View {
     switch recorder.kind {
     case .leaderKey: return "Press the new leader key."
     case .any: return "Press the new keys, or \(leaderKeys) first for a leader keybinding."
-    }
-  }
-
-  private var cancelButton: some View {
-    button("Cancel", identifier: "cancel") { editor.cancel(restoringFocus: true) }
-  }
-
-  private var answerButtons: some View {
-    HStack(spacing: IbudoTheme.scaled(8)) {
-      if case .ask = open.step {
-        button("Replace", identifier: "replace") { editor.replace() }
-          .buttonStyle(.borderedProminent)
-      }
-      cancelButton
     }
   }
 
