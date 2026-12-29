@@ -46,7 +46,13 @@ public final class FloatingPanePanel: NSPanel, PaneWindow {
   /// Puts this window over `window` and gives it the keyboard.
   public func cover(_ window: NSWindow) {
     setFrame(window.frame, display: false)
+    let cards = window.childWindows ?? []
     window.addChildWindow(self, ordered: .above)
+    // What the window says about its server stays in front, as it does when it comes up later.
+    for card in cards {
+      window.removeChildWindow(card)
+      window.addChildWindow(card, ordered: .above)
+    }
     let center = NotificationCenter.default
     observers = [
       // A child window follows its parent's moves, but not its size.

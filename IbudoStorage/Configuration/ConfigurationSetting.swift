@@ -88,7 +88,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
       .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .floatingPaneBlur,
-      .floatingPaneShadow, .uiFont, .uiFontStyle, .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize, .monoFontWeight, .sidebarWidth:
+      .floatingPaneShadow, .uiFont, .uiFontStyle, .uiFontSize, .monoFont, .monoFontStyle,
+      .monoFontSize, .monoFontWeight, .sidebarWidth:
       .appearance
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .shellIntegration, .lastPaneExit,
       .newPanePosition, .newTabPosition, .paneResizeStep, .nvimDiscovery, .tmuxDiscovery:

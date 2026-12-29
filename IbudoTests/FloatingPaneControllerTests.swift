@@ -124,6 +124,18 @@ final class FloatingPaneControllerTests: XCTestCase {
     try await waitUntil { mainWindow.firstResponder === below }
   }
 
+  func testACardAlreadyOnTheWindowStaysInFrontOfTheFloatingPane() async throws {
+    let card = NSPanel(
+      contentRect: NSRect(x: 0, y: 0, width: 80, height: 40), styleMask: [.borderless],
+      backing: .buffered, defer: false)
+    mainWindow.addChildWindow(card, ordered: .above)
+    defer { mainWindow.removeChildWindow(card) }
+
+    _ = try await open()
+
+    XCTAssertEqual(mainWindow.childWindows, [try XCTUnwrap(floating.panel), card])
+  }
+
   func testTheShadowFollowsItsSettingAndTheThemeWhileThePaneFloats() async throws {
     let preference = FloatingPanePreference.shared
     let original = (preference.blur, preference.shadow)
