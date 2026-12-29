@@ -914,6 +914,7 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
             dlog("split.didResize split=\(splitState.id.uuidString.prefix(5)) orient=\(splitState.orientation == .horizontal ? "H" : "V") container=\(Int(splitView.frame.width))x\(Int(splitView.frame.height)) subs=[\(subframes)] anim=\(isAnimating ? 1 : 0) sync=\(isSyncingProgrammatically ? 1 : 0)")
 #endif
             if isSyncingProgrammatically || splitContainerProgrammaticSyncDepth > 0 {
+                syncPosition(splitState.dividerPosition, in: splitView)
                 return
             }
             // Prevent stale drag state from persisting through programmatic/async resizes.
