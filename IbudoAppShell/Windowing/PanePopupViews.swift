@@ -137,8 +137,6 @@ public final class PanePopupScreen {
 
 /// The minimised popup: the pane's name and status on one row.
 public struct PanePopupRowContent: View {
-  private static let shape = RoundedRectangle(cornerRadius: 12)
-
   private let pane: () -> PaneContentRecord?
   private let folder: (PaneContentRecord) -> String?
   private let outage: () -> String?
@@ -204,11 +202,7 @@ public struct PanePopupRowContent: View {
     .padding(.trailing, 6)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background { PanePopupRowSurface(open: open, hover: { isHovered = $0 }) }
-    .background { PaneWindowBackground().clipShape(Self.shape) }
-    .overlay {
-      Self.shape.strokeBorder(row.needsYou ? IbudoTheme.warning : AppChromeStyle.selectedStroke)
-        .allowsHitTesting(false)
-    }
+    .background { PaneWindowBackground().clipShape(RoundedRectangle(cornerRadius: 12)) }
     .allowsWindowActivationEvents(true)
     // The buttons show under the pointer only; VoiceOver always has them.
     .accessibilityRepresentation {
