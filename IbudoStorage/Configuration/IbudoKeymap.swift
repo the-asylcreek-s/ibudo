@@ -157,6 +157,9 @@ extension IbudoKeymap {
       context: .pane, shortcut: Shortcut("cmd-ctrl-down"),
       value: .action("pane.resize_down", payload: [:])),
     KeymapBinding(
+      context: .pane, shortcut: Shortcut("cmd-ctrl-="),
+      value: .action("pane.balance", payload: [:])),
+    KeymapBinding(
       context: .pane, shortcut: Shortcut("cmd-option-return"),
       value: .action("pane.toggle_maximize", payload: [:])),
     KeymapBinding(

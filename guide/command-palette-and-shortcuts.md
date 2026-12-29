@@ -71,6 +71,7 @@ Change the leader key or hint delay in **Settings → Keybindings** (or `keymap.
 | `⌘⌥←` / `→` / `↑` / `↓` | Focus adjacent slot |
 | `⌃⌥←` / `→` / `↑` / `↓` | Move active pane to adjacent slot |
 | `⌃⌘←` / `→` / `↑` / `↓` | Move the active pane's border |
+| `⌃⌘=` | Make panes the same size |
 | `⌘⌥↩` | Maximize or restore pane |
 | `⌘W` | Close active pane |
 
