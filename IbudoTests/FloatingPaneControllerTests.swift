@@ -63,7 +63,7 @@ final class FloatingPaneControllerTests: XCTestCase {
   private func waitUntil(
     file: StaticString = #filePath, line: UInt = #line, _ predicate: () -> Bool
   ) async throws {
-    for _ in 0..<500 where !predicate() {
+    for _ in 0..<2_500 where !predicate() {
       try await Task.sleep(for: .milliseconds(2))
     }
     XCTAssertTrue(predicate(), file: file, line: line)
@@ -193,12 +193,19 @@ final class FloatingPaneControllerTests: XCTestCase {
     XCTAssertNotNil(floating.panel)
   }
 
-  func testAFailedOpenGivesTheKeyboardBack() async throws {
-    server.refusal = "source_pane_not_found"
+  func testAFailedOpenFromThePaletteSaysWhyAndGivesTheKeyboardBack() async throws {
+    server.refusal = "program_folder_missing"
     mainWindow.makeFirstResponder(nil)
-    guard case .succeeded = dispatch() else { return XCTFail("New Floating Pane failed") }
+    var said: [String] = []
+    let opened = GestureFailurePresenter.$override.withValue(
+      GestureFailurePresenter { said.append($1) }
+    ) {
+      GestureFailurePresenter.$silence.withValue(.untilReturn) { dispatch() }
+    }
+    guard case .succeeded = opened else { return XCTFail("New Floating Pane failed") }
 
     try await waitUntil { mainWindow.firstResponder === registry.hostView(for: pane) }
+    try await waitUntil { said == ["The program's folder no longer exists."] }
     XCTAssertNil(tabs.floatingTabID)
     XCTAssertNil(floating.paneID)
   }

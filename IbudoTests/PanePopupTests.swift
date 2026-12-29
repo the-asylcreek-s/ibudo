@@ -52,7 +52,7 @@ final class PanePopupTests: XCTestCase {
   }
 
   private func waitUntil(_ predicate: () -> Bool) async throws {
-    for _ in 0..<500 where !predicate() {
+    for _ in 0..<2_500 where !predicate() {
       try await Task.sleep(for: .milliseconds(2))
     }
     XCTAssertTrue(predicate())

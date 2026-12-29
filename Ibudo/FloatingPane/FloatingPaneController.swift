@@ -45,7 +45,9 @@ final class FloatingPaneController {
   func open(program: String? = nil) {
     guard canOpen else { return }
     guard runtime.displayedWorkspaceStore != nil else {
-      return GestureFailurePresenter.report("disconnected")
+      return GestureFailurePresenter.afterReturn {
+        GestureFailurePresenter.report("session_unavailable")
+      }
     }
     let home = PaneHome(runtime, graph: runtime.remoteServers.activeGraph)
     let workspaceID = home.store.selectedWorkspaceID
@@ -73,7 +75,9 @@ final class FloatingPaneController {
         // The palette leaves the keyboard to the floating pane, so nothing has it now.
         runtime.focusMainWindowPane()
         if case .unavailable(let refusal) = result {
-          GestureFailurePresenter.report(refusal.diagnosticCode)
+          GestureFailurePresenter.afterReturn {
+            GestureFailurePresenter.report(refusal.diagnosticCode)
+          }
         }
         return
       }
@@ -95,7 +99,7 @@ final class FloatingPaneController {
         result = await closer.close(
           pane: floating.paneID, in: floating.tabID, confirmation: .confirmed(prompt.id))
       }
-      GestureFailurePresenter.reportReason(result)
+      GestureFailurePresenter.reportAfterReturn(result)
     }
   }
 
@@ -129,7 +133,7 @@ final class FloatingPaneController {
       return
     }
     guard let commands = commands(of: floating.home) else {
-      return GestureFailurePresenter.report("disconnected")
+      return GestureFailurePresenter.report("session_unavailable")
     }
     isEnding = true
     Task { @MainActor in
@@ -268,7 +272,7 @@ final class FloatingPaneController {
     case .becomesOrdinary: makeOrdinary()
     case .replaced:
       // The shell ended and the server put a new one in its place. Nobody has used it.
-      GestureFailurePresenter.reportReason(
+      GestureFailurePresenter.reportAfterReturn(
         await closer(for: floating.home).closeTab(
           floating.tabID, confirmation: .confirmed("floating-pane-replaced")))
     case .moveOut(let paneIDs):

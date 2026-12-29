@@ -96,7 +96,14 @@ final class GestureFailurePresenter {
 
   /// For a sheet's action when the sheet can no longer show the result.
   static func reportAfterReturn(_ result: ActionDispatchResult) {
-    $failedAfterReturn.withValue(true) { reportReason(result) }
+    afterReturn { reportReason(result) }
+  }
+
+  /// Reports a failure that comes after its dispatch returned, so nothing else tells the user.
+  static func afterReturn(_ report: () -> Void) {
+    $silence.withValue(silence == .untilReturn ? .none : silence) {
+      $failedAfterReturn.withValue(true, operation: report)
+    }
   }
 
   /// An action's own result. It can also be a local precondition (no pane to the left, nothing
@@ -163,12 +170,10 @@ final class GestureFailurePresenter {
   /// its own sentence: the server may have acted.
   static func report(_ error: Error, _ failed: String) {
     let code = TerminalLinkOpener.reason(error)
-    $silence.withValue(silence == .untilReturn ? .none : silence) {
-      $failedAfterReturn.withValue(true) {
-        switch code {
-        case "timeout", "disconnected", "stale_identity": report(code)
-        default: report(code, failed)
-        }
+    afterReturn {
+      switch code {
+      case "timeout", "disconnected", "stale_identity": report(code)
+      default: report(code, failed)
       }
     }
   }
