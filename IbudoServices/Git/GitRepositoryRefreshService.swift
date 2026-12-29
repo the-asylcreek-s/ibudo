@@ -91,16 +91,19 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
           diagnosticCode: "git_refresh_repository_mismatch", retrySuitability: .notRetryable,
           message: "The repository does not match this service binding."))
     }
-    let orderedSlices = GitRepositoryRefreshSlice.allCases.filter(slices.contains)
+    // The working tree goes last: its failure says whether the repository is there, so it is the one
+    // the model and the caller keep.
+    var orderedSlices = GitRepositoryRefreshSlice.allCases.filter { slices.contains($0) && $0 != .workingTree }
+    if slices.contains(.workingTree) { orderedSlices.append(.workingTree) }
     var latestOutcome: GitRepositoryRefreshOutcome?
-    var firstFailure: GitRepositoryRefreshOutcome?
+    var failure: GitRepositoryRefreshOutcome?
     var successfulSlices: Set<GitRepositoryRefreshSlice> = []
 
+    var begun: [(slice: GitRepositoryRefreshSlice, request: GitRefreshRequest)] = []
     for slice in orderedSlices {
-      let sliceSet: Set<GitRepositoryRefreshSlice> = [slice]
       let request = await repositoryStore.beginRefresh(
         repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
-        slices: sliceSet,
+        slices: [slice],
         operationID: slice == .workingTree ? operationID : nil,
         workspaceID: workspaceID,
         workspaceTabID: workspaceTabID,
@@ -108,11 +111,27 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         panelMode: panelMode,
         diffSource: diffSource
       )
-      var result = await readSnapshot(
-        repoRoot: request.repoRoot,
-        requestID: request.requestID,
-        slices: sliceSet
-      )
+      begun.append((slice, request))
+    }
+
+    // The slices read independent Git state, so they run together.
+    let reads = await withTaskGroup(
+      of: (GitRepositoryRefreshSlice, Result<GitRepositorySnapshot, GitContractError>).self
+    ) { group in
+      for (slice, request) in begun {
+        group.addTask {
+          (slice, await self.readSnapshot(
+            repoRoot: request.repoRoot, requestID: request.requestID, slice: slice))
+        }
+      }
+      var reads: [GitRepositoryRefreshSlice: Result<GitRepositorySnapshot, GitContractError>] = [:]
+      for await (slice, result) in group { reads[slice] = result }
+      return reads
+    }
+
+    // Every begun slice must be completed, or the store keeps it pending forever.
+    for (slice, request) in begun {
+      var result = reads[slice]!
       if Task.isCancelled {
         result = .failure(Self.cancelledError(repoRoot: request.repoRoot))
       }
@@ -120,7 +139,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
       let completedOutcome = await repositoryStore.completeRefresh(
         request: request,
         result: result,
-        slices: sliceSet,
+        slices: [slice],
         ownershipLease: ownershipLease
       )
       let resolved = await resolvingSupersededRefresh(completedOutcome, slice: slice)
@@ -130,20 +149,17 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         error: resolved.error, executionReceipt: resolved.executionReceipt,
         successfulSlices: successfulSlices)
       latestOutcome = outcome
-      if outcome.error != nil, firstFailure == nil {
-        firstFailure = outcome
-      }
-      if outcome.error?.code == .cancelled || (slice == .workingTree && outcome.error != nil) {
-        return outcome
+      if outcome.error != nil, failure == nil || slice == .workingTree {
+        failure = outcome
       }
     }
 
-    if let firstFailure, let model = await repositoryStore.model(for: commandRunner.repositoryID(forRoot: repoRoot)) {
+    if let failure, let model = await repositoryStore.model(for: commandRunner.repositoryID(forRoot: repoRoot)) {
       return GitRepositoryRefreshOutcome(
-        request: firstFailure.request,
+        request: failure.request,
         snapshot: model.currentSnapshot,
         model: model,
-        error: firstFailure.error,
+        error: failure.error,
         successfulSlices: successfulSlices
       )
     }
@@ -187,80 +203,38 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
   private func readSnapshot(
     repoRoot: String,
     requestID: GitRequestID,
-    slices: Set<GitRepositoryRefreshSlice>
+    slice: GitRepositoryRefreshSlice
   ) async -> Result<GitRepositorySnapshot, GitContractError> {
-    // The slices read independent Git state, so they run together. A failure is reported in slice
-    // order, whichever finishes first.
-    enum SliceResult: Sendable {
-      case branch(Result<BranchRead, GitContractError>)
-      case workingTree(Result<GitWorkingTreeSnapshot, GitContractError>)
-      case history(Result<[GitHistoryEntry], GitContractError>)
-      case stash(Result<[GitStashEntry], GitContractError>)
-    }
-    let results = await withTaskGroup(of: SliceResult.self) { group in
-      if slices.contains(.branch) {
-        group.addTask {
-          .branch(await self.readBranches(repoRoot: repoRoot, requestID: requestID))
-        }
+    let repositoryID = commandRunner.repositoryID(forRoot: repoRoot)
+    let displayName = URL(fileURLWithPath: repoRoot).lastPathComponent
+    let availability = GitRepositoryAvailability(state: .available)
+    switch slice {
+    case .branch:
+      return await readBranches(repoRoot: repoRoot, requestID: requestID).map {
+        GitRepositorySnapshot(
+          repositoryID: repositoryID, displayName: displayName, branch: $0.snapshot,
+          branches: $0.entries, configuredRemoteNames: $0.configuredRemoteNames,
+          availability: availability)
       }
-      if slices.contains(.workingTree) {
-        group.addTask {
-          .workingTree(
-            await self.readWorkingTree(repoRoot: repoRoot, requestID: requestID).map(\.workingTree))
-        }
+    case .workingTree:
+      return await readWorkingTree(repoRoot: repoRoot, requestID: requestID).map {
+        GitRepositorySnapshot(
+          repositoryID: repositoryID, displayName: displayName, workingTree: $0.workingTree,
+          availability: availability)
       }
-      if slices.contains(.history) {
-        group.addTask {
-          .history(await self.readHistory(repoRoot: repoRoot, requestID: requestID))
-        }
+    case .history:
+      return await readHistory(repoRoot: repoRoot, requestID: requestID).map {
+        GitRepositorySnapshot(
+          repositoryID: repositoryID, displayName: displayName, recentHistory: $0,
+          availability: availability)
       }
-      if slices.contains(.stash) {
-        group.addTask {
-          .stash(await self.readStashes(repoRoot: repoRoot, requestID: requestID))
-        }
-      }
-      var collected: [SliceResult] = []
-      for await result in group { collected.append(result) }
-      return collected
-    }
-
-    var branch = GitBranchSnapshot()
-    var branches: [GitBranchEntry] = []
-    var configuredRemoteNames: [GitRemoteName] = []
-    var workingTree = GitWorkingTreeSnapshot()
-    var recentHistory: [GitHistoryEntry] = []
-    var stashes: [GitStashEntry] = []
-    var failures: [Int: GitContractError] = [:]
-    for result in results {
-      switch result {
-      case .branch(.success(let value)):
-        branch = value.snapshot
-        branches = value.entries
-        configuredRemoteNames = value.configuredRemoteNames
-      case .branch(.failure(let error)): failures[0] = error
-      case .workingTree(.success(let value)): workingTree = value
-      case .workingTree(.failure(let error)): failures[1] = error
-      case .history(.success(let value)): recentHistory = value
-      case .history(.failure(let error)): failures[2] = error
-      case .stash(.success(let value)): stashes = value
-      case .stash(.failure(let error)): failures[3] = error
+    case .stash:
+      return await readStashes(repoRoot: repoRoot, requestID: requestID).map {
+        GitRepositorySnapshot(
+          repositoryID: repositoryID, displayName: displayName, stashes: $0,
+          availability: availability)
       }
     }
-    if let first = failures.min(by: { $0.key < $1.key }) { return .failure(first.value) }
-
-    return .success(
-      GitRepositorySnapshot(
-        repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
-        displayName: URL(fileURLWithPath: repoRoot).lastPathComponent,
-        branch: branch,
-        branches: branches,
-        configuredRemoteNames: configuredRemoteNames,
-        workingTree: workingTree,
-        recentHistory: recentHistory,
-        stashes: stashes,
-        availability: GitRepositoryAvailability(state: .available)
-      )
-    )
   }
 
   private func readBranches(
@@ -277,6 +251,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         "refs/heads", "refs/remotes",
       ],
       environmentOverrides: ["LC_ALL": "C"])
+    async let headCommit = readLatestCommit(repoRoot: repoRoot, requestID: requestID, objectID: nil)
     let configuredRemoteNames: [GitRemoteName]
     switch await remoteNames {
     case .success(let names):
@@ -286,7 +261,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     }
     if let result = await readCurrentBranch(
       repoRoot: repoRoot, requestID: requestID, listing: await listing,
-      configuredRemoteNames: configuredRemoteNames)
+      configuredRemoteNames: configuredRemoteNames, headCommit: await headCommit)
     {
       return result
     }
@@ -308,7 +283,8 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     repoRoot: String,
     requestID: GitRequestID,
     listing: Result<Data, GitContractError>,
-    configuredRemoteNames: [GitRemoteName]
+    configuredRemoteNames: [GitRemoteName],
+    headCommit: Result<GitHistoryEntry?, GitContractError>
   ) async -> Result<BranchRead, GitContractError>? {
     let output: Data
     switch listing {
@@ -346,11 +322,16 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
       }
     }
     let latestCommit: GitHistoryEntry?
-    switch await readLatestCommit(
-      repoRoot: repoRoot, requestID: requestID, objectID: current.objectID.rawValue)
-    {
-    case .success(let entry): latestCommit = entry
-    case .failure(let error): return .failure(error)
+    // HEAD can move between the two reads, so its commit counts only if the listing names it too.
+    if case .success(let entry?) = headCommit, entry.objectID == current.objectID {
+      latestCommit = entry
+    } else {
+      switch await readLatestCommit(
+        repoRoot: repoRoot, requestID: requestID, objectID: current.objectID.rawValue)
+      {
+      case .success(let entry): latestCommit = entry
+      case .failure(let error): return .failure(error)
+      }
     }
     return .success((
       GitBranchSnapshot(
@@ -733,12 +714,13 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
   }
 
   private func readLatestCommit(
-    repoRoot: String, requestID: GitRequestID, objectID: String
+    repoRoot: String, requestID: GitRequestID, objectID: String?
   ) async -> Result<GitHistoryEntry?, GitContractError> {
-    // Pin metadata to the same HEAD whose branch identity is validated before publication.
-    switch await runRead(repoRoot: repoRoot, requestID: requestID, family: .branch,
+    // Without a revision Git reads HEAD. The history family makes "no commits yet" an empty result.
+    switch await runRead(
+      repoRoot: repoRoot, requestID: requestID, family: objectID == nil ? .history : .branch,
       arguments: ["log", "-z", "--max-count=1", "--date=iso-strict",
-        "--format=\(GitParseFormat.latestCommitPrettyFormat)", objectID, "--"]) {
+        "--format=\(GitParseFormat.latestCommitPrettyFormat)"] + (objectID.map { [$0] } ?? []) + ["--"]) {
     case .success(let output):
       return GitHistoryParser.parseHistory(output, repoRoot: repoRoot, maximumCount: 1, includesBody: true).map { $0.first }
     case .failure(let error): return .failure(error)

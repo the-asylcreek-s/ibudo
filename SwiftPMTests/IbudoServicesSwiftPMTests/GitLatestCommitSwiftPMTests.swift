@@ -23,4 +23,39 @@ struct GitLatestCommitSwiftPMTests {
     #expect(updated.snapshot?.recentHistory.isEmpty == true)
   }
 
+  @Test
+  func latestCommitFollowsTheListedBranchWhenHeadMovesBetweenReads() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.git(["checkout", "-b", "moved"])
+    try repo.git(["commit", "--allow-empty", "-m", "Moved commit"])
+    try repo.git(["checkout", "main"])
+    let runner = MovedHeadRunner()
+    let service = GitRepositoryRefreshService(
+      repositoryStore: GitRepositoryStore(), commandRunner: runner)
+
+    let outcome = await service.refresh(repoRoot: repo.root.path, slices: [.branch])
+
+    #expect(outcome.snapshot?.branch.currentName == "main")
+    #expect(outcome.snapshot?.branch.latestCommit?.subject == "Initial commit")
+    #expect(await runner.headReads == 1)
+  }
+}
+
+/// Answers the latest commit read of HEAD as if HEAD were already on `moved`.
+private actor MovedHeadRunner: GitCommandRunning {
+  private(set) var headReads = 0
+
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    var arguments = request.arguments
+    if arguments.first == "log", arguments.dropLast().last?.hasPrefix("--format=") == true {
+      headReads += 1
+      arguments.insert("moved", at: arguments.count - 1)
+    }
+    return await SynchronousGitCommandRunner().run(
+      GitCommandRequest(
+        repoRoot: request.repoRoot, repositoryID: request.repositoryID, arguments: arguments,
+        environmentOverrides: request.environmentOverrides, timeout: request.timeout,
+        requestID: request.requestID))
+  }
 }
