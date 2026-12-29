@@ -339,17 +339,15 @@ final class GitSidebarDiffState {
     isMarkingAllReviewed = true
     reviewTask = Task { [weak self] in
       defer { if self?.epoch == currentEpoch { self?.isMarkingAllReviewed = false } }
-      for path in paths {
-        guard !Task.isCancelled, self?.epoch == currentEpoch,
-          let relativePath = RepositoryRelativePath(rawValue: path) else { return }
-        let laneFiles = try? await Self.laneFiles(context, path: relativePath, provider: provider)
-        guard let self, !Task.isCancelled, self.epoch == currentEpoch else { return }
+      await Self.readForReview(paths, context: context, provider: provider) { path, laneFiles in
+        guard let self, self.epoch == currentEpoch else { return false }
         // Bulk review reads each file but does not populate the preview cache.
         self.reviewed[path] = laneFiles.flatMap(Self.reviewFingerprint)
         if let laneFiles {
           self.readVersions[path] = readVersion
           if self.files[path] != nil { self.files[path] = laneFiles }
         }
+        return true
       }
     }
   }
@@ -432,18 +430,38 @@ final class GitSidebarDiffState {
     let currentEpoch = epoch
     let readVersion = context.contentChanges?.version
     reviewTask = Task { [weak self] in
-      for (path, fingerprint) in candidates.sorted(by: { $0.key < $1.key }) {
-        guard !Task.isCancelled, self?.epoch == currentEpoch,
-          let relativePath = RepositoryRelativePath(rawValue: path) else { return }
-        let laneFiles = try? await Self.laneFiles(context, path: relativePath, provider: provider)
-        guard let self, !Task.isCancelled, self.epoch == currentEpoch else { return }
-        guard let laneFiles else { continue }
+      await Self.readForReview(candidates.keys.sorted(), context: context, provider: provider) { path, laneFiles in
+        guard let self, self.epoch == currentEpoch else { return false }
+        guard let laneFiles else { return true }
         self.readVersions[path] = readVersion
-        if self.reviewed[path] == fingerprint, Self.reviewFingerprint(laneFiles) != fingerprint {
+        if self.reviewed[path] == candidates[path], Self.reviewFingerprint(laneFiles) != candidates[path] {
           self.reviewed[path] = nil
         }
         // A later re-mark fingerprints the cached preview, so it must match what was just checked.
         if self.files[path] != nil { self.files[path] = laneFiles }
+        return true
+      }
+    }
+  }
+
+  /// Reads up to four files at once and applies each as it arrives, until `apply` returns false or
+  /// the task is cancelled.
+  private static func readForReview(
+    _ paths: [String], context: GitFocusedRepoContext, provider: GitSidebarDiffProvider,
+    apply: (String, [DiffFile]?) -> Bool
+  ) async {
+    await withTaskGroup(of: (String, [DiffFile]?).self) { group in
+      var waiting = paths.compactMap { RepositoryRelativePath(rawValue: $0) }[...]
+      func readNext() {
+        guard let path = waiting.popFirst() else { return }
+        _ = group.addTaskUnlessCancelled {
+          (path.rawValue, try? await laneFiles(context, path: path, provider: provider))
+        }
+      }
+      for _ in 0..<4 { readNext() }
+      while let (path, laneFiles) = await group.next() {
+        guard !Task.isCancelled, apply(path, laneFiles) else { return group.cancelAll() }
+        readNext()
       }
     }
   }
