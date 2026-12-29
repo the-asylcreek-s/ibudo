@@ -203,7 +203,7 @@ Pairing works in one direction, as adding a server does today. For mini to open 
 ## Choices already made for the builder
 
 - **TLS:** each Mac makes its own key once and signs its own certificate. The other side checks the key, not the name or the date. TLS 1.3 only.
-- **Port:** 4283, which IANA has not assigned. If it is taken, Settings says so.
+- **Port:** 2704, chosen by the owner. IANA lists it for an old Microsoft remote-control tool for Windows, so a clash on a Mac is unlikely. If it is taken, Settings says so.
 - **WebSocket library:** `github.com/coder/websocket`. The test bench used it.
 - **Secrets:** in a private file next to `remote-servers.json`, as SSH keys are. The Keychain can ask for permission again whenever the server binary changes.
 - **Browsers:** a request with an `Origin` header is refused until there is a browser client.
@@ -254,7 +254,7 @@ The owner approved these on a mockup. They follow the look of the Settings resty
 `network.read` is the contract between the server and Settings:
 
 ```json
-{"enabled":true,"listening":true,"port":4283,"error":"port_in_use","key":"<base64url sha-256>",
+{"enabled":true,"listening":true,"port":2704,"error":"port_in_use","key":"<base64url sha-256>",
  "addresses":[{"address":"10.0.10.10","kind":"lan"}],
  "pairing":{"expiresAt":"2026-12-30T01:10:00Z"},
  "devices":[{"id":"<32 hex>","name":"book","deviceKind":"laptop","addedAt":"2026-12-30T01:02:03Z",
