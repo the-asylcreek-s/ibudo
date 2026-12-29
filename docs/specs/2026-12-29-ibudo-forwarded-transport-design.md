@@ -1,7 +1,7 @@
 # Forwarded workspaces: a better SSH path, then HTTP
 
 Date: 2026-12-29.
-Status: both parts are agreed. Part 1 is built. Part 2 has not started.
+Status: both parts are agreed. Part 1 is built. Part 2 is being built.
 Tracking: Kaneo IBD-976 (Part 1) and IBD-977 (Part 2) and their subtasks.
 
 This extends the [remote servers design](2026-11-23-ibudo-remote-servers-design.md). Part 2 replaces its rule of "no HTTP and no network listener". Everything else there still holds: a workspace belongs to one server, and an unreachable server never causes work to run locally.
@@ -231,7 +231,7 @@ Changing route does not reload the app, because the socket path and the server I
 
 ## Screens
 
-Mockup: `~/Library/Caches/ibudo-research/transports/mock-http.html`, in the look of the Settings restyle.
+The owner approved these on a mockup. They follow the look of the Settings restyle.
 
 | Place | Change |
 | --- | --- |
@@ -240,6 +240,33 @@ Mockup: `~/Library/Caches/ibudo-research/transports/mock-http.html`, in the look
 | Add Server | Choice of *Code* or *SSH profile* |
 | Server row | "Connected · Local network", "· VPN" or "· SSH". Opening the row lists the routes, with *Add SSH Route…* when there is no SSH one |
 | Offline messages | Say why: not reachable, no longer paired, or network connections turned off |
+
+## Code layout
+
+| Where | What it holds |
+| --- | --- |
+| `TerminalServer/internal/network` | Both ends of a network connection: the private-address rule, the key and certificate, the access file, the listener, `Conn` (a WebSocket as a `net.Conn` that can half-close), the pairing exchange, and dialling with a saved key |
+| `TerminalServer/internal/server/host_network.go` | The `network.*` methods. It gives each accepted stream to `server.handle` |
+| `TerminalServer/internal/remoteservers` | The viewing side: saved servers, routes and the front. It dials through `internal/network` |
+| `IbudoServices/Server/NetworkAccessService.swift` | The app's calls to `network.*` |
+| `Ibudo/RuntimeComposition/NetworkAccessRuntime.swift` | Their state for Settings |
+
+`network.read` is the contract between the server and Settings:
+
+```json
+{"enabled":true,"listening":true,"port":4283,"error":"port_in_use","key":"<base64url sha-256>",
+ "addresses":[{"address":"10.0.10.10","kind":"lan"}],
+ "pairing":{"expiresAt":"2026-12-30T01:10:00Z"},
+ "devices":[{"id":"<32 hex>","name":"book","deviceKind":"laptop","addedAt":"2026-12-30T01:02:03Z",
+             "lastSeenAt":"2026-12-30T01:02:03Z","connected":true,"route":"lan"}]}
+```
+
+- `error`, `key`, `pairing`, `lastSeenAt` and `route` are left out when there is nothing to say. `addresses` and `devices` are always lists. `kind` and `route` are `lan` or `vpn`. Times are RFC 3339 in UTC.
+- `error` is `port_in_use`, or `listen_failed` for anything else.
+- The `network` change domain fires when any of it changes.
+- `network.startPairing` returns `{"code":"K7QF3MXD9HTR","address":"mini.local","expiresAt":"…"}`. The address is macOS's local host name (`scutil --get LocalHostName`) with `.local`. The Unix host name can differ and may not resolve on the other Mac.
+
+Closing a stream must not lose the reply just written. A normal close therefore lets the other side read what was sent. Only removing a device or turning the setting off cuts streams at once.
 
 ## Slices
 
