@@ -414,6 +414,10 @@
                       "description" : "Insert SSH Login Password"
                     },
                     {
+                      "const" : "terminal.dock_floating_pane",
+                      "description" : "Dock Floating Pane"
+                    },
+                    {
                       "const" : "terminal.new_floating_pane",
                       "description" : "New Floating Pane"
                     },
@@ -5723,6 +5727,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "terminal.dock_floating_pane"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "terminal.new_floating_pane"
                           }
                         ],
@@ -7558,6 +7589,10 @@
                         {
                           "const" : "ssh_profile.insert_login_password",
                           "description" : "Insert SSH Login Password"
+                        },
+                        {
+                          "const" : "terminal.dock_floating_pane",
+                          "description" : "Dock Floating Pane"
                         },
                         {
                           "const" : "terminal.new_floating_pane",

@@ -28,6 +28,7 @@ final class ForwardedWorkspaceGraph {
     diagnosticCode: "remote_workspace_git_unavailable")
 
   var ownsDisplayedGit: @MainActor () -> Bool = { false }
+  var floatingPane: @MainActor () -> FloatingPaneController? = { nil }
   weak var commandPaletteController: CommandPaletteController?
   private(set) var git: ForwardedGitRuntime?
 

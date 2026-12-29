@@ -6,7 +6,7 @@ import IbudoPaneRuntime
 import IbudoServices
 
 /// Opens the floating pane, a new terminal in its own tab that the window shows over everything, and
-/// closes it again.
+/// closes or docks it.
 @MainActor
 @Observable
 final class FloatingPaneController {
@@ -21,7 +21,9 @@ final class FloatingPaneController {
   @ObservationIgnored private unowned let runtime: IbudoRuntime
   private var floating: Floating?
   @ObservationIgnored private var isOpening = false
-  @ObservationIgnored private var isClosing = false
+  /// A close or a dock is on its way to the server.
+  @ObservationIgnored private var isEnding = false
+  @ObservationIgnored private let dockAnchor = IbudoMenuAnchor()
   @ObservationIgnored private(set) var panel: FloatingPanePanel?
   @ObservationIgnored var confirmClose: @MainActor (ActionConfirmationPrompt) -> Bool =
     RuntimeLaunchBootstrap.confirmAction
@@ -40,7 +42,7 @@ final class FloatingPaneController {
     floating.flatMap { $0.home.record(of: $0.paneID) }
   }
 
-  func open() {
+  func open(program: String? = nil) {
     guard canOpen else { return }
     guard runtime.displayedWorkspaceStore != nil else {
       return GestureFailurePresenter.report("disconnected")
@@ -61,7 +63,7 @@ final class FloatingPaneController {
         sender: { SessionCreator.sender(for: self.commands(of: home)) }, store: { home.store },
         layoutChanges: home.layoutChanges)
       let result = await creator.createTab(
-        from: source, in: workspaceID, tabID: tabID.rawValue,
+        from: source, in: workspaceID, program: program, tabID: tabID.rawValue,
         actionID: "terminal.new_floating_pane"
       ) { _ in }
       guard case .succeeded = result,
@@ -81,10 +83,10 @@ final class FloatingPaneController {
 
   /// Closes the pane and its tab, asking first when something is still running.
   func close() {
-    guard let floating, !isClosing else { return }
-    isClosing = true
+    guard let floating, !isEnding else { return }
+    isEnding = true
     Task { @MainActor in
-      defer { isClosing = false }
+      defer { isEnding = false }
       let closer = closer(for: floating.home)
       var result = await closer.close(
         pane: floating.paneID, in: floating.tabID, confirmation: .none)
@@ -95,6 +97,83 @@ final class FloatingPaneController {
       }
       GestureFailurePresenter.reportReason(result)
     }
+  }
+
+  var dockItems: [IbudoMenuItem] {
+    let places: [(String, PaneCreatePlacement?)] = [
+      ("New Pane", .sameSlot), ("Split Right", .splitRight), ("Split Down", .splitBelow),
+      ("New Tab", nil),
+    ]
+    return places.map { title, placement in
+      .action(title: title) { [weak self] in self?.dock(placement) }
+    }
+  }
+
+  func showDockMenu() {
+    // The menu's run loop must not start inside a key event or a main queue block, which would
+    // hold back everything else queued for the main thread.
+    RunLoop.main.perform {
+      MainActor.assumeIsolated { self.dockAnchor.open(self.dockItems) }
+    }
+  }
+
+  /// Makes the pane an ordinary one, next to the pane focused behind it or, with no placement, in
+  /// its own tab. The program keeps running.
+  func dock(_ placement: PaneCreatePlacement?) {
+    guard let floating, !isEnding else { return }
+    guard let placement else {
+      makeOrdinary()
+      return reveal(floating.paneID, in: floating.home)
+    }
+    guard let behind = floating.tabs.selectedTab, let target = focusedPane(in: behind) else {
+      return
+    }
+    guard let commands = commands(of: floating.home) else {
+      return GestureFailurePresenter.report("disconnected")
+    }
+    isEnding = true
+    Task { @MainActor in
+      defer { isEnding = false }
+      do {
+        try await commands.movePaneToTab(
+          paneID: floating.paneID.rawValue, targetPaneID: target.rawValue, placement: placement)
+      } catch {
+        return GestureFailurePresenter.report(error, "The pane could not be docked.")
+      }
+      guard await arrival(of: floating.paneID, in: behind.id, of: floating) else { return }
+      // The emptied tab going may have ended the floating state already.
+      if self.floating?.paneID == floating.paneID { end() }
+      reveal(floating.paneID, in: floating.home)
+    }
+  }
+
+  private func focusedPane(in tab: WorkspaceTabRecord) -> PaneContentID? {
+    tab.focusState.selectedPaneContentID ?? tab.paneContents.first?.id
+  }
+
+  private func arrival(
+    of paneID: PaneContentID, in tabID: WorkspaceTabID, of floating: Floating
+  ) async -> Bool {
+    await floating.home.layoutChanges.wait(timeout: .seconds(3)) {
+      floating.tabs.tabs.contains { tab in
+        tab.id == tabID && tab.paneContents.contains { $0.id == paneID }
+      }
+    }
+  }
+
+  private func reveal(_ paneID: PaneContentID, in home: PaneHome) {
+    runtime.revealPane(paneID, server: home.graph?.serverID ?? "local")
+  }
+
+  private func makeOrdinary() {
+    guard let floating else { return }
+    floating.tabs.floatingTabID = nil
+    if let graph = floating.home.graph {
+      graph.refreshProjection()
+    } else {
+      runtime.refreshActionContextProjection()
+    }
+    end()
   }
 
   /// Closes the pane before the app quits, so it is not left behind as a tab. Nil when the user
@@ -154,6 +233,8 @@ final class FloatingPaneController {
         pane: { [weak self] in self?.pane },
         folder: { CommandRoutingLaunchBootstrap.ControllerBuilder.paneDetail($0) },
         terminal: { home.terminalView(for: $0) },
+        dockAnchor: dockAnchor,
+        dockItems: { [weak self] in self?.dockItems ?? [] },
         close: { [weak self] in self?.close() }))
   }
 
@@ -184,14 +265,7 @@ final class FloatingPaneController {
     switch step {
     case .keep: break
     case .gone: end()
-    case .becomesOrdinary:
-      floating.tabs.floatingTabID = nil
-      if let graph = floating.home.graph {
-        graph.refreshProjection()
-      } else {
-        runtime.refreshActionContextProjection()
-      }
-      end()
+    case .becomesOrdinary: makeOrdinary()
     case .replaced:
       // The shell ended and the server put a new one in its place. Nobody has used it.
       GestureFailurePresenter.reportReason(
@@ -200,9 +274,7 @@ final class FloatingPaneController {
     case .moveOut(let paneIDs):
       // Links and files opened from the floating pane show in the focused slot behind it.
       let tabs = floating.tabs
-      guard let behind = tabs.selectedTab,
-        let target = behind.focusState.selectedPaneContentID ?? behind.paneContents.first?.id
-      else { return }
+      guard let behind = tabs.selectedTab, let target = focusedPane(in: behind) else { return }
       for paneID in paneIDs {
         do {
           try await commands(of: floating.home)?.movePaneToTab(
@@ -211,13 +283,8 @@ final class FloatingPaneController {
           GestureFailurePresenter.report(error, "The pane could not be moved out.")
           continue
         }
-        let arrived = await floating.home.layoutChanges.wait(timeout: .seconds(3)) {
-          tabs.tabs.contains { tab in
-            tab.id == behind.id && tab.paneContents.contains { $0.id == paneID }
-          }
-        }
-        if arrived {
-          runtime.revealPane(paneID, server: floating.home.graph?.serverID ?? "local")
+        if await arrival(of: paneID, in: behind.id, of: floating) {
+          reveal(paneID, in: floating.home)
         }
       }
     }

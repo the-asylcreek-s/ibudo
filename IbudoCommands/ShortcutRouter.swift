@@ -318,6 +318,9 @@ public struct ShortcutRouter: Sendable {
       if binding.request.id == "pane.close" {
         return .handled(.floatingPaneClose)
       }
+      if binding.request.id == "terminal.dock_floating_pane" {
+        return .dispatch(binding.request, context.actionContext)
+      }
       // A key with ⌘ is consumed, so the menu cannot run it on the main window. The rest is the
       // program's.
       return event.shortcut.normalized.split(separator: "-").contains("cmd")

@@ -719,7 +719,8 @@ extension CommandRoutingLaunchBootstrap {
         copyActionContext: { context in
           _ = writeText(ShellActionContextFormatter.format(context))
           return .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context"))
-        }),
+        },
+        floatingPane: floatingPaneActions { [weak graph] in graph?.floatingPane() }),
       workspaceActions: WorkspaceActionHandlers(
         create: { [weak graph] request, _, _ in
           MainActor.assumeIsolated {

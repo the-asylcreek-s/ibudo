@@ -6,6 +6,7 @@ public struct TerminalProgram: Codable, Equatable, Identifiable, Sendable {
     case splitRight = "split_right"
     case splitDown = "split_down"
     case tab
+    case floating
   }
 
   public let id: String

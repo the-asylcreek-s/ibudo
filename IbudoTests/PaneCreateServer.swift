@@ -63,6 +63,8 @@ final class PaneCreateServer {
   var tabCloseAsks = false
   private(set) var closedTabs: [String] = []
   private(set) var moves: [[String: String]] = []
+  /// The programs `tab.create` named.
+  private(set) var tabPrograms: [String] = []
   /// What a batch that removed a tab or a pane does to the app.
   var changed: @MainActor () -> Void = {}
 
@@ -113,6 +115,7 @@ final class PaneCreateServer {
       await handleSSHReconnect(id: id, commandID: commandID, arguments: arguments)
       return
     case "tab.create":
+      if let program = arguments["program"] as? String { tabPrograms.append(program) }
       answerTabCreate(
         sourcePaneID: arguments["sourcePaneID"] as? String ?? "",
         named: arguments["tabID"] as? String, id: id, commandID: commandID)
@@ -222,7 +225,8 @@ final class PaneCreateServer {
     changed()
   }
 
-  /// Records the move and puts a new pane with the same id in the target's tab.
+  /// Records the move and puts a new pane with the same id in the target's tab. A tab left empty
+  /// goes, as on the server.
   private func answerMoveToTab(_ arguments: [String: String], id: String, commandID: String) {
     moves.append(arguments)
     if let refusal { return deliver(refused(refusal), id: id) }
@@ -230,7 +234,11 @@ final class PaneCreateServer {
     if let tabs = store()?.workspace(containingPaneContentID: paneID)?.tabStore,
       let tab = tabs.tabs.first(where: { $0.paneContents.contains { $0.id == paneID } })
     {
-      _ = tabs.closePaneContent(paneID, in: tab.id)
+      if tab.paneContents.count == 1 {
+        _ = tabs.removeSessionTab(tab.id)
+      } else {
+        _ = tabs.closePaneContent(paneID, in: tab.id)
+      }
       let targetID = PaneContentID(arguments["targetPaneID"] ?? "")
       if let target = tabs.tabs.first(where: { $0.paneContents.contains { $0.id == targetID } }) {
         let restoreFocus = keepFocus(in: tabs, tabID: target.id)

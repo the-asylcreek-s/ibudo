@@ -43,6 +43,7 @@ public struct ProgramRootSearchSource: Sendable {
           open("Split Right", in: .splitRight),
           open("Split Down", in: .splitDown),
           open("New Tab", in: .tab),
+          open("Floating Pane", in: .floating),
           RootSearchAction(
             title: "Edit…", actionID: "program.edit", payload: ["program": .string(program.id)],
             refusal: editRefusal),

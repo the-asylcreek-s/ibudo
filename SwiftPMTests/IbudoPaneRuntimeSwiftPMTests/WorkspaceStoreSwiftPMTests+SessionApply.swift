@@ -177,6 +177,26 @@ extension WorkspaceStoreSwiftPMTests {
     #expect(installed.paneContents[4].browserContext?.canGoBack == true)
   }
 
+  @Test func installKeepsTheLiveStateOfAPaneMovedFromAnotherTab() throws {
+    var source = restoredTab(tabID: "tab-2", paneID: "pane-2", slotID: "slot-2", now: applyNow)
+    source.paneContents[0].terminalContext?.reportedCWD = "/live/folder"
+    source.paneContents[0].terminalContext?.titleMetadata.programTitle = "lazygit"
+    let tabStore = store(
+      [restoredTab(tabID: "tab-1", paneID: "pane-1", slotID: "slot-1", now: applyNow), source],
+      selectedTab: "tab-1"
+    ).workspaces[0].tabStore
+
+    tabStore.installSessionTab(
+      layoutTab(
+        "tab-1", slots: [("slot-1", [terminal("pane-1"), terminal("pane-2")], nil)],
+        focus: "pane-1"),
+      saved: SessionSavedValues())
+
+    let moved = try #require(tabStore.tabs[0].paneContents.first { $0.id == "pane-2" })
+    #expect(moved.terminalContext?.reportedCWD == "/live/folder")
+    #expect(moved.terminalContext?.titleMetadata.programTitle == "lazygit")
+  }
+
   @Test func installFallsBackFocusWhenFocusedPaneRemoved() {
     var previous = layoutTab(
       "tab-1",

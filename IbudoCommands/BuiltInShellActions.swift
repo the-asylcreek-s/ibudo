@@ -25,11 +25,18 @@ public struct PanePopupActionHandlers: Sendable {
 
 public struct FloatingPaneActionHandlers: Sendable {
   public let canOpen: @Sendable () -> Bool
-  public let open: @Sendable () -> Void
+  public let open: @Sendable (_ program: String?) -> Void
+  public let canDock: @Sendable () -> Bool
+  public let showDockMenu: @Sendable () -> Void
 
-  public init(canOpen: @escaping @Sendable () -> Bool, open: @escaping @Sendable () -> Void) {
+  public init(
+    canOpen: @escaping @Sendable () -> Bool, open: @escaping @Sendable (String?) -> Void,
+    canDock: @escaping @Sendable () -> Bool, showDockMenu: @escaping @Sendable () -> Void
+  ) {
     self.canOpen = canOpen
     self.open = open
+    self.canDock = canDock
+    self.showDockMenu = showDockMenu
   }
 }
 

@@ -21,6 +21,17 @@ extension WorkspaceTabStore {
   /// separately by `orderSessionTabs`; selection is never touched.
   @discardableResult
   public func installSessionTab(_ record: WorkspaceTabRecord, saved: SessionSavedValues) -> Bool {
+    // A pane moved from another tab keeps its live state. A batch installs tabs before it removes
+    // the emptied one, so the old record is still here.
+    var record = record
+    let elsewhere = tabs.filter { $0.id != record.id }.flatMap(\.paneContents)
+    for index in record.paneContents.indices {
+      let id = record.paneContents[index].id
+      guard let previous = elsewhere.first(where: { $0.id == id }) else { continue }
+      record.paneContents[index].preserveViewerState(
+        from: previous, savedTerminalDirectory: saved.terminalDirectories[id])
+      record.paneContents[index].preserveLocalPaneState(from: previous)
+    }
     if let index = tabs.firstIndex(where: { $0.id == record.id }) {
       tabs[index] = mergingLocalState(of: tabs[index], into: record, saved: saved)
     } else {

@@ -693,7 +693,8 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     sshProfiles: SSHProfileRuntimeStore = SSHProfileRuntimeStore(loadProfiles: { [] }),
     usesSystemPasteboard: Bool = false,
     changeDomains requestedDomains: [String] = [],
-    configurationProvider: (() -> ConfigurationBootstrapResult?)? = nil
+    configurationProvider: (() -> ConfigurationBootstrapResult?)? = nil,
+    programs: [TerminalProgram] = []
   ) async throws -> (IbudoRuntime, ForwardedWorkspaceGraph) {
     // A tools-capable owner advertises the tools domain, so the runtime waits for changes as a real one does.
     let changeDomains = requestedDomains.isEmpty && methods.contains("tools.read")
@@ -728,6 +729,10 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
         "hostDefaults": true, "sessionLayoutCleanup": true,
       ]
       if !changeDomains.isEmpty { infoObject["changeDomains"] = changeDomains }
+      if !programs.isEmpty {
+        infoObject["programs"] = try JSONSerialization.jsonObject(
+          with: JSONEncoder().encode(programs))
+      }
       let info = try JSONDecoder().decode(
         ServerInfo.self,
         from: JSONSerialization.data(withJSONObject: infoObject))

@@ -55,6 +55,7 @@ final class IbudoRuntime {
       oldValue.onLocalWorkspaceDisplayChanged = nil
       remoteServers.prepareUploadPicker = oldValue.prepareUploadPicker
       remoteServers.bindPalette = oldValue.bindPalette
+      remoteServers.floatingPane = oldValue.floatingPane
     }
   }
   var ordinaryTerminalTools: ForwardedToolsRuntime?
@@ -513,6 +514,7 @@ final class IbudoRuntime {
       guard let controller = self?.commandPaletteController else { return }
       graph.bindPalette(to: controller)
     }
+    remoteServers.floatingPane = { [weak self] in self?.floatingPane }
     remoteServers.onLocalWorkspaceDisplayChanged = { [weak self] _ in
       self?.observeOwnerComposerTabs()
     }

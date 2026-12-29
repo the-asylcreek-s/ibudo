@@ -340,6 +340,7 @@ struct IbudoConfigLoaderSwiftPMTests {
       [terminal.programs.lazygit]
       name = "Lazygit"
       command = "lazygit"
+      open_in = "floating"
       """)
 
     let result = IbudoConfigLoader().loadConfig(from: url)
@@ -348,7 +349,7 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.config.terminal.nvimDiscovery == false)
     #expect(
       result.config.terminal.programs == [
-        TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit"),
+        TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit", openIn: .floating),
         TerminalProgram(
           id: "site", name: "website", command: #"pnpm dev --name "site # 1""#,
           folder: "~/work/site", openIn: .splitDown, closeOnQuit: false),

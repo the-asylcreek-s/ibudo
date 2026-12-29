@@ -440,53 +440,61 @@ public struct IbudoMenuButton<Label: View>: View {
   private let fontSize: CGFloat
   private let makeItems: () -> [IbudoMenuItem]
   private let label: () -> Label
-  @State private var anchor = MenuAnchorBox()
+  private let sharedAnchor: IbudoMenuAnchor?
+  @State private var ownAnchor = IbudoMenuAnchor()
 
+  /// Pass an `anchor` to open the same menu from elsewhere, such as a keybinding.
   public init(
+    anchor: IbudoMenuAnchor? = nil,
     fontSize: CGFloat = 13,
     items: @escaping () -> [IbudoMenuItem],
     @ViewBuilder label: @escaping () -> Label
   ) {
+    sharedAnchor = anchor
     self.fontSize = fontSize
     self.makeItems = items
     self.label = label
   }
 
   public var body: some View {
-    Button(action: presentMenu) {
+    let anchor = sharedAnchor ?? ownAnchor
+    Button {
+      anchor.open(makeItems(), fontSize: fontSize)
+    } label: {
       label()
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .background(MenuAnchorRepresentable(box: anchor))
+    .background(MenuAnchorRepresentable(anchor: anchor))
   }
+}
 
-  @MainActor
-  private func presentMenu() {
-    guard let view = anchor.view else { return }
-    let items = makeItems()
-    guard !items.isEmpty else { return }
+/// Where a menu button's menu opens.
+@MainActor
+public final class IbudoMenuAnchor {
+  fileprivate weak var view: NSView?
+
+  public init() {}
+
+  public func open(_ items: [IbudoMenuItem], fontSize: CGFloat = 13) {
+    guard let view, !items.isEmpty else { return }
     let menu = IbudoAppKitMenu.makeMenu(items: items, fontSize: fontSize)
     let origin = NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 2 : -2)
     menu.popUp(positioning: nil, at: origin, in: view)
   }
 }
 
-private final class MenuAnchorBox {
-  weak var view: NSView?
-}
-
 private struct MenuAnchorRepresentable: NSViewRepresentable {
-  let box: MenuAnchorBox
+  let anchor: IbudoMenuAnchor
 
   func makeNSView(context: Context) -> NSView {
     let view = NSView()
-    box.view = view
+    anchor.view = view
     return view
   }
 
   func updateNSView(_ nsView: NSView, context: Context) {
-    box.view = nsView
+    anchor.view = nsView
   }
 }
 

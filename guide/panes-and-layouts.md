@@ -26,6 +26,18 @@ You can also **drag a pane tab** to reorder panes inside a slot, move a pane int
 - **Closing:** closing the last pane in a tab closes the tab. Behavior when a workspace's final terminal exits is configurable in **Settings → Terminal → When the last pane exits**.
 - **Placement & appearance:** in Settings you can choose where new panes and tabs appear (`new_pane_position`, `new_tab_position`), adjust **Dim unfocused splits**, and switch pane header tabs between **Classic** (underline) and **Glass**.
 
+## Floating pane
+
+A floating pane is a terminal in front of the window, for a quick job. Run **New Floating Pane** from `⌘K`, or set `open_in = "floating"` on a [program](#programs). Only one can be open, and the window behind it takes no clicks or keybindings. `⌘W`, its close button or `exit` ends it.
+
+**Dock** in its title bar moves it to a new pane, a split or a new tab. The program keeps running. A docked pane cannot float again.
+
+## Popup
+
+The popup is a small window that stays above all apps and spaces. Focus a terminal pane and run **Open in Popup** from `⌘K`. You can type in it without bringing ibùdó forward. `⌃⌘M` minimises it to one row with its name and status, and reopens it. `⌘W`, its close button or **Put Back** in the pane's old slot returns the pane. Nothing restarts either way.
+
+Only terminals, local or SSH, can float or go in the popup.
+
 ---
 
 ## Programs
@@ -37,7 +49,7 @@ A program is a named command you open often, such as Lazygit, Codex or a dev ser
 name = "Lazygit"            # required
 command = "lazygit"         # required, one line
 folder = "~/Documents/site" # optional, a full path or ~/...; without it, the focused pane's folder
-open_in = "split_right"     # optional: pane (default), split_right, split_down or tab
+open_in = "split_right"     # optional: pane (default), split_right, split_down, tab or floating
 close_on_quit = true        # optional, true by default
 ```
 

@@ -422,6 +422,7 @@ extension TerminalProgram.Place {
     case .splitRight: "Split Right"
     case .splitDown: "Split Down"
     case .tab: "New Tab"
+    case .floating: "Floating Pane"
     }
   }
 }

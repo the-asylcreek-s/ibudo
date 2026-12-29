@@ -9,15 +9,20 @@ public struct FloatingPaneCard: View {
   private let pane: () -> PaneContentRecord?
   private let folder: (PaneContentRecord) -> String?
   private let terminal: (PaneContentRecord) -> AnyView
+  private let dockAnchor: IbudoMenuAnchor
+  private let dockItems: () -> [IbudoMenuItem]
   private let close: () -> Void
 
   public init(
     pane: @escaping () -> PaneContentRecord?, folder: @escaping (PaneContentRecord) -> String?,
-    terminal: @escaping (PaneContentRecord) -> AnyView, close: @escaping () -> Void
+    terminal: @escaping (PaneContentRecord) -> AnyView, dockAnchor: IbudoMenuAnchor,
+    dockItems: @escaping () -> [IbudoMenuItem], close: @escaping () -> Void
   ) {
     self.pane = pane
     self.folder = folder
     self.terminal = terminal
+    self.dockAnchor = dockAnchor
+    self.dockItems = dockItems
     self.close = close
   }
 
@@ -25,6 +30,17 @@ public struct FloatingPaneCard: View {
     if let pane = pane() {
       VStack(spacing: 0) {
         PaneWindowHeader(pane: pane, folder: folder(pane)) {
+          IbudoMenuButton(anchor: dockAnchor, items: dockItems) {
+            HStack(spacing: 3) {
+              Text("Dock")
+              Image(systemName: "chevron.down")
+                .imageScale(.small)
+            }
+            .foregroundStyle(IbudoTheme.secondaryText)
+            .padding(.horizontal, 5)
+            .frame(height: 21)
+          }
+          .help("Dock")
           PaneWindowButton(title: "Close", systemImage: "xmark", action: close)
         }
         terminal(pane)

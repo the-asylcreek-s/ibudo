@@ -21,8 +21,18 @@ final class FloatingPaneControllerTests: XCTestCase {
 
   override func setUp() async throws {
     let adapter = AttachmentFocusTerminalRuntimeAdapter()
+    var config = IbudoConfig.defaults
+    config.terminal.programs = [
+      TerminalProgram(id: "top", name: "Top", command: "top", openIn: .floating)
+    ]
     runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil, database: StorageTestFixture.migratedDatabase(),
+      configuration: ConfigurationBootstrapResult(
+        config: config, keymap: .defaults,
+        paths: ConfigurationPaths(
+          configURL: URL(fileURLWithPath: "/dev/null"),
+          keymapURL: URL(fileURLWithPath: "/dev/null")),
+        createdFiles: [], configState: .loaded, keymapState: .defaulted, diagnostics: []),
+      database: StorageTestFixture.migratedDatabase(),
       activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in }, defaultTerminalCWD: "/tmp/ibudo-floating",
       terminalRuntimeAdapterFactory: { _, _, _ in adapter })
@@ -112,6 +122,75 @@ final class FloatingPaneControllerTests: XCTestCase {
     XCTAssertEqual(
       server.moves, [["paneID": "beside", "targetPaneID": pane.rawValue, "placement": "sameSlot"]])
     XCTAssertEqual(floating.paneID, paneID)
+  }
+
+  func testAProgramThatFloatsOpensInTheFloatingPaneOnce() async throws {
+    let request = ActionRequest(id: "program.open", payload: ["program": .string("top")])
+    func openProgram() async throws -> ActionDispatchResult {
+      try await runtime.actionDispatcher.dispatchAsync(
+        request, context: runtime.currentActionContext(focusedWindowID: nil))
+    }
+    let first = try await openProgram()
+    XCTAssertEqual(first, .succeeded(ActionDispatchReceipt(actionID: "program.open")))
+    try await waitUntil { floating.paneID != nil }
+    XCTAssertEqual(server.tabPrograms, ["top"])
+
+    guard case .unavailable(let refusal) = try await openProgram() else {
+      return XCTFail("One floating pane at a time")
+    }
+    XCTAssertEqual(refusal.diagnosticCode, "floating_pane_open")
+  }
+
+  func testDockingKeepsTheTerminalViewAndGivesItTheKeyboard() async throws {
+    let places = [
+      ("New Pane", "sameSlot"), ("Split Right", "splitRight"), ("Split Down", "splitBelow"),
+      ("New Tab", nil),
+    ]
+    for (title, placement) in places {
+      let (paneID, tabID) = try await open()
+      let view = registry.hostView(for: paneID)
+      try await waitUntil { floating.panel?.firstResponder === view }
+      let behind = try XCTUnwrap(tabs.selectedTab)
+      let target = try XCTUnwrap(behind.focusState.selectedPaneContentID)
+      let moves = server.moves.count
+      // As the layout does once the pane is in the tab on screen.
+      mainWindow.contentView = TerminalHostContainerView(
+        registry: registry, paneContentID: paneID, isFocused: false)
+      mainWindow.makeFirstResponder(nil)
+
+      for case .action(title, _, _, _, _, let choose) in floating.dockItems { choose() }
+      try await waitUntil { floating.paneID == nil && mainWindow.firstResponder === view }
+
+      XCTAssertTrue(registry.hostView(for: paneID) === view, title)
+      XCTAssertNil(tabs.floatingTabID, title)
+      XCTAssertNil(floating.panel, title)
+      XCTAssertEqual(server.closedTabs, [], title)
+      if let placement {
+        XCTAssertEqual(
+          Array(server.moves.dropFirst(moves)),
+          [["paneID": paneID.rawValue, "targetPaneID": target.rawValue, "placement": placement]])
+        XCTAssertEqual(tabs.selectedTabID, behind.id, title)
+      } else {
+        XCTAssertEqual(server.moves.count, moves, title)
+        XCTAssertEqual(tabs.selectedTabID, tabID, title)
+      }
+    }
+  }
+
+  func testARefusedDockLeavesThePaneFloatingAndSaysWhy() async throws {
+    let (paneID, tabID) = try await open()
+    server.refusal = "slot_not_found"
+    var said: [String] = []
+    GestureFailurePresenter.$override.withValue(
+      GestureFailurePresenter { said.append($1) }
+    ) {
+      floating.dock(.splitRight)
+    }
+    try await waitUntil { !said.isEmpty }
+
+    XCTAssertEqual(floating.paneID, paneID)
+    XCTAssertEqual(tabs.floatingTabID, tabID)
+    XCTAssertNotNil(floating.panel)
   }
 
   func testAFailedOpenGivesTheKeyboardBack() async throws {
@@ -207,7 +286,9 @@ final class FloatingPaneControllerTests: XCTestCase {
 @MainActor
 extension ForwardedFilesOwnershipTests {
   func testAForwardedFloatingPaneIsMadeAndClosedByTheOwner() async throws {
-    let (viewer, graph) = try await makeRuntime()
+    let (viewer, graph) = try await makeRuntime(programs: [
+      TerminalProgram(id: "top", name: "Top", command: "top", openIn: .floating)
+    ])
     let server = graph.standInPaneCreateServer()
     server.changed = { graph.layoutChanges.fire() }
     let window = NSWindow(
@@ -220,15 +301,17 @@ extension ForwardedFilesOwnershipTests {
       window.close()
     }
 
-    let dispatched = RemoteServersRuntime.$actionTarget.withValue(
+    let dispatched = try await RemoteServersRuntime.$actionTarget.withValue(
       viewer.remoteServers.workspaceActionTarget
     ) {
-      viewer.actionDispatcher.dispatch(
-        ActionRequest(id: "terminal.new_floating_pane"), context: ActionContextSnapshot())
+      try await viewer.actionDispatcher.dispatchAsync(
+        ActionRequest(id: "program.open", payload: ["program": .string("top")]),
+        context: graph.actionContext())
     }
     guard case .succeeded = dispatched else { return XCTFail("\(dispatched)") }
     try await waitForPaneArrival { viewer.floatingPane.paneID != nil }
 
+    XCTAssertEqual(server.tabPrograms, ["top"])
     XCTAssertEqual(graph.terminalRuntimeRegistry.floatingPaneID, viewer.floatingPane.paneID)
     XCTAssertNil(viewer.terminalRuntimeRegistry.floatingPaneID)
     XCTAssertEqual(graph.workspaceStore.selectedTabStore.visibleTabs.count, 1)

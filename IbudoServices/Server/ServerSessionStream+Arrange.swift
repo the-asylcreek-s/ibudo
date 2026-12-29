@@ -22,7 +22,7 @@ extension ServerSessionCommands {
   private struct MoveToTabArguments: Encodable, Sendable {
     let paneID: String
     let targetPaneID: String
-    let placement: String
+    let placement: PaneCreatePlacement
   }
 
   private struct SetRatioArguments: Encodable, Sendable {
@@ -50,12 +50,14 @@ extension ServerSessionCommands {
       arguments: SplitWithPaneArguments(paneID: paneID, targetSlotID: slotID, edge: edge))
   }
 
-  /// Asks the server to add the pane to the slot of a pane in another tab of its workspace.
-  public func movePaneToTab(paneID: String, targetPaneID: String) async throws {
+  /// Asks the server to move the pane next to a pane in another tab of its workspace.
+  public func movePaneToTab(
+    paneID: String, targetPaneID: String, placement: PaneCreatePlacement = .sameSlot
+  ) async throws {
     _ = try await command(
       "pane.move_to_tab",
       arguments: MoveToTabArguments(
-        paneID: paneID, targetPaneID: targetPaneID, placement: "sameSlot"))
+        paneID: paneID, targetPaneID: targetPaneID, placement: placement))
   }
 
   /// Asks the server to set a divider, named by the branch id of the server's layout.

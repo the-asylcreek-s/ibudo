@@ -173,12 +173,14 @@ extension CommandRoutingLaunchBootstrap {
       toggleMinimised: { runOnMainActor { popup()?.toggleMinimised() } })
   }
 
-  private nonisolated static func floatingPaneActions(
+  nonisolated static func floatingPaneActions(
     _ floating: @escaping @MainActor @Sendable () -> FloatingPaneController?
   ) -> FloatingPaneActionHandlers {
     FloatingPaneActionHandlers(
       canOpen: { Thread.isMainThread && MainActor.assumeIsolated { floating()?.canOpen == true } },
-      open: { runOnMainActor { floating()?.open() } })
+      open: { program in runOnMainActor { floating()?.open(program: program) } },
+      canDock: { Thread.isMainThread && MainActor.assumeIsolated { floating()?.paneID != nil } },
+      showDockMenu: { runOnMainActor { floating()?.showDockMenu() } })
   }
 
   private nonisolated static func openCommandPalette(
@@ -451,6 +453,8 @@ extension CommandRoutingLaunchBootstrap {
             || request.id.rawValue == "program.edit"
             || request.id.rawValue == "popup.open"
             || request.id.rawValue == "terminal.new_floating_pane"
+            || request.id.rawValue == "program.open"
+              && inputs.runtimeReference.runtime?.floatingPane.canOpen == false
             // Reopening the popup gives it the keyboard; minimising it returns to the pane.
             || request.id.rawValue == "popup.minimise"
               && inputs.runtimeReference.runtime?.panePopup.isMinimised == false
