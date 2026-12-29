@@ -8,7 +8,7 @@ If you don't know a keybinding or aren't sure whether ibùdó supports something
 
 ![Command palette filtering results](../design/showcase/command-palette.gif)
 
-From `⌘K` you can run commands and jump into scopes for files, Git branches/PRs/stashes/history, SSH profiles, tmux sessions, snippets, and workspaces. For direct file search, press **`⌘P`**, or jump straight into any scope with the leader key (`⌃,` by default) followed by `f` — for example `⌃, f w` for workspaces or `⌃, f h` for SSH.
+From `⌘K` you can run commands, jump to open panes across this Mac and connected Macs, launch saved programs, and enter scopes for files, Git branches/PRs/stashes/history, SSH profiles, tmux sessions, snippets, and workspaces. For direct file search, press **`⌘P`**, or jump straight into any scope with the leader key (`⌃,` by default) followed by `f` — for example `⌃, f w` for workspaces, `⌃, f p` for open panes, `⌃, f x` for programs, or `⌃, f h` for SSH.
 
 ## How ibùdó is organized
 
@@ -54,8 +54,8 @@ Workspace (local Mac or connected remote Mac)
 
 ## Guide contents
 
-- **[Panes & Layouts](panes-and-layouts.md)** — Terminal panes, splits vs. slots, Browser panes, File Previews, and Diff panes
-- **[Command Palette & Keybindings](command-palette-and-shortcuts.md)** — All 12 palette scopes, leader key groups, complete default keybindings, and editing `keymap.jsonc`
+- **[Panes & Layouts](panes-and-layouts.md)** — Terminal panes, splits vs. slots, Programs, Browser panes, File Previews, and Diff panes
+- **[Command Palette & Keybindings](command-palette-and-shortcuts.md)** — All 14 palette scopes, leader key groups, complete default keybindings, **Settings → Keybindings**, and editing `keymap.jsonc`
 - **[Sidebars, Git, Composer & Snippets](sidebars-and-workflows.md)** — Context-following Files, Git & GitHub PRs, Ports, Composer & comment chips, and Snippets
 - **[Remote Macs & SSH](remote-and-ssh.md)** — Remote Mac workspaces vs. managed SSH panes, SSH profiles, uploads, and port forwarding
 - **[Integrations & Automation](integrations.md)** — Zero-config Neovim & tmux, `ibudo.nvim`, OSC notifications/status, and local socket control
