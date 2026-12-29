@@ -418,6 +418,22 @@
                       "description" : "Dock Floating Pane"
                     },
                     {
+                      "const" : "terminal.dock_floating_pane_as_pane",
+                      "description" : "Dock Floating Pane as New Pane"
+                    },
+                    {
+                      "const" : "terminal.dock_floating_pane_as_tab",
+                      "description" : "Dock Floating Pane as New Tab"
+                    },
+                    {
+                      "const" : "terminal.dock_floating_pane_down",
+                      "description" : "Dock Floating Pane Below"
+                    },
+                    {
+                      "const" : "terminal.dock_floating_pane_right",
+                      "description" : "Dock Floating Pane to the Right"
+                    },
+                    {
                       "const" : "terminal.new_floating_pane",
                       "description" : "New Floating Pane"
                     },
@@ -5754,6 +5770,114 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "terminal.dock_floating_pane_as_pane"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "terminal.dock_floating_pane_as_tab"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "terminal.dock_floating_pane_down"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "terminal.dock_floating_pane_right"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "terminal.new_floating_pane"
                           }
                         ],
@@ -7593,6 +7717,22 @@
                         {
                           "const" : "terminal.dock_floating_pane",
                           "description" : "Dock Floating Pane"
+                        },
+                        {
+                          "const" : "terminal.dock_floating_pane_as_pane",
+                          "description" : "Dock Floating Pane as New Pane"
+                        },
+                        {
+                          "const" : "terminal.dock_floating_pane_as_tab",
+                          "description" : "Dock Floating Pane as New Tab"
+                        },
+                        {
+                          "const" : "terminal.dock_floating_pane_down",
+                          "description" : "Dock Floating Pane Below"
+                        },
+                        {
+                          "const" : "terminal.dock_floating_pane_right",
+                          "description" : "Dock Floating Pane to the Right"
                         },
                         {
                           "const" : "terminal.new_floating_pane",

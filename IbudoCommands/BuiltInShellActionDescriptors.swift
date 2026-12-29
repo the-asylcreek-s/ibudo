@@ -167,17 +167,22 @@ extension BuiltInActions {
   static func floatingPaneDescriptors(
     _ floating: FloatingPaneActionHandlers?
   ) -> [ActionDescriptor] {
-    [
+    let notFloating = ActionUnavailable(
+      reason: "No pane is floating.", diagnosticCode: "floating_pane_not_open")
+    return [
       ownWindowDescriptor(
         id: "terminal.new_floating_pane", title: "New Floating Pane",
         unavailable: floatingPaneAlreadyOpen,
         canRun: floating?.canOpen, run: { floating?.open(nil) }),
       ownWindowDescriptor(
         id: "terminal.dock_floating_pane", title: "Dock Floating Pane",
-        unavailable: ActionUnavailable(
-          reason: "No pane is floating.", diagnosticCode: "floating_pane_not_open"),
-        canRun: floating?.canDock, run: floating?.showDockMenu),
+        unavailable: notFloating, canRun: floating?.canDock, run: floating?.showDockMenu),
     ]
+      + FloatingPaneDock.allCases.map { place in
+        ownWindowDescriptor(
+          id: place.actionID, title: place.actionTitle, unavailable: notFloating,
+          canRun: floating?.canDock, run: { floating?.dock(place) })
+      }
   }
 
   static let floatingPaneAlreadyOpen = ActionUnavailable(

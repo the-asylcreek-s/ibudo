@@ -20,7 +20,7 @@ extension ShortcutRouterSwiftPMTests {
     for shortcut in ["a", "return", "escape", "tab", "ctrl-c", "cmd-c", "cmd-v", "cmd-="] {
       #expect(route(shortcut) == .terminalPassthrough, "\(shortcut)")
     }
-    for shortcut in ["cmd-t", "cmd-k", "ctrl-cmd-m"] {
+    for shortcut in ["cmd-p", "cmd-k", "ctrl-cmd-m"] {
       #expect(route(shortcut) == .handled(.floatingPane), "\(shortcut)")
     }
     #expect(route("cmd-w") == .handled(.floatingPaneClose))

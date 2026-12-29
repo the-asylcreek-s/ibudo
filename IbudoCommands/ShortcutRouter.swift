@@ -329,6 +329,11 @@ public struct ShortcutRouter: Sendable {
       if binding.request.id == "terminal.dock_floating_pane" {
         return .dispatch(binding.request, context.actionContext)
       }
+      if let place = FloatingPaneDock.allCases.first(where: {
+        [$0.actionID, $0.openingActionID].contains(binding.request.id)
+      }) {
+        return .dispatch(ActionRequest(id: place.actionID), context.actionContext)
+      }
       // A key with ⌘ is consumed, so the menu cannot run it on the main window. The rest is the
       // program's.
       return event.shortcut.normalized.split(separator: "-").contains("cmd")

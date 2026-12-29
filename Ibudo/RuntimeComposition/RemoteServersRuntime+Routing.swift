@@ -33,6 +33,8 @@ extension RemoteServersRuntime {
     "terminal.reload_config", "workspace.open_rename_modal", "workspace_tab.focus_sidebar",
     "program.edit", "popup.open", "popup.put_back",
     "popup.minimise", "terminal.new_floating_pane", "terminal.dock_floating_pane",
+    "terminal.dock_floating_pane_as_pane", "terminal.dock_floating_pane_right",
+    "terminal.dock_floating_pane_down", "terminal.dock_floating_pane_as_tab",
   ]).union(PaletteScopes.all.map(\.actionID))
 
   /// With a `server` payload these run on this app and reach that machine themselves.

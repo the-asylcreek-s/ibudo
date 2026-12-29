@@ -104,12 +104,8 @@ final class FloatingPaneController {
   }
 
   var dockItems: [IbudoMenuItem] {
-    let places: [(String, PaneCreatePlacement?)] = [
-      ("New Pane", .sameSlot), ("Split Right", .splitRight), ("Split Down", .splitBelow),
-      ("New Tab", nil),
-    ]
-    return places.map { title, placement in
-      .action(title: title) { [weak self] in self?.dock(placement) }
+    FloatingPaneDock.allCases.map { place in
+      .action(title: place.title) { [weak self] in self?.dock(place) }
     }
   }
 
@@ -121,11 +117,16 @@ final class FloatingPaneController {
     }
   }
 
-  /// Makes the pane an ordinary one, next to the pane focused behind it or, with no placement, in
-  /// its own tab. The program keeps running.
-  func dock(_ placement: PaneCreatePlacement?) {
+  /// Makes the pane an ordinary one, next to the pane focused behind it or in its own tab. The
+  /// program keeps running.
+  func dock(_ place: FloatingPaneDock) {
     guard let floating, !isEnding else { return }
-    guard let placement else {
+    let placement: PaneCreatePlacement
+    switch place {
+    case .pane: placement = .sameSlot
+    case .splitRight: placement = .splitRight
+    case .splitDown: placement = .splitBelow
+    case .tab:
       makeOrdinary()
       return reveal(floating.paneID, in: floating.home)
     }
