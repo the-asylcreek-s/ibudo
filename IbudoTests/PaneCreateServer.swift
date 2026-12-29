@@ -212,6 +212,13 @@ final class PaneCreateServer {
   private func answerTabClose(
     tabID: WorkspaceTabID, acknowledged: Bool, id: String, commandID: String
   ) {
+    if holdsReplies {
+      held.append { [weak self] in
+        self?.answerTabClose(
+          tabID: tabID, acknowledged: acknowledged, id: id, commandID: commandID)
+      }
+      return
+    }
     if let refusal { return deliver(refused(refusal), id: id) }
     guard let workspace = store()?.workspace(containingTabID: tabID) else {
       return deliver(refused("tab_not_found"), id: id)

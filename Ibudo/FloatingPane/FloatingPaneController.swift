@@ -29,6 +29,7 @@ final class FloatingPaneController {
     RuntimeLaunchBootstrap.confirmAction
   @ObservationIgnored var confirmQuit: @MainActor (String) -> Bool = ApplicationQuitConfirmation
     .confirm(message:)
+  @ObservationIgnored var quitCloseLimit: Duration = .seconds(3)
 
   init(runtime: IbudoRuntime) {
     self.runtime = runtime
@@ -185,17 +186,30 @@ final class FloatingPaneController {
   /// keeps the app open, else whether the user was asked. A close that fails does not stop the quit.
   func closeForQuit() async -> Bool? {
     guard let floating else { return false }
-    let closer = closer(for: floating.home)
-    let result = await closer.close(
-      pane: floating.paneID, in: floating.tabID, confirmation: .none)
+    let result = await closeWithinLimit(floating, confirmation: .none)
     guard case .requiresConfirmation(let prompt) = result else { return false }
     let name = pane?.effectiveTitle ?? "A program"
     guard confirmQuit("\(name) is still running in the floating pane. Quitting ends it.") else {
       return nil
     }
-    _ = await closer.close(
-      pane: floating.paneID, in: floating.tabID, confirmation: .confirmed(prompt.id))
+    _ = await closeWithinLimit(floating, confirmation: .confirmed(prompt.id))
     return true
+  }
+
+  /// A server that just became unreachable must not hold up the quit.
+  private func closeWithinLimit(
+    _ floating: Floating, confirmation: ActionDispatchConfirmation
+  ) async -> ActionDispatchResult {
+    let close = Task {
+      await closer(for: floating.home).close(
+        pane: floating.paneID, in: floating.tabID, confirmation: confirmation)
+    }
+    let limit = Task {
+      try await Task.sleep(for: quitCloseLimit)
+      close.cancel()
+    }
+    defer { limit.cancel() }
+    return await close.value
   }
 
   /// A server's graph was loaded again or dropped.

@@ -357,6 +357,18 @@ final class FloatingPaneControllerTests: XCTestCase {
       questions[0].hasSuffix("is still running in the floating pane. Quitting ends it."))
   }
 
+  func testAServerThatDoesNotAnswerDoesNotHoldUpTheQuit() async throws {
+    _ = try await open()
+    server.holdsReplies = true
+    floating.quitCloseLimit = .milliseconds(20)
+    let start = ContinuousClock.now
+
+    let asked = await floating.closeForQuit()
+
+    XCTAssertEqual(asked, false)
+    XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
+  }
+
   func testAPaneBehindTheFloatingPaneIsNotOnScreen() async throws {
     XCTAssertTrue(runtime.isPaneDisplayed(pane))
 
