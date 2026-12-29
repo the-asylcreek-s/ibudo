@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.0
+
+### Features
+- **Floating pane:** open terminals or programs in an overlay over your workspace, dock them into tabs, and tune blur in Settings.
+- **Popup windows:** pop panes into their own windows from the header menu or a key, and minimise them to one row.
+- **Move panes between tabs:** move an open pane into another tab without losing its running session.
+- **Offline workspace card:** when a connected Mac goes offline, panes dim behind a single reconnect card instead of repeating banners on every pane.
+
+### Fixes
+- **SSH file comments:** commenting on an SSH file now works even when the SSH pane lives in another tab.
+- **Leader key panel:** blurs the content behind the panel for clearer readability.
+
 ## 0.7.0
 
 ### Features
