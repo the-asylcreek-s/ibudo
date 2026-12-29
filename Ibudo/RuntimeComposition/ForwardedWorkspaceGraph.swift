@@ -861,7 +861,7 @@ private struct ForwardedPane: View {
             message: "Remote server offline.", actionTitle: "Reconnect", action: reconnect,
             isStrip: true)
         }
-        content()
+        content().frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     } else {
       VStack {
