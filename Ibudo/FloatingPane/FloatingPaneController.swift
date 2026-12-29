@@ -23,6 +23,7 @@ final class FloatingPaneController {
   @ObservationIgnored private var isOpening = false
   /// A close or a dock is on its way to the server.
   @ObservationIgnored private var isEnding = false
+  @ObservationIgnored private var isDocking = false
   @ObservationIgnored private let dockAnchor = IbudoMenuAnchor()
   @ObservationIgnored private(set) var panel: FloatingPanePanel?
   @ObservationIgnored var confirmClose: @MainActor (ActionConfirmationPrompt) -> Bool =
@@ -38,6 +39,10 @@ final class FloatingPaneController {
   var paneID: PaneContentID? { floating?.paneID }
 
   var canOpen: Bool { floating == nil && !isOpening }
+
+  /// Lasts until a docked pane is shown. The pane behind has the keyboard for a moment before that,
+  /// which must not count as the user seeing it.
+  var coversWindow: Bool { floating != nil || isDocking }
 
   private var pane: PaneContentRecord? {
     floating.flatMap { $0.home.record(of: $0.paneID) }
@@ -128,6 +133,8 @@ final class FloatingPaneController {
     case .splitRight: placement = .splitRight
     case .splitDown: placement = .splitBelow
     case .tab:
+      isDocking = true
+      defer { isDocking = false }
       makeOrdinary()
       return reveal(floating.paneID, in: floating.home)
     }
@@ -138,8 +145,12 @@ final class FloatingPaneController {
       return GestureFailurePresenter.report("session_unavailable")
     }
     isEnding = true
+    isDocking = true
     Task { @MainActor in
-      defer { isEnding = false }
+      defer {
+        isEnding = false
+        isDocking = false
+      }
       do {
         try await commands.movePaneToTab(
           paneID: floating.paneID.rawValue, targetPaneID: target.rawValue, placement: placement)

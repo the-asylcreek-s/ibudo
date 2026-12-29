@@ -1,6 +1,7 @@
 import AppKit
 import IbudoCommands
 import IbudoCore
+import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
@@ -376,6 +377,51 @@ final class FloatingPaneControllerTests: XCTestCase {
 
     XCTAssertTrue(runtime.isPaneDisplayed(paneID))
     XCTAssertFalse(runtime.isPaneDisplayed(pane))
+  }
+
+  func testAPaneBehindTheFloatingPaneStaysUnreadUntilTheUserSeesIt() async throws {
+    let owner = OwnerPaneService(
+      rows: try SessionRestoreFixture.validTwoTabRows(), serverID: "local")
+    let coordinator = runtime.terminalMetadataCoordinator
+    var isActive = true
+    coordinator.isAppActive = { isActive }
+    coordinator.observeNotifications(
+      service: ServerActivityService(client: .init(transport: owner), owner: owner.identity),
+      ownerID: owner.identity.serverID, workspaceStore: runtime.workspaceStore,
+      isDisplayed: { [unowned runtime = runtime!] in runtime.showsLocalWorkspace })
+    defer { coordinator.stopObservingNotifications() }
+    let unread = { coordinator.unreadNotificationCount(for: self.pane) }
+    let cover = { (name: String) in
+      _ = self.runtime.revealPane(self.pane)
+      try await self.waitUntil { unread() == 0 }
+      let paneID = try await self.open().0
+      await owner.addNotification(name, terminal: self.pane.rawValue, active: true)
+      try await self.waitUntil { unread() == 1 }
+      return paneID
+    }
+
+    for place in [FloatingPaneDock.tab, .pane] {
+      let docked = try await cover("docked as \(place)")
+      floating.dock(place)
+      try await waitUntil {
+        floating.paneID == nil
+          && tabs.selectedTab?.focusState.selectedPaneContentID == docked
+      }
+      try await Task.sleep(for: .milliseconds(50))
+      XCTAssertEqual(unread(), 1, "\(place)")
+    }
+
+    _ = try await cover("closed in the background")
+    isActive = false
+    floating.close()
+    try await waitUntil { floating.paneID == nil && registry.focusedPaneID == pane }
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(unread(), 1)
+
+    isActive = true
+    _ = try await cover("closed in front")
+    floating.close()
+    try await waitUntil { unread() == 0 }
   }
 }
 

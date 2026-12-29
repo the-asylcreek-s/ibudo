@@ -58,6 +58,11 @@ extension IbudoRuntime {
     return displayedWorkspaces?.selectedTabStore.selectedTab?.isPaneVisible(paneID) == true
   }
 
+  /// True when this Mac's workspace is on screen and no floating pane covers it.
+  var showsLocalWorkspace: Bool {
+    remoteServers.activeServerID == nil && !floatingPane.coversWindow
+  }
+
   func hasOtherPaneNeedingAttention() -> Bool {
     !paneAttentionInbox().waiting(besides: selectedPaneOnScreen).isEmpty
   }

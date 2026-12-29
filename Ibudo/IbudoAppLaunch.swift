@@ -798,9 +798,7 @@ final class IbudoAppLaunch {
         service: ServerActivityService(client: ownerService.client, owner: ownerService.identity),
         ownerID: ownerService.serverID, workspaceStore: initializedRuntime.workspaceStore,
         isDisplayed: { [weak initializedRuntime] in
-          guard let initializedRuntime else { return false }
-          return initializedRuntime.remoteServers.activeServerID == nil
-            && initializedRuntime.floatingPane.paneID == nil
+          initializedRuntime?.showsLocalWorkspace == true
         })
     }
     let gitBranchInputModalCoordinator = installGitBranchInputModal(

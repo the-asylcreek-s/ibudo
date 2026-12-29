@@ -9,7 +9,7 @@ extension ForwardedWorkspaceGraph {
       service: ServerActivityService(client: serviceClient, owner: handshake.cursor.identity),
       ownerID: serverID, workspaceStore: workspaceStore,
       isDisplayed: { [weak self] in
-        self.map { $0.isDisplayed && $0.floatingPane()?.paneID == nil } ?? false
+        self.map { $0.isDisplayed && $0.floatingPane()?.coversWindow != true } ?? false
       },
       replacing: previous?.serverID == serverID ? previous?.terminalMetadata : nil)
   }
