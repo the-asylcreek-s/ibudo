@@ -73,6 +73,10 @@ public struct IbudoConfig: Equatable, Sendable {
     public var paneTabs: PaneTabs = .glass
     /// How much splits without focus fade; 0 is off.
     public var unfocusedSplitDimming: Double = 0.6
+    /// Of the strongest blur behind the floating pane; 0 is off.
+    public var floatingPaneBlur: Double = 0.5
+    /// Of the darkest shadow around the floating pane; 0 is off.
+    public var floatingPaneShadow: Double = 1
     /// In points.
     public var sidebarWidth: Int = 400
     public var uiFont: String?

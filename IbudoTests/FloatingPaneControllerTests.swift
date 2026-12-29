@@ -124,6 +124,26 @@ final class FloatingPaneControllerTests: XCTestCase {
     try await waitUntil { mainWindow.firstResponder === below }
   }
 
+  func testTheShadowFollowsItsSettingAndTheThemeWhileThePaneFloats() async throws {
+    let preference = FloatingPanePreference.shared
+    let original = (preference.blur, preference.shadow)
+    defer { preference.apply(blur: original.0, shadow: original.1) }
+    _ = try await open()
+    let panel = try XCTUnwrap(floating.panel)
+    let shadow = { () -> Float in
+      panel.layoutIfNeeded()
+      return panel.contentView?.layer?.sublayers?.map(\.shadowOpacity).max() ?? 0
+    }
+    panel.appearance = NSAppearance(named: .darkAqua)
+    XCTAssertEqual(shadow(), 1)
+
+    preference.apply(blur: 0, shadow: 0.5)
+    try await waitUntil { shadow() == 0.5 }
+
+    panel.appearance = NSAppearance(named: .aqua)
+    XCTAssertEqual(shadow(), 0.2, accuracy: 0.001)
+  }
+
   func testAKeyMappedToAnotherKeyReachesThePaneOfItsOwnWindowOnce() async throws {
     let (paneID, _) = try await open()
     runtime.panePopup.open(pane)

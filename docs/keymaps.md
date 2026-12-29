@@ -45,6 +45,8 @@ This is a small example. Use an action string when no required payload is needed
 
 `program.open` needs `program`, the id of a `[terminal.programs.<id>]` section in `config.toml`. Its optional `place` is `pane`, `split_right`, `split_down`, `tab` or `floating`. You can also set a program's keys in **Settings → Programs**.
 
+While a floating pane is open, the keys for `terminal.new_pane`, `pane.split_right`, `pane.split_down` and `workspace_tab.create` dock it in that place instead. `terminal.dock_floating_pane_as_pane`, `terminal.dock_floating_pane_right`, `terminal.dock_floating_pane_down` and `terminal.dock_floating_pane_as_tab` do the same and have no default key.
+
 ## Layering over the defaults
 
 - A binding with the same shortcut (or leader sequence) in the same context replaces the default.

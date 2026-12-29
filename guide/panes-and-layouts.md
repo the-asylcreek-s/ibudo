@@ -33,13 +33,17 @@ You can also **drag a pane tab** to reorder panes inside a slot, move a pane int
 
 A floating pane is a terminal in front of the window, for a quick job. Run **New Floating Pane** from `⌘K`, or set `open_in = "floating"` on a [program](#programs). Only one can be open, and the window behind it takes no clicks or keybindings. `⌘W`, its close button or `exit` ends it.
 
-**Dock** in its title bar moves it to a new pane, a split or a new tab. The program keeps running. A docked pane cannot float again.
+**Dock** in its header moves it to a new pane, a split or a new tab. The program keeps running. A docked pane cannot float again. The keys that open a pane dock it in the same place: `⌘⇧T` for a new pane, `⌘D` and `⌘⇧D` for a split, `⌘T` for a new tab. You can also give each **Dock Floating Pane** action its own key in **Settings → Keybindings**.
+
+The window behind it blurs. Change that and the pane's shadow in **Settings → Appearance → Window**.
 
 ## Popup
 
-The popup is a small window that stays above all apps and spaces. Focus a terminal pane and run **Open in Popup** from `⌘K`. You can type in it without bringing ibùdó forward. `⌃⌘M` minimises it to one row with its name and status, and reopens it. `⌘W`, its close button or **Put Back** in the pane's old slot returns the pane. Nothing restarts either way.
+A popup is a small window that stays above all apps and spaces. Right-click a terminal pane's header and pick **Open in Popup**, or run it from `⌘K` for the focused pane. You can type in it without bringing ibùdó forward. `⌃⌘M` minimises it to a small row with its name and status, and reopens it. `⌘W`, its close button or **Put Back** in the pane's old slot returns the pane. Nothing restarts either way.
 
-Only terminals, local or SSH, can float or go in the popup.
+You can open several. `⌃⌘M` and **Put Back** in `⌘K` act on the one you used last.
+
+Only terminals, local or SSH, can float or go in a popup.
 
 ---
 

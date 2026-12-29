@@ -266,6 +266,22 @@ struct IbudoConfigLoaderSwiftPMTests {
   }
 
   @Test
+  func loadsFloatingPaneBlurAndShadow() throws {
+    let url = try writeConfig(
+      """
+      [appearance]
+      floating_pane_blur = 0
+      floating_pane_shadow = 0.6
+      """)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.diagnostics.isEmpty)
+    #expect(result.config.appearance.floatingPaneBlur == 0)
+    #expect(result.config.appearance.floatingPaneShadow == 0.6)
+  }
+
+  @Test
   func loadsGuiDefaultKeys() throws {
     let url = try writeConfig(
       """

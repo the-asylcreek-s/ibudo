@@ -228,6 +228,14 @@ public struct IbudoConfigLoader {
         value, key: "appearance.unfocused_split_dimming",
         range: IbudoConfig.unfocusedSplitDimmingRange)
     },
+    "appearance.floating_pane_blur": { value, config in
+      config.appearance.floatingPaneBlur = try double(
+        value, key: "appearance.floating_pane_blur", range: 0...1)
+    },
+    "appearance.floating_pane_shadow": { value, config in
+      config.appearance.floatingPaneShadow = try double(
+        value, key: "appearance.floating_pane_shadow", range: 0...1)
+    },
     "appearance.sidebar_width": { value, config in
       config.appearance.sidebarWidth = try int(
         value, key: "appearance.sidebar_width", range: IbudoConfig.sidebarWidthRange)

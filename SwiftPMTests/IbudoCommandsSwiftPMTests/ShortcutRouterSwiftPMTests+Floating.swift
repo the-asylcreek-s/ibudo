@@ -49,6 +49,35 @@ extension ShortcutRouterSwiftPMTests {
           ActionRequest(id: "terminal.dock_floating_pane"), Self.floatingPane.actionContext))
   }
 
+  @Test(arguments: [
+    ("terminal.new_pane", "terminal.dock_floating_pane_as_pane"),
+    ("pane.split_right", "terminal.dock_floating_pane_right"),
+    ("pane.split_down", "terminal.dock_floating_pane_down"),
+    ("workspace_tab.create", "terminal.dock_floating_pane_as_tab"),
+  ])
+  func keysThatOpenAPaneAndDockKeysDockTheFloatingPaneInTheSamePlace(
+    opening: ActionID, docking: ActionID
+  ) throws {
+    let router = ShortcutRouter(
+      map: EffectiveShortcutMap.build(
+        keymap: IbudoKeymap(bindings: [
+          KeymapBinding(
+            context: .workspace, shortcut: Shortcut("cmd-1"), value: .action(opening, payload: [:])),
+          KeymapBinding(
+            context: .workspace, shortcut: Shortcut("ctrl-2"), value: .action(docking, payload: [:])),
+        ]),
+        registry: try ActionRegistry.builtIns()
+      ).map)
+
+    for shortcut in ["cmd-1", "ctrl-2"] {
+      #expect(
+        router.route(
+          ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false),
+          context: Self.floatingPane)
+          == .dispatch(ActionRequest(id: docking), Self.floatingPane.actionContext))
+    }
+  }
+
   @Test(arguments: ["cmd-k", "ctrl-g"])
   func aKeyMappedToAnotherKeyIsSentAsMappedForTheKindOfPaneInTheWindow(shortcut: String) throws {
     let send = { (key: String) in

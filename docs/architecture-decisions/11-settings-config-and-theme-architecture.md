@@ -49,6 +49,8 @@ bottom_bar_pinned_sidebar = "git"  # stays beside the collapsed floating button;
 bottom_bar_faded_opacity = 0.2     # floating side groups while the pointer is away; 0 to 0.4
 pane_tabs = "glass"            # or "classic"
 unfocused_split_dimming = 0.6  # how much splits without focus fade; 0 to 0.8, 0 is off
+floating_pane_blur = 0.5       # of the window behind the floating pane; 0 to 1, 0 is off
+floating_pane_shadow = 1       # around the floating pane; 0 to 1, softer on light themes
 # Optional: ui_font, ui_font_style, ui_font_size (12-20, default 13), mono_font,
 # mono_font_style, mono_font_size (10-18), mono_font_weight (100-900)
 

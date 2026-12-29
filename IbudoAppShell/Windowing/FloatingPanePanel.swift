@@ -81,6 +81,22 @@ public final class FloatingPanePanel: NSPanel, PaneWindow {
   }
 }
 
+/// `appearance.floating_pane_blur` and `appearance.floating_pane_shadow`.
+@MainActor
+@Observable
+public final class FloatingPanePreference {
+  public static let shared = FloatingPanePreference()
+  public private(set) var blur = 0.5
+  public private(set) var shadow = 1.0
+
+  private init() {}
+
+  public func apply(blur: Double, shadow: Double) {
+    self.blur = blur
+    self.shadow = shadow
+  }
+}
+
 /// Where the main window leaves out its content, so that the floating pane has the same background as
 /// a pane in the window.
 @MainActor
@@ -104,7 +120,7 @@ struct FloatingPaneHoleModifier: ViewModifier {
       } action: {
         origin = $0
       }
-      .blur(radius: hole == nil ? 0 : 8)
+      .blur(radius: hole == nil ? 0 : 16 * FloatingPanePreference.shared.blur)
       .clipShape(
         Hole(frame: hole?.offsetBy(dx: -origin.x, dy: -origin.y)), style: FillStyle(eoFill: true))
   }
@@ -138,7 +154,6 @@ private final class FloatingPaneBackdrop: NSView {
     dim.fillColor = NSColor.black.withAlphaComponent(0.3).cgColor
     dim.fillRule = .evenOdd
     layer?.addSublayer(dim)
-    lift.shadowOpacity = 1
     lift.shadowRadius = 36
     lift.shadowOffset = CGSize(width: 0, height: -6)
     liftMask.fillRule = .evenOdd
@@ -159,6 +174,11 @@ private final class FloatingPaneBackdrop: NSView {
     addSubview(view)
     needsLayout = true
     layoutSubtreeIfNeeded()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
   }
 
   override func layout() {
@@ -189,6 +209,9 @@ private final class FloatingPaneBackdrop: NSView {
     dim.path = path
     lift.frame = bounds
     lift.shadowPath = cardPath
+    // The same shadow looks much heavier on a light window.
+    let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    lift.shadowOpacity = Float(FloatingPanePreference.shared.shadow * (isDark ? 1 : 0.4))
     liftMask.path = path
     CATransaction.commit()
   }
