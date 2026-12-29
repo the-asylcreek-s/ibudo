@@ -226,6 +226,8 @@ final class FloatingPaneController {
     floating = Floating(
       paneID: paneID, tabID: tabID, tabs: tabs, home: home,
       watch: watch(paneID, tabID: tabID, in: home))
+    // Another server may have come on screen while the pane was made.
+    home.graph?.refreshManagedSSHViewers()
     let panel = self.panel ?? FloatingPanePanel()
     self.panel = panel
     panel.requestClose = { [weak self] in self?.close() }
