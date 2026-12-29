@@ -178,6 +178,7 @@ final class PanePopupController {
       }
     }
     popup = Popup(paneID: paneID, home: home, watch: watch)
+    panel.holdsSSH = pane?.kind == .sshTerminal
     panel.setContent(NSHostingView(rootView: content(in: home)))
     // A replaced graph leaves a minimised popup minimised.
     if isMinimised {

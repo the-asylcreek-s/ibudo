@@ -50,25 +50,31 @@ extension ShortcutRouterSwiftPMTests {
   }
 
   @Test(arguments: ["cmd-k", "ctrl-g"])
-  func aKeyMappedToAnotherKeyIsSentFromTheFloatingPaneAndThePopup(shortcut: String) throws {
-    let request = ActionRequest(id: "input.send_key", payload: ["key": .string("alt-z")])
+  func aKeyMappedToAnotherKeyIsSentAsMappedForTheKindOfPaneInTheWindow(shortcut: String) throws {
+    let send = { (key: String) in
+      ActionRequest(id: "input.send_key", payload: ["key": .string(key)])
+    }
+    let binding = { (context: KeymapContext, key: String) in
+      KeymapBinding(
+        context: context, shortcut: Shortcut(shortcut),
+        value: .action("input.send_key", payload: send(key).payload))
+    }
     let router = ShortcutRouter(
       map: EffectiveShortcutMap.build(
         keymap: IbudoKeymap(bindings: [
-          KeymapBinding(
-            context: .terminalPane, shortcut: Shortcut(shortcut),
-            value: .action(request.id, payload: request.payload))
+          binding(.terminalPane, "alt-z"), binding(.sshPane, "alt-x"),
         ]),
         registry: try ActionRegistry.builtIns()
       ).map)
-    for popupFocused in [false, true] {
+    for (popupFocused, isSSH) in [(false, false), (false, true), (true, false), (true, true)] {
       let context = ShortcutRouteContext(
         activeContexts: [], terminalFocused: true, popupFocused: popupFocused,
-        floatingPaneFocused: !popupFocused, actionContext: ActionContextSnapshot())
+        floatingPaneFocused: !popupFocused, paneWindowHoldsSSH: isSSH,
+        actionContext: ActionContextSnapshot())
       #expect(
         router.route(
           ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false), context: context)
-          == .dispatch(request, context.actionContext))
+          == .dispatch(send(isSSH ? "alt-x" : "alt-z"), context.actionContext))
     }
   }
 }

@@ -40,6 +40,8 @@ public struct ShortcutRouteContext: Equatable, Sendable {
   public let terminalFocused: Bool
   public let popupFocused: Bool
   public let floatingPaneFocused: Bool
+  /// Whether the pane in the popup or the floating pane is an SSH one.
+  public let paneWindowHoldsSSH: Bool
   public let actionContext: ActionContextSnapshot
 
   public init(
@@ -54,6 +56,7 @@ public struct ShortcutRouteContext: Equatable, Sendable {
     terminalFocused: Bool = false,
     popupFocused: Bool = false,
     floatingPaneFocused: Bool = false,
+    paneWindowHoldsSSH: Bool = false,
     actionContext: ActionContextSnapshot
   ) {
     self.activeContexts = activeContexts
@@ -67,6 +70,7 @@ public struct ShortcutRouteContext: Equatable, Sendable {
     self.terminalFocused = terminalFocused
     self.popupFocused = popupFocused
     self.floatingPaneFocused = floatingPaneFocused
+    self.paneWindowHoldsSSH = paneWindowHoldsSSH
     self.actionContext = actionContext
   }
 }
@@ -311,7 +315,8 @@ public struct ShortcutRouter: Sendable {
     if StandardMacCommand(shortcut: event.shortcut) != nil {
       return .appKitPassthrough
     }
-    guard let binding = map.binding(for: event.shortcut, in: Self.paneWindowContexts) else {
+    let contexts = (context.paneWindowHoldsSSH ? [.sshPane] : []) + Self.paneWindowContexts
+    guard let binding = map.binding(for: event.shortcut, in: contexts) else {
       return .terminalPassthrough
     }
     if binding.request.id == "input.send_key" {
@@ -556,7 +561,7 @@ public struct ShortcutRouter: Sendable {
   /// The contexts that can act on a terminal pane or its window. Panel and palette contexts stay
   /// out: they bind plain keys such as Return.
   private static let paneWindowContexts: [KeymapContext] = [
-    .sshPane, .terminalPane, .pane, .workspaceTab, .workspace,
+    .terminalPane, .pane, .workspaceTab, .workspace,
   ]
 
   private static let paneKeymapContexts: Set<KeymapContext> = [
