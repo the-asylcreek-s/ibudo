@@ -411,13 +411,13 @@ final class FloatingPaneControllerTests: XCTestCase {
       XCTAssertEqual(unread(), 1, "\(place)")
     }
 
-    // From a tmux pane that is not its window's active one, which only focusing the pane reads.
-    _ = try await cover("closed in the background", false)
+    _ = try await cover("closed in the background", true)
     isActive = false
     floating.close()
     try await waitUntil { floating.paneID == nil && registry.focusedPaneID == pane }
-    try await Task.sleep(for: .milliseconds(50))
-    XCTAssertEqual(unread(), 1)
+    // From a tmux pane that is not its window's active one, which only focusing the pane reads.
+    await owner.addNotification("arrived in the background", terminal: pane.rawValue, active: false)
+    try await waitUntil { unread() == 2 }
 
     isActive = true
     NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
