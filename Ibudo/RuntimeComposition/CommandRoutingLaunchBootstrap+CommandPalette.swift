@@ -186,7 +186,8 @@ extension CommandRoutingLaunchBootstrap {
     FloatingPaneActionHandlers(
       canOpen: { Thread.isMainThread && MainActor.assumeIsolated { floating()?.canOpen == true } },
       open: { program in runOnMainActor { floating()?.open(program: program) } },
-      canDock: { Thread.isMainThread && MainActor.assumeIsolated { floating()?.paneID != nil } },
+      isOpen: { Thread.isMainThread && MainActor.assumeIsolated { floating()?.paneID != nil } },
+      close: { runOnMainActor { floating()?.close() } },
       showDockMenu: { runOnMainActor { floating()?.showDockMenu() } },
       dock: { place in runOnMainActor { floating()?.dock(place) } })
   }

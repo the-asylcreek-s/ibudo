@@ -13,7 +13,7 @@ struct KeybindingListSwiftPMTests {
     let rows = try rows([])
 
     let simple = registry.allDescriptors().filter(ShortcutKeymapEligibility.runsWithoutDetails)
-    #expect(simple.count == 139)
+    #expect(simple.count == 140)
     #expect(
       rows.map(\.actionID.rawValue).sorted()
         == (simple.map(\.id.rawValue)
@@ -87,10 +87,15 @@ struct KeybindingListSwiftPMTests {
     #expect(try places("git.diff_pane.next_hunk") == "Diffs")
     #expect(try places("git.commit") == panes + ", Git panel")
     #expect(try places("composer.send") == panes + ", Composer")
+    #expect(try places("terminal.dock_floating_pane_right") == "Floating pane")
+    #expect(try places("popup.put_back") == "Popups")
+    #expect(try places("popup.minimise") == "Everywhere")
 
     let elsewhere = try #require(
       rows([regular("cmd-r", "browser.reload")]).first { $0.entry != nil })
     #expect(elsewhere.places(with: .workspace) == [.browserPane, .workspace])
+    #expect(elsewhere.shows(.workspace))
+    #expect(!elsewhere.shows(.browserPane))
   }
 
   /// Every default sits in a place its own row offers.
@@ -116,6 +121,34 @@ struct KeybindingListSwiftPMTests {
     #expect(rows.map(\.title) == ["New Tab", "New Tab"])
     #expect(rows.map(\.context) == [.workspace, .pane])
     #expect(Set(rows.map(\.id)).count == 2)
+  }
+
+  @Test(arguments: [
+    (KeymapContext.floatingPane, "leader keys don't work in the floating pane"),
+    (.popup, "leader keys don't work in a popup"),
+  ])
+  func aLeaderSequenceInAPaneWindowIsNotWorking(context: KeymapContext, message: String) throws {
+    let rows = try bound([
+      .leader(
+        LeaderKeymapBinding(
+          context: context, sequence: LeaderSequence(keys: ["d"]),
+          value: .action("terminal.dock_floating_pane", payload: [:])))
+    ])
+
+    #expect(rows.map(\.problemText) == ["Not working: \(message)"])
+  }
+
+  @Test(arguments: [
+    (KeymapContext.floatingPane, "this action doesn't work in the floating pane"),
+    (.popup, "this action doesn't work in a popup"),
+  ])
+  func aMainWindowActionInAPaneWindowIsNotWorking(context: KeymapContext, message: String) throws {
+    let rows = try bound([
+      regular("cmd-j", "pane.split_right", in: context),
+      regular("cmd-k", "input.send_key", ["key": .string("alt-z")], in: context),
+    ])
+
+    #expect(rows.compactMap(\.problemText) == ["Not working: \(message)"])
   }
 
   @Test

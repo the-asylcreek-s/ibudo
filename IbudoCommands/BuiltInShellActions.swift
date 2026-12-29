@@ -56,33 +56,26 @@ public enum FloatingPaneDock: CaseIterable, Sendable {
     case .tab: "Dock Floating Pane as New Tab"
     }
   }
-
-  /// The action that opens a new pane in the same place. In the floating pane its key docks there.
-  var openingActionID: ActionID {
-    switch self {
-    case .pane: "terminal.new_pane"
-    case .splitRight: "pane.split_right"
-    case .splitDown: "pane.split_down"
-    case .tab: "workspace_tab.create"
-    }
-  }
 }
 
 public struct FloatingPaneActionHandlers: Sendable {
   public let canOpen: @Sendable () -> Bool
   public let open: @Sendable (_ program: String?) -> Void
-  public let canDock: @Sendable () -> Bool
+  public let isOpen: @Sendable () -> Bool
+  public let close: @Sendable () -> Void
   public let showDockMenu: @Sendable () -> Void
   public let dock: @Sendable (FloatingPaneDock) -> Void
 
   public init(
     canOpen: @escaping @Sendable () -> Bool, open: @escaping @Sendable (String?) -> Void,
-    canDock: @escaping @Sendable () -> Bool, showDockMenu: @escaping @Sendable () -> Void,
+    isOpen: @escaping @Sendable () -> Bool, close: @escaping @Sendable () -> Void,
+    showDockMenu: @escaping @Sendable () -> Void,
     dock: @escaping @Sendable (FloatingPaneDock) -> Void
   ) {
     self.canOpen = canOpen
     self.open = open
-    self.canDock = canDock
+    self.isOpen = isOpen
+    self.close = close
     self.showDockMenu = showDockMenu
     self.dock = dock
   }

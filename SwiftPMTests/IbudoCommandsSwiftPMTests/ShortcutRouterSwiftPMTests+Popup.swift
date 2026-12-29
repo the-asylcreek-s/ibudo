@@ -66,14 +66,27 @@ extension ShortcutRouterSwiftPMTests {
 
   @Test
   func popupClosePutsThePaneBackAndPopupBindingsDispatch() throws {
-    let keymap = IbudoKeymap(bindings: [
-      KeymapBinding(
-        context: .workspace, shortcut: Shortcut("cmd-shift-u"),
-        value: .action("popup.open", payload: [:]))
+    let keymap = IbudoKeymap(bindingEntries: [
+      .regular(
+        KeymapBinding(
+          context: .workspaceTab, shortcut: Shortcut("cmd-w"),
+          value: .action("pane.close", payload: [:]))),
+      .regular(
+        KeymapBinding(
+          context: .workspace, shortcut: Shortcut("cmd-shift-u"),
+          value: .action("popup.open", payload: [:]))),
+      .leader(
+        LeaderKeymapBinding(
+          context: .popup, sequence: LeaderSequence(keys: ["u"]),
+          value: .action("popup.put_back", payload: [:]))),
     ]).layered(over: .defaults)
-    let router = ShortcutRouter(
-      map: EffectiveShortcutMap.build(keymap: keymap, registry: try ActionRegistry.builtIns()).map)
+    let map = EffectiveShortcutMap.build(
+      keymap: keymap, registry: try ActionRegistry.builtIns()
+    ).map
+    let router = ShortcutRouter(map: map)
 
+    // The palette is in the main window, where ⌘W closes a pane. Leader keys never run in a popup.
+    #expect(map.primaryBinding(for: ActionID("popup.put_back")) == nil)
     #expect(
       route("cmd-w", with: router)
         == .dispatch(ActionRequest(id: "popup.put_back"), ActionContextSnapshot()))

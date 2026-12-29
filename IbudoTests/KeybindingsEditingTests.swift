@@ -224,6 +224,7 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     let first = try XCTUnwrap(
       editor.edits?.sections(filter: .withKeybinding, search: "back")
         .flatMap(\.actions).first { $0.rows[0].actionID == "browser.back" })
+    XCTAssertNil(element("keybinding.place.\(first.rows[0].id)"))
     // A browser action works in one place, so it asks for the keys at once.
     try await press("keybinding.add.\(first.id)")
     try await waitUntil { self.element("keybinding.draft|\(first.id)") != nil }

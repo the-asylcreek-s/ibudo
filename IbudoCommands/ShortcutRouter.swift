@@ -24,8 +24,6 @@ public enum ShortcutRouteOwner: Equatable, Sendable {
   case leader
   case popup
   case floatingPane
-  /// The floating pane's own close. The window that had the key closes itself.
-  case floatingPaneClose
 }
 
 public struct ShortcutRouteContext: Equatable, Sendable {
@@ -318,35 +316,21 @@ public struct ShortcutRouter: Sendable {
     if StandardMacCommand(shortcut: event.shortcut) != nil {
       return .appKitPassthrough
     }
-    let contexts = (context.paneWindowHoldsSSH ? [.sshPane] : []) + Self.paneWindowContexts
-    guard let binding = map.binding(for: event.shortcut, in: contexts) else {
-      return .terminalPassthrough
-    }
-    if binding.request.id == "input.send_key" {
+    let window: KeymapContext = context.floatingPaneFocused ? .floatingPane : .popup
+    let others = (context.paneWindowHoldsSSH ? [.sshPane] : []) + Self.paneWindowContexts
+    let binding = map.binding(for: event.shortcut, in: [window] + others)
+    if let binding, window.runs(binding.request.id) {
       return .dispatch(binding.request, context.actionContext)
     }
+    // A key switched off for this window can still be one of the main window's.
+    guard binding != nil || map.binding(for: event.shortcut, in: others) != nil else {
+      return .terminalPassthrough
+    }
     if context.floatingPaneFocused {
-      if binding.request.id == "pane.close" {
-        return .handled(.floatingPaneClose)
-      }
-      if binding.request.id == "terminal.dock_floating_pane" {
-        return .dispatch(binding.request, context.actionContext)
-      }
-      if let place = FloatingPaneDock.allCases.first(where: {
-        [$0.actionID, $0.openingActionID].contains(binding.request.id)
-      }) {
-        return .dispatch(ActionRequest(id: place.actionID), context.actionContext)
-      }
       // A key with ⌘ is consumed, so the menu cannot run it on the main window. The rest is the
       // program's.
       return event.shortcut.normalized.split(separator: "-").contains("cmd")
         ? .handled(.floatingPane) : .terminalPassthrough
-    }
-    if binding.request.id.rawValue.hasPrefix("popup.") {
-      return .dispatch(binding.request, context.actionContext)
-    }
-    if binding.request.id == "pane.close" {
-      return .dispatch(ActionRequest(id: "popup.put_back"), context.actionContext)
     }
     // Consumed, so the menu cannot run it on the main window instead.
     return .handled(.popup)
@@ -469,8 +453,7 @@ public struct ShortcutRouter: Sendable {
       .handled(.commandPalette),
       .handled(.composer),
       .handled(.popup),
-      .handled(.floatingPane),
-      .handled(.floatingPaneClose):
+      .handled(.floatingPane):
       return preLeaderDecision
     case .appKitPassthrough where context.modalState == .active || context.commandPaletteOpen:
       return preLeaderDecision

@@ -103,7 +103,7 @@ extension HostShortcutOwner {
       self = .leader
     case .popup:
       self = .popup
-    case .floatingPane, .floatingPaneClose:
+    case .floatingPane:
       self = .floatingPane
     }
   }

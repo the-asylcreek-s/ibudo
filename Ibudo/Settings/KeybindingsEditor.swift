@@ -248,7 +248,7 @@ final class KeybindingsEditor {
     switch current.step {
     case .ask: current = retrying(current)
     case .record(let recorder) where recorder.leaderKeys == nil:
-      current.step = .record(self.recorder(for: current.target))
+      current.step = .record(self.recorder(for: current.target, in: current.place))
     case .record, .recordSent, .saving: break
     }
     open = current
@@ -272,11 +272,15 @@ final class KeybindingsEditor {
   }
 
   private func recording(_ target: Open.Target, place: KeymapContext) -> Open {
-    Open(target: target, place: place, step: .record(recorder(for: target)))
+    Open(target: target, place: place, step: .record(recorder(for: target, in: place)))
   }
 
-  private func recorder(for target: Open.Target) -> KeybindingRecorder {
-    let kind: KeybindingRecorder.Kind = if case .leader = target { .leaderKey } else { .any }
+  private func recorder(for target: Open.Target, in place: KeymapContext) -> KeybindingRecorder {
+    let kind: KeybindingRecorder.Kind =
+      switch target {
+      case .leader: .leaderKey
+      case .row, .draft, .newSend: place.isPaneWindow ? .withoutLeader : .any
+      }
     return KeybindingRecorder(kind: kind, leader: leaderKey)
   }
 
@@ -288,7 +292,7 @@ final class KeybindingsEditor {
       state.step = .recordSent
       state.sent = nil
     } else {
-      state.step = .record(recorder(for: state.target))
+      state.step = .record(recorder(for: state.target, in: state.place))
       state.pressed = nil
     }
     return state
@@ -393,7 +397,7 @@ final class KeybindingsEditor {
     current.sent = key
     switch current.target {
     case .newSend:
-      current.step = .record(recorder(for: current.target))
+      current.step = .record(recorder(for: current.target, in: current.place))
       show(current)
     case .row(let row):
       open = current
@@ -488,7 +492,7 @@ final class KeybindingsEditor {
     var state =
       open.flatMap { $0.id == Self.leaderID ? $0 : nil } ?? recording(.leader, place: .workspace)
     if let clash = edits?.leaderClash(shortcut) {
-      state.step = .record(recorder(for: .leader))
+      state.step = .record(recorder(for: .leader, in: state.place))
       state.pressed = nil
       state.message = clash
       if openID != state.id { close(restoringFocus: false) }

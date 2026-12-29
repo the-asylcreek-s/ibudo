@@ -47,32 +47,22 @@ struct KeybindingPlaceMenu: View {
   let select: (KeymapContext) -> Void
 
   var body: some View {
-    Group {
-      if places.count == 1 {
-        name
-      } else {
-        IbudoMenuButton(items: {
-          places.map { offered in
-            .action(title: offered.placeName, isSelected: offered.placeName == place.placeName) {
-              select(offered)
-            }
-          }
-        }) {
-          HStack(spacing: IbudoTheme.scaled(4)) {
-            name
-            Image(systemName: "chevron.down").font(IbudoTheme.iconFont(size: 8, weight: .semibold))
-          }
+    IbudoMenuButton(items: {
+      places.map { offered in
+        .action(title: offered.placeName, isSelected: offered.placeName == place.placeName) {
+          select(offered)
         }
+      }
+    }) {
+      HStack(spacing: IbudoTheme.scaled(4)) {
+        Text(place.placeName).lineLimit(1).font(IbudoTheme.swiftUIFont(size: 12))
+        Image(systemName: "chevron.down").font(IbudoTheme.iconFont(size: 8, weight: .semibold))
       }
     }
     // Everywhere is the usual place, so the narrower ones stand out.
     .foregroundStyle(
       place.placeName == KeymapContext.workspace.placeName
         ? IbudoTheme.secondaryText : IbudoTheme.foreground)
-  }
-
-  private var name: some View {
-    Text(place.placeName).lineLimit(1).font(IbudoTheme.swiftUIFont(size: 12))
   }
 }
 
@@ -211,6 +201,7 @@ struct KeybindingStrip: View {
     }
     switch recorder.kind {
     case .leaderKey: return "Press the new leader key."
+    case .withoutLeader: return "Press the new keys."
     case .any: return "Press the new keys, or \(leaderKeys) first for a leader keybinding."
     }
   }

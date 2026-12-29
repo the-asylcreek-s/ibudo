@@ -64,9 +64,11 @@ final class FloatingPaneControllerTests: XCTestCase {
     AppShellRouteContextProvider.focusTransitionCoordinator = nil
   }
 
-  private func dispatch() -> ActionDispatchResult {
+  private func dispatch(_ actionID: ActionID = "terminal.new_floating_pane")
+    -> ActionDispatchResult
+  {
     runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "terminal.new_floating_pane"), context: ActionContextSnapshot())
+      ActionRequest(id: actionID), context: ActionContextSnapshot())
   }
 
   private func waitUntil(
@@ -113,7 +115,9 @@ final class FloatingPaneControllerTests: XCTestCase {
     XCTAssertEqual(FloatingPaneHole.shared.frame?.size, CGSize(width: 900, height: 630))
 
     mainWindow.makeFirstResponder(nil)
-    panel.requestClose()
+    guard case .succeeded = dispatch("terminal.close_floating_pane") else {
+      return XCTFail("Close Floating Pane failed")
+    }
     try await waitUntil { floating.paneID == nil }
 
     XCTAssertEqual(server.closedTabs, [tabID.rawValue])

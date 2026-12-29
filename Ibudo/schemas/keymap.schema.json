@@ -446,6 +446,10 @@
                       "description" : "Insert SSH Login Password"
                     },
                     {
+                      "const" : "terminal.close_floating_pane",
+                      "description" : "Close Floating Pane"
+                    },
+                    {
                       "const" : "terminal.dock_floating_pane",
                       "description" : "Dock Floating Pane"
                     },
@@ -6036,6 +6040,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "terminal.close_floating_pane"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "terminal.dock_floating_pane"
                           }
                         ],
@@ -8067,6 +8098,10 @@
                           "description" : "Insert SSH Login Password"
                         },
                         {
+                          "const" : "terminal.close_floating_pane",
+                          "description" : "Close Floating Pane"
+                        },
+                        {
                           "const" : "terminal.dock_floating_pane",
                           "description" : "Dock Floating Pane"
                         },
@@ -8294,6 +8329,8 @@
               "FileTreePanel",
               "SnippetsPanel",
               "Composer",
+              "FloatingPane",
+              "Popup",
               "Settings",
               "CommandPalette"
             ],

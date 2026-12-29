@@ -33,7 +33,7 @@ You can also **drag a pane tab** to reorder panes inside a slot, move a pane int
 
 A floating pane is a terminal in front of the window, for a quick job. Run **New Floating Pane** from `⌘K`, or set `open_in = "floating"` on a [program](#programs). Only one can be open, and the window behind it takes no clicks or keybindings. `⌘W`, its close button or `exit` ends it.
 
-**Dock** in its header moves it to a new pane, a split or a new tab. The program keeps running. A docked pane cannot float again. The keys that open a pane dock it in the same place: `⌘⇧T` for a new pane, `⌘D` and `⌘⇧D` for a split, `⌘T` for a new tab. You can also give each **Dock Floating Pane** action its own key in **Settings → Keybindings**.
+**Dock** in its header moves it to a new pane, a split or a new tab. The program keeps running. A docked pane cannot float again. While it floats, `⌘⇧T` docks it as a new pane, `⌘D` and `⌘⇧D` as a split, and `⌘T` as a new tab. Change these keys in **Settings → Keybindings**. That does not change the same keys in the main window.
 
 The window behind it blurs. Change that and the pane's shadow in **Settings → Appearance → Panes**.
 

@@ -346,7 +346,7 @@ private struct KeybindingLineView<Controls: View>: View {
           .contentShape(Rectangle())
           .onTapGesture(perform: titleClicked)
           .padding(.trailing, IbudoTheme.scaled(8))
-        if let place = open?.place ?? row.context {
+        if let place = open?.place ?? row.context, row.shows(place) {
           KeybindingColumns {
             KeybindingPlaceMenu(place: place, places: row.places(with: place)) {
               editor.setPlace($0, id: line.id)
@@ -359,7 +359,7 @@ private struct KeybindingLineView<Controls: View>: View {
           }
         } else {
           // Without a place, the name has its room too.
-          keys(nil)
+          keys(open.flatMap { $0.editsSentKey ? nil : $0 })
         }
       }
       .frame(minHeight: IbudoTheme.scaled(20))

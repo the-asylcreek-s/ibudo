@@ -191,13 +191,16 @@ extension BuiltInActions {
         unavailable: floatingPaneAlreadyOpen,
         canRun: floating?.canOpen, run: { floating?.open(nil) }),
       ownWindowDescriptor(
+        id: "terminal.close_floating_pane", title: "Close Floating Pane",
+        unavailable: notFloating, canRun: floating?.isOpen, run: floating?.close),
+      ownWindowDescriptor(
         id: "terminal.dock_floating_pane", title: "Dock Floating Pane",
-        unavailable: notFloating, canRun: floating?.canDock, run: floating?.showDockMenu),
+        unavailable: notFloating, canRun: floating?.isOpen, run: floating?.showDockMenu),
     ]
       + FloatingPaneDock.allCases.map { place in
         ownWindowDescriptor(
           id: place.actionID, title: place.actionTitle, unavailable: notFloating,
-          canRun: floating?.canDock, run: { floating?.dock(place) })
+          canRun: floating?.isOpen, run: { floating?.dock(place) })
       }
   }
 

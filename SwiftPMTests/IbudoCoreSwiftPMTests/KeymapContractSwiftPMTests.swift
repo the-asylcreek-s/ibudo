@@ -20,6 +20,8 @@ struct KeymapContractSwiftPMTests {
           "FileTreePanel",
           "SnippetsPanel",
           "Composer",
+          "FloatingPane",
+          "Popup",
           "Settings",
           "CommandPalette",
         ])

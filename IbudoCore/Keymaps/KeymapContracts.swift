@@ -168,12 +168,19 @@ public enum KeymapContext: String, CaseIterable, Sendable {
   case fileTreePanel = "FileTreePanel"
   case snippetsPanel = "SnippetsPanel"
   case composer = "Composer"
+  case floatingPane = "FloatingPane"
+  case popup = "Popup"
   case settings = "Settings"
   case commandPalette = "CommandPalette"
 
+  /// The floating pane and a popup are windows of their own. They look a key up here first, and the
+  /// leader key never starts in them.
+  public var isPaneWindow: Bool { self == .floatingPane || self == .popup }
+
   /// Bindings in overlapping contexts can fire for the same key.
   public func overlaps(_ other: KeymapContext) -> Bool {
-    self == other || self == .workspace || other == .workspace
+    if isPaneWindow || other.isPaneWindow { return self == other }
+    return self == other || self == .workspace || other == .workspace
       || self == .workspaceTab || other == .workspaceTab
   }
 }
