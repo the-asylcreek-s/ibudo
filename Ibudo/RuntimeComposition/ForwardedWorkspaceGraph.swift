@@ -329,10 +329,10 @@ final class ForwardedWorkspaceGraph {
     bindForwardedPasteLoading()
     terminalRuntimeRegistry.bindForwardedPaste(
       client: serviceClient, identity: handshake.cursor.identity, methods: Set(handshake.info.methods),
-      // Only a pane on screen can be pasted into: a displayed graph's, the popup's or the floating
+      // Only a pane on screen can be pasted into: a displayed graph's, a popup's or the floating
       // one.
       isDisplayed: { [weak self] in
-        self?.isDisplayed == true || self?.terminalRuntimeRegistry.popup.paneID != nil
+        self?.isDisplayed == true || self?.terminalRuntimeRegistry.popup.paneIDs.isEmpty == false
           || self?.terminalRuntimeRegistry.floatingPaneID != nil
       },
       isCurrent: { [weak self] pane in

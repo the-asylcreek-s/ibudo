@@ -57,7 +57,7 @@ final class FloatingPaneControllerTests: XCTestCase {
   }
 
   override func tearDown() async throws {
-    runtime.panePopup.putBack()
+    runtime.panePopup.current?.putBack()
     floating.panel?.dismiss()
     mainWindow.close()
     AppShellRouteContextProvider.focusTransitionCoordinator = nil
@@ -124,7 +124,9 @@ final class FloatingPaneControllerTests: XCTestCase {
     let (paneID, _) = try await open()
     runtime.panePopup.open(pane)
 
-    for panel in [try XCTUnwrap(floating.panel), runtime.panePopup.panel] {
+    for panel in [
+      try XCTUnwrap(floating.panel), try XCTUnwrap(runtime.panePopup.current).panel,
+    ] {
       let event = try XCTUnwrap(
         NSEvent.keyEvent(
           with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 1,

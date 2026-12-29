@@ -258,21 +258,21 @@ extension RemoteServersRuntimeTests {
     let pane = try XCTUnwrap(
       previous.workspaceStore.selectedTabStore.selectedTab?.paneContents.first?.id)
     local.panePopup.open(pane)
-    XCTAssertEqual(previous.terminalRuntimeRegistry.popup.paneID, pane)
+    XCTAssertEqual(previous.terminalRuntimeRegistry.popup.paneIDs, [pane])
 
     servers.apply(try listing(id, owner: new), identity: viewer)
     try await waitUntil { servers.workspaceSections.first?.status == .connected }
     let rebuilt = try XCTUnwrap(servers.graph(for: old.serverID))
 
     XCTAssertFalse(rebuilt === previous)
-    XCTAssertNil(previous.terminalRuntimeRegistry.popup.paneID)
-    XCTAssertEqual(rebuilt.terminalRuntimeRegistry.popup.paneID, pane)
-    XCTAssertEqual(local.panePopup.paneID, pane)
+    XCTAssertEqual(previous.terminalRuntimeRegistry.popup.paneIDs, [])
+    XCTAssertEqual(rebuilt.terminalRuntimeRegistry.popup.paneIDs, [pane])
+    XCTAssertEqual(local.panePopup.current?.paneID, pane)
 
     servers.apply(try listing(nil, owner: new), identity: viewer)
 
-    XCTAssertNil(local.panePopup.paneID)
-    XCTAssertNil(rebuilt.terminalRuntimeRegistry.popup.paneID)
+    XCTAssertNil(local.panePopup.current)
+    XCTAssertEqual(rebuilt.terminalRuntimeRegistry.popup.paneIDs, [])
   }
 
   func testTheFloatingPaneFollowsARebuiltGraphAndEndsWithItsServer() async throws {

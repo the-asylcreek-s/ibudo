@@ -109,7 +109,9 @@ extension ForwardedPaneOwnershipTests {
   }
 
   func testHidingTheGraphKeepsTheSSHViewerOfThePopupPane() async throws {
-    try await assertHidingKeepsTheViewer { $0.popup.paneID = $1 }
+    try await assertHidingKeepsTheViewer {
+      $0.popup.paneIDs = $1.map { [$0] } ?? []
+    }
   }
 
   func testHidingTheGraphKeepsTheSSHViewerOfTheFloatingPane() async throws {
@@ -147,7 +149,7 @@ extension ForwardedPaneOwnershipTests {
     await stream.owner.publishSSH(state: "connected", milestones: [])
     try await eventually { registry.managedSSHResource(for: Self.sshPane) == resource }
     select("base", on: graph)
-    registry.popup.paneID = Self.sshPane
+    registry.popup.paneIDs = [Self.sshPane]
     let layout = SessionPersistenceTransport.Reply.layout(
       "again", ServerSessionSnapshot(rows: stream.rows))
 

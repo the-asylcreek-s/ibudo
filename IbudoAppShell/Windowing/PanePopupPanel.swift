@@ -9,11 +9,12 @@ public protocol PaneWindow: NSPanel {
   var holdsSSH: Bool { get }
 }
 
-/// The popup window. It takes the keyboard without bringing the app forward and is never the main
+/// A popup window. It takes the keyboard without bringing the app forward and is never the main
 /// window. Minimised, it is a second one of these, a row that never takes the keyboard.
 public final class PanePopupPanel: NSPanel, PaneWindow {
   public var sendKey: (InputKeyStroke) -> Void = { _ in }
   public var holdsSSH = false
+  public var becameKey: () -> Void = {}
   private let isRow: Bool
 
   public init(contentRect: NSRect, isRow: Bool = false) {
@@ -25,9 +26,9 @@ public final class PanePopupPanel: NSPanel, PaneWindow {
         ? [.borderless, .nonactivatingPanel]
         : [.titled, .fullSizeContentView, .nonactivatingPanel, .resizable],
       backing: .buffered, defer: false)
+    isOpaque = false
+    backgroundColor = .clear
     if isRow {
-      isOpaque = false
-      backgroundColor = .clear
       hasShadow = true
     } else {
       contentMinSize = NSSize(width: 190, height: 100)
@@ -58,6 +59,11 @@ public final class PanePopupPanel: NSPanel, PaneWindow {
     content.layoutSubtreeIfNeeded()
   }
 
+  public override func becomeKey() {
+    super.becomeKey()
+    becameKey()
+  }
+
   public override var canBecomeKey: Bool { !isRow }
   public override var canBecomeMain: Bool { false }
 
@@ -66,7 +72,7 @@ public final class PanePopupPanel: NSPanel, PaneWindow {
 }
 
 extension NSApplication {
-  /// The key window unless that is the popup, which sheets and dialogs never belong to.
+  /// The key window unless that is a popup, which sheets and dialogs never belong to.
   public var keyWindowExceptPopup: NSWindow? {
     keyWindow is PanePopupPanel ? nil : keyWindow
   }

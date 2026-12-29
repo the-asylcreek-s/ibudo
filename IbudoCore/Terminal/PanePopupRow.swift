@@ -17,7 +17,7 @@ public struct TerminalScreen: Sendable, Equatable {
 
 /// What the minimised popup's one row says, and where it goes. Frames are in AppKit coordinates.
 public struct PanePopupRow: Equatable, Sendable {
-  public static let height: CGFloat = 29
+  public static let size = CGSize(width: 280, height: 29)
 
   public let name: String
   public let line: String
@@ -45,18 +45,21 @@ public struct PanePopupRow: Equatable, Sendable {
     }
   }
 
-  /// The row keeps the popup's edge that is nearer to the screen's.
+  /// The row keeps the popup's corner that is nearest to the screen's.
   public static func frame(from popup: CGRect, in screen: CGRect) -> CGRect {
-    CGRect(
-      x: popup.minX, y: popup.midY < screen.midY ? popup.minY : popup.maxY - height,
-      width: popup.width, height: height)
+    resized(popup, to: size, in: screen)
   }
 
-  /// The popup opens from the row by the same rule and stays on the row's screen.
+  /// The popup opens from the row by the same rule.
   public static func openFrame(fromRow row: CGRect, size: CGSize, in screen: CGRect) -> CGRect {
-    let y = row.midY < screen.midY ? row.minY : row.maxY - size.height
+    resized(row, to: size, in: screen)
+  }
+
+  private static func resized(_ frame: CGRect, to size: CGSize, in screen: CGRect) -> CGRect {
+    let x = frame.midX < screen.midX ? frame.minX : frame.maxX - size.width
+    let y = frame.midY < screen.midY ? frame.minY : frame.maxY - size.height
     return CGRect(
-      x: max(screen.minX, min(row.minX, screen.maxX - size.width)),
+      x: max(screen.minX, min(x, screen.maxX - size.width)),
       y: min(max(y, screen.minY), screen.maxY - size.height),
       width: size.width, height: size.height)
   }

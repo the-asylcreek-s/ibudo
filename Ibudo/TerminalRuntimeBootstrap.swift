@@ -454,8 +454,8 @@ public final class TerminalRuntimeBootstrap {
         onRenderTerminal?(request)
         return AnyView(
           PanePopupSlot(
-            isInPopup: { registry.popup.paneID == request.paneContentID },
-            putBack: { registry.popup.putBack?() }
+            isInPopup: { registry.popup.paneIDs.contains(request.paneContentID) },
+            putBack: { registry.popup.putBack?(request.paneContentID) }
           ) {
             self.terminalView(
               for: request.paneContent, isFocused: request.isKeyboardFocused,
@@ -471,7 +471,7 @@ public final class TerminalRuntimeBootstrap {
     )
   }
 
-  /// The pane's terminal as the popup or the floating pane shows it. It reports no observed focus,
+  /// The pane's terminal as a popup or the floating pane shows it. It reports no observed focus,
   /// so the main window's selection stays.
   func ownWindowTerminalView(for pane: PaneContentRecord) -> AnyView {
     AnyView(terminalView(for: pane, isFocused: true, isVisible: true, hasOwnWindow: true))

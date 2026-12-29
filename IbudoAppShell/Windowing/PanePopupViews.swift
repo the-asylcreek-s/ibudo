@@ -4,7 +4,7 @@ import IbudoPaneRuntime
 import Observation
 import SwiftUI
 
-/// A pane's place in its tab, which offers the pane back while it is in the popup.
+/// A pane's place in its tab, which offers the pane back while it is in a popup.
 public struct PanePopupSlot<Content: View>: View {
   private let isInPopup: () -> Bool
   private let putBack: () -> Void
@@ -58,7 +58,7 @@ public struct PanePopupContent: View {
         terminal(pane)
           .padding([.horizontal, .bottom], 7)
       }
-      .background(IbudoTheme.background)
+      .background { PaneWindowBackground() }
       .ignoresSafeArea()
     }
   }
@@ -67,7 +67,7 @@ public struct PanePopupContent: View {
     PaneWindowHeader(pane: pane, folder: folder(pane)) {
       PaneWindowButton(title: "Minimise", systemImage: "minus", action: minimise)
       PaneWindowButton(
-        title: "Put back and go to it", systemImage: "arrow.up.forward.square",
+        title: "Put back and go to it", systemImage: "arrow.up.left",
         action: putBackAndGo)
       PaneWindowButton(title: "Put back", systemImage: "xmark", action: putBack)
     }
@@ -192,7 +192,7 @@ public struct PanePopupRowContent: View {
         HStack(spacing: 0) {
           PaneWindowButton(title: "Open", systemImage: "macwindow", action: open)
           PaneWindowButton(
-            title: "Put back and go to it", systemImage: "arrow.up.forward.square",
+            title: "Put back and go to it", systemImage: "arrow.up.left",
             action: putBackAndGo)
           PaneWindowButton(title: "Put back", systemImage: "xmark", action: putBack)
         }
@@ -204,7 +204,7 @@ public struct PanePopupRowContent: View {
     .padding(.trailing, 6)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background { PanePopupRowSurface(open: open, hover: { isHovered = $0 }) }
-    .background(IbudoTheme.background, in: Self.shape)
+    .background { PaneWindowBackground().clipShape(Self.shape) }
     .overlay {
       Self.shape.strokeBorder(row.needsYou ? IbudoTheme.warning : AppChromeStyle.selectedStroke)
         .allowsHitTesting(false)

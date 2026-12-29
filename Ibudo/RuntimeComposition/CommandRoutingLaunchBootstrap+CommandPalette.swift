@@ -168,9 +168,9 @@ extension CommandRoutingLaunchBootstrap {
           controller.open(paneID)
         }
       },
-      canPutBack: { Thread.isMainThread && MainActor.assumeIsolated { popup()?.paneID != nil } },
-      putBack: { runOnMainActor { popup()?.putBack() } },
-      toggleMinimised: { runOnMainActor { popup()?.toggleMinimised() } })
+      canPutBack: { Thread.isMainThread && MainActor.assumeIsolated { popup()?.current != nil } },
+      putBack: { runOnMainActor { popup()?.current?.putBack() } },
+      toggleMinimised: { runOnMainActor { popup()?.current?.toggleMinimised() } })
   }
 
   nonisolated static func floatingPaneActions(
@@ -456,9 +456,9 @@ extension CommandRoutingLaunchBootstrap {
             || request.id.rawValue == "terminal.new_floating_pane"
             || request.id.rawValue == "program.open"
               && inputs.runtimeReference.runtime?.floatingPane.canOpen == false
-            // Reopening the popup gives it the keyboard; minimising it returns to the pane.
+            // Reopening a popup gives it the keyboard; minimising it returns to the pane.
             || request.id.rawValue == "popup.minimise"
-              && inputs.runtimeReference.runtime?.panePopup.isMinimised == false
+              && inputs.runtimeReference.runtime?.panePopup.current?.isMinimised == false
             || request.id.rawValue == "ssh.upload_files"
             || request.id.rawValue == GitBranchActionID.openRenameCurrentBranchModal.rawValue
             || request.id.rawValue

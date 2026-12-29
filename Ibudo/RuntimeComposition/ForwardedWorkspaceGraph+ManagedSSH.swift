@@ -85,7 +85,7 @@ extension ForwardedWorkspaceGraph {
       supportsClose: handshake.info.methods.contains("ssh.close"),
       isActive: { [weak self] in
         guard let self, servicesAvailable else { return false }
-        return isDisplayed || terminalRuntimeRegistry.popup.paneID != nil
+        return isDisplayed || !terminalRuntimeRegistry.popup.paneIDs.isEmpty
           || terminalRuntimeRegistry.floatingPaneID != nil
       })
     terminalRuntimeRegistry.bindSSHStartupProgressHandler { [weak self] paneID, progress in

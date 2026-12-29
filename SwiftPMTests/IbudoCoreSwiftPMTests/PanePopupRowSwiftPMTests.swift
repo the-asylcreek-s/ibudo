@@ -46,28 +46,29 @@ struct PanePopupRowSwiftPMTests {
   }
 
   @Test
-  func theRowKeepsTheNearerScreenEdgeAndOpensTheSameWay() {
+  func theRowKeepsTheNearestCornerAndOpensTheSameWay() {
     let visible = CGRect(x: 0, y: 0, width: 1000, height: 800)
-    let size = CGSize(width: 330, height: 200)
-
-    let low = PanePopupRow.frame(from: CGRect(x: 600, y: 20, width: 330, height: 200), in: visible)
-    #expect(low == CGRect(x: 600, y: 20, width: 330, height: 29))
-    #expect(
-      PanePopupRow.openFrame(fromRow: low, size: size, in: visible)
-        == CGRect(x: 600, y: 20, width: 330, height: 200))
-
-    let top = CGRect(x: 600, y: 580, width: 330, height: 200)
-    let high = PanePopupRow.frame(from: top, in: visible)
-    #expect(high == CGRect(x: 600, y: 751, width: 330, height: 29))
-    #expect(PanePopupRow.openFrame(fromRow: high, size: size, in: visible) == top)
+    for (popup, row) in [
+      (CGRect(x: 600, y: 20, width: 330, height: 200), CGPoint(x: 650, y: 20)),
+      (CGRect(x: 600, y: 580, width: 330, height: 200), CGPoint(x: 650, y: 751)),
+      (CGRect(x: 30, y: 20, width: 600, height: 200), CGPoint(x: 30, y: 20)),
+      // Narrower than the row.
+      (CGRect(x: 790, y: 20, width: 190, height: 200), CGPoint(x: 700, y: 20)),
+    ] {
+      let frame = PanePopupRow.frame(from: popup, in: visible)
+      #expect(frame == CGRect(origin: row, size: CGSize(width: 280, height: 29)))
+      #expect(PanePopupRow.openFrame(fromRow: frame, size: popup.size, in: visible) == popup)
+    }
 
     // A row dragged partly off the screen opens on it.
-    let outside = CGRect(x: 900, y: -10, width: 330, height: 29)
+    let size = CGSize(width: 330, height: 200)
+    let outside = CGRect(x: 900, y: -10, width: 280, height: 29)
     #expect(
       PanePopupRow.openFrame(fromRow: outside, size: size, in: visible)
         == CGRect(x: 670, y: 0, width: 330, height: 200))
 
     // One taller than the screen keeps its header on it.
+    let low = CGRect(x: 650, y: 20, width: 280, height: 29)
     #expect(
       PanePopupRow.openFrame(fromRow: low, size: CGSize(width: 330, height: 900), in: visible).maxY
         == 800)

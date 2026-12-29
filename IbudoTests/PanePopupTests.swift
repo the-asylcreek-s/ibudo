@@ -19,6 +19,10 @@ final class PanePopupTests: XCTestCase {
 
   private var registry: TerminalRuntimeRegistry { runtime.terminalRuntimeRegistry }
 
+  private var popup: PanePopup {
+    get throws { try XCTUnwrap(runtime.panePopup.current) }
+  }
+
   override func setUp() async throws {
     let adapter = AttachmentFocusTerminalRuntimeAdapter()
     self.adapter = adapter
@@ -38,7 +42,7 @@ final class PanePopupTests: XCTestCase {
   }
 
   override func tearDown() async throws {
-    runtime.panePopup.putBack()
+    for popup in runtime.panePopup.popups { popup.putBack() }
     AppShellRouteContextProvider.focusTransitionCoordinator = nil
   }
 
@@ -66,7 +70,7 @@ final class PanePopupTests: XCTestCase {
     XCTAssertTrue(terminal.window === mainWindow)
 
     guard case .succeeded = dispatch("popup.open") else { return XCTFail("Open in Popup failed") }
-    let panel = runtime.panePopup.panel
+    let panel = try popup.panel
     try await waitUntil { terminal.window === panel }
 
     XCTAssertTrue(registry.hostView(for: pane) === terminal)
@@ -79,7 +83,7 @@ final class PanePopupTests: XCTestCase {
     guard case .succeeded = dispatch("popup.put_back") else { return XCTFail("Put Back failed") }
     mountSlot()
 
-    XCTAssertNil(registry.popup.paneID)
+    XCTAssertEqual(registry.popup.paneIDs, [])
     XCTAssertFalse(panel.isVisible)
     XCTAssertTrue(terminal.window === mainWindow)
     try await waitUntil { mainWindow.firstResponder === terminal }
@@ -91,8 +95,8 @@ final class PanePopupTests: XCTestCase {
   func testMinimisingKeepsTheTerminalsViewAndSizeAndThePopupsFrame() async throws {
     let terminal = registry.hostView(for: pane)
     guard case .succeeded = dispatch("popup.open") else { return XCTFail("Open in Popup failed") }
-    let panel = runtime.panePopup.panel
-    let row = runtime.panePopup.row
+    let panel = try popup.panel
+    let row = try popup.row
     try await waitUntil { terminal.window === panel }
     let size = terminal.frame.size
     let open = panel.frame
@@ -100,12 +104,17 @@ final class PanePopupTests: XCTestCase {
     guard case .succeeded = dispatch("popup.minimise") else { return XCTFail("Minimise failed") }
 
     XCTAssertTrue(row.isVisible)
-    XCTAssertEqual(row.frame.size, NSSize(width: open.width, height: 29))
+    XCTAssertEqual(row.frame.size, NSSize(width: 280, height: 29))
     XCTAssertFalse(row.canBecomeKey)
     XCTAssertFalse(panel.isVisible)
+    // From the pane header's menu.
+    runtime.panePopup.open(pane)
+    XCTAssertTrue(panel.isVisible)
+    XCTAssertEqual(runtime.panePopup.popups.count, 1)
+    guard case .succeeded = dispatch("popup.minimise") else { return XCTFail("Minimise failed") }
     // The frame saved for the next popup.
     XCTAssertEqual(panel.frame, open)
-    XCTAssertEqual(registry.popup.paneID, pane)
+    XCTAssertEqual(registry.popup.paneIDs, [pane])
     XCTAssertTrue(terminal.window === panel)
     XCTAssertEqual(terminal.frame.size, size)
     XCTAssertEqual(adapter.renderingVisible[pane], false)
@@ -144,13 +153,46 @@ final class PanePopupTests: XCTestCase {
     }
   }
 
+  func testCommandsActOnThePopupUsedLast() throws {
+    let tabs = runtime.selectedWorkspaceTabStore
+    let tabID = try XCTUnwrap(tabs.selectedTab?.id)
+    for paneID in ["second", "third"] as [PaneContentID] {
+      _ = tabs.createLocalTerminalPane(in: tabID, paneID: paneID)
+    }
+    let controller = runtime.panePopup
+    for paneID in [pane!, "second", "third"] { controller.open(paneID) }
+    let (first, second, third) = (
+      controller.popups[0], controller.popups[1], controller.popups[2]
+    )
+
+    XCTAssertEqual(registry.popup.paneIDs, [pane, "second", "third"])
+    for (popup, last) in [(second, first), (third, second)] {
+      XCTAssertEqual(popup.panel.frame.size, last.panel.frame.size)
+      XCTAssertEqual(abs(popup.panel.frame.minX - last.panel.frame.minX), 36)
+      XCTAssertEqual(abs(popup.panel.frame.minY - last.panel.frame.minY), 36)
+    }
+
+    first.panel.becomeKey()
+    guard case .succeeded = dispatch("popup.minimise") else { return XCTFail("Minimise failed") }
+    XCTAssertTrue(first.isMinimised)
+    XCTAssertFalse(second.isMinimised || third.isMinimised)
+
+    guard case .succeeded = dispatch("popup.put_back") else { return XCTFail("Put Back failed") }
+    XCTAssertEqual(registry.popup.paneIDs, ["second", "third"])
+
+    // The slot of a pane in a popup puts back that one.
+    registry.popup.putBack?("second")
+    XCTAssertEqual(registry.popup.paneIDs, ["third"])
+    XCTAssertTrue(controller.current === third)
+  }
+
   func testFinishedPaneInAKeyPopupIsAcknowledgedWhileTheAppIsInactive() async throws {
     let fixture = try await ProgramStatusFixture(isActive: false)
     defer { fixture.stop() }
     let registry = fixture.runtime.terminalRuntimeRegistry
     let popup = KeyWindow()
     popup.contentView = registry.hostView(for: fixture.pane)
-    registry.popup.paneID = fixture.pane
+    registry.popup.paneIDs = [fixture.pane]
 
     fixture.finish(at: 100)
     try await fixture.waitForAcknowledgements(1)
@@ -162,14 +204,15 @@ final class PanePopupTests: XCTestCase {
   func testClosingThePaneClosesThePopup() async throws {
     let tabID = try XCTUnwrap(runtime.selectedWorkspaceTabStore.selectedTab?.id)
     runtime.panePopup.open(pane)
+    let panel = try popup.panel
 
     _ = runtime.selectedWorkspaceTabStore.closePaneContent(
       pane, in: tabID, allowingLastPane: true, now: Date())
     runtime.layoutChanges.fire()
 
-    try await waitUntil { self.runtime.panePopup.paneID == nil }
-    XCTAssertNil(registry.popup.paneID)
-    XCTAssertFalse(runtime.panePopup.panel.isVisible)
+    try await waitUntil { runtime.panePopup.popups.isEmpty }
+    XCTAssertEqual(registry.popup.paneIDs, [])
+    XCTAssertFalse(panel.isVisible)
   }
 
   func testThePopupRedrawsForItsPaneInAWorkspaceThatIsNotOnScreen() throws {
@@ -179,7 +222,7 @@ final class PanePopupTests: XCTestCase {
     runtime.refreshActionContextProjection()
     XCTAssertFalse(runtime.selectedWorkspaceTabStore === tabs)
 
-    let popup = runtime.panePopup
+    let popup = try popup
     var redrawn = false
     withObservationTracking {
       _ = popup.pane
@@ -196,7 +239,7 @@ final class PanePopupTests: XCTestCase {
     let popup = KeyWindow()
     popup.contentView = registry.hostView(for: pane)
     registry.popup.show = { _ in }
-    registry.popup.paneID = pane
+    registry.popup.paneIDs = [pane]
 
     XCTAssertEqual(registry.popupFocusGuard?(), true)
     XCTAssertFalse(runtime.terminalLinkFocusGuard(in: "hidden-tab")())
@@ -207,7 +250,7 @@ final class PanePopupTests: XCTestCase {
     let event = try XCTUnwrap(
       NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
-        windowNumber: runtime.panePopup.panel.windowNumber, context: nil, characters: "w",
+        windowNumber: try popup.panel.windowNumber, context: nil, characters: "w",
         charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
 
     let context = AppShellRouteContextProvider.freshRouteContext(for: event)

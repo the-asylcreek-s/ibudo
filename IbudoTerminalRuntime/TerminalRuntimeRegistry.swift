@@ -396,8 +396,8 @@ public final class TerminalRuntimeRegistry {
     intendedWindowID: String? = nil,
     recordsLifecycleDiagnostics: Bool = true
   ) -> Bool {
-    // The popup owns this pane's keyboard, so selecting its slot only takes it from the main window.
-    if paneContentID == popup.paneID {
+    // Its popup owns this pane's keyboard, so selecting its slot only takes it from the main window.
+    if popup.paneIDs.contains(paneContentID) {
       pendingFocusIntent = nil
       blurFocusedPaneContent(replacingWith: paneContentID)
       mainWindow?.makeFirstResponder(nil)
@@ -514,12 +514,12 @@ public final class TerminalRuntimeRegistry {
   }
 
   public func popupHasKeyboard(_ paneContentID: PaneContentID) -> Bool {
-    popup.paneID == paneContentID && ownWindowHasKeyboard(paneContentID)
+    popup.paneIDs.contains(paneContentID) && ownWindowHasKeyboard(paneContentID)
   }
 
-  /// Whether the pane is the popup's or the floating one.
+  /// Whether the pane is in a popup or the floating one.
   public func hasOwnWindow(_ paneContentID: PaneContentID) -> Bool {
-    popup.paneID == paneContentID || floatingPaneID == paneContentID
+    popup.paneIDs.contains(paneContentID) || floatingPaneID == paneContentID
   }
 
   public func ownWindowHasKeyboard(_ paneContentID: PaneContentID) -> Bool {
@@ -527,16 +527,17 @@ public final class TerminalRuntimeRegistry {
       && hostViews[paneContentID]?.window?.isKeyWindow == true
   }
 
-  /// Set while the popup has the keyboard: what the user opens from there is shown in the app.
+  private var keyPopupPaneID: PaneContentID? { popup.paneIDs.first(where: popupHasKeyboard) }
+
+  /// Set while a popup has the keyboard: what the user opens from there is shown in the app.
   public var showFromPopup: (@MainActor (PaneContentID) -> Void)? {
-    guard let paneID = popup.paneID, popupHasKeyboard(paneID) else { return nil }
-    return popup.show
+    keyPopupPaneID == nil ? nil : popup.show
   }
 
-  /// A link clicked in the popup is followed for as long as the popup keeps the keyboard.
+  /// A link clicked in a popup is followed for as long as that popup keeps the keyboard.
   public var popupFocusGuard: (@MainActor () -> Bool)? {
-    guard showFromPopup != nil else { return nil }
-    return { [weak self] in self?.showFromPopup != nil }
+    guard let paneID = keyPopupPaneID else { return nil }
+    return { [weak self] in self?.popupHasKeyboard(paneID) == true }
   }
 
   public func cancelPendingFocus() {
