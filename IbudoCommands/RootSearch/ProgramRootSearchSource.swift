@@ -5,6 +5,7 @@ public struct ProgramRootSearchSource: Sendable {
   private let programs: [TerminalProgram]
   private let editRefusal: ActionUnavailable?
   private let availability: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability
+  private let shortcut: @Sendable (ActionRequest) -> ShortcutDisplay?
 
   /// `availability` decides the places a program can open in right now.
   public init(
@@ -12,11 +13,13 @@ public struct ProgramRootSearchSource: Sendable {
     availability:
       @escaping @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability = {
         _, _ in .available
-      }
+      },
+    shortcut: @escaping @Sendable (ActionRequest) -> ShortcutDisplay? = { _ in nil }
   ) {
     self.programs = programs
     self.editRefusal = editRefusal
     self.availability = availability
+    self.shortcut = shortcut
   }
 
   public func rows(context: RootSearchContext) -> [RootSearchRow] {
@@ -37,15 +40,13 @@ public struct ProgramRootSearchSource: Sendable {
         category: "Programs",
         typeLabel: RootSearchResultKind.program.typeLabel,
         actionID: nil,
+        shortcut: shortcut(
+          ActionRequest(id: "program.open", payload: ["program": .string(program.id)])),
         primaryAction: open("Open"),
-        secondaryActions: [
-          open("New Pane", in: .pane),
-          open("Split Right", in: .splitRight),
-          open("Split Down", in: .splitDown),
-          open("New Tab", in: .tab),
+        secondaryActions: TerminalProgram.Place.allCases.map { open($0.title, in: $0) } + [
           RootSearchAction(
             title: "Edit…", actionID: "program.edit", payload: ["program": .string(program.id)],
-            refusal: editRefusal),
+            refusal: editRefusal)
         ]
       )
     }

@@ -62,7 +62,7 @@ struct ForwardedPaletteOwner: CommandPaletteOwner {
       programs: graph.ownerPrograms,
       editRefusal: ActionUnavailable(
         reason: "Programs are edited on that Mac.", diagnosticCode: "remote_workspace_unsupported"),
-      availability: availability
+      availability: availability, shortcut: actionSource.shortcut
     ).rows(context: context)
   }
 

@@ -51,8 +51,10 @@ struct LocalPaletteOwner: CommandPaletteOwner {
   }
 
   func programRows(context: RootSearchContext) -> [RootSearchRow] {
-    ProgramRootSearchSource(programs: inputs.programsProvider(), availability: availability)
-      .rows(context: context)
+    ProgramRootSearchSource(
+      programs: inputs.programsProvider(), availability: availability,
+      shortcut: builder.actionSource.shortcut
+    ).rows(context: context)
   }
 
   func profileRows(context: RootSearchContext) -> [RootSearchRow] {

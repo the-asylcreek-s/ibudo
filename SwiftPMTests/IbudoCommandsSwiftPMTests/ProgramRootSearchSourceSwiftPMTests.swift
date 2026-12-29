@@ -14,6 +14,20 @@ struct ProgramRootSearchSourceSwiftPMTests {
   }
 
   @Test
+  func theRowShowsTheKeysThatOpenTheProgramAsItIsSetUp() {
+    let keys = ShortcutDisplay(trigger: .shortcut(Shortcut("cmd-l")), leader: nil)
+    let rows = ProgramRootSearchSource(
+      programs: [TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit")],
+      shortcut: { request in
+        request == ActionRequest(id: "program.open", payload: ["program": .string("lazygit")])
+          ? keys : nil
+      }
+    ).rows(context: .empty)
+
+    #expect(rows.map(\.shortcut) == [keys])
+  }
+
+  @Test
   func editRefusalLeavesOpeningAvailable() throws {
     let row = try #require(
       ProgramRootSearchSource(

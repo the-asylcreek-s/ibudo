@@ -636,7 +636,12 @@ struct IbudoApp: App {
             !usesLocalPanels && displayedGraph?.showsContent(for: "ssh.connect_profile") == false
               ? ["ssh.connect_profile"] : []),
           workspaceActivityController: displayedPanels?.activity,
-          leaderKey: { runtime?.commandRoutingRuntime.leaderKeyPresentation(in: $0) },
+          leaderKey: {
+            runtime?.commandRoutingRuntime.leaderKeyPresentation(
+              in: $0,
+              programs: displayedGraph?.ownerPrograms
+                ?? runtime?.settingsConfiguration?.current.config.terminal.programs ?? [])
+          },
           composerProjection: composerProjection,
           updateComposerDraft: updateComposerDraft,
           removeComposerSourceComment: { tabID, commentID in

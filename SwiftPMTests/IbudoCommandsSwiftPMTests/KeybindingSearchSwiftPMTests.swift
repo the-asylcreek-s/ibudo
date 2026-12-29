@@ -50,6 +50,21 @@ struct KeybindingSearchSwiftPMTests {
   }
 
   @Test
+  func aProgramIsFoundByItsCommand() throws {
+    let registry = try ActionRegistry.builtIns()
+    let keymap = IbudoKeymap(bindingEntries: [])
+    let edits = KeybindingEdits(
+      list: KeybindingList(
+        keymap: keymap, registry: registry,
+        programs: [TerminalProgram(id: "dev", name: "Server", command: "pnpm start")]),
+      keymap: keymap, defaults: keymap, registry: registry, leader: Shortcut("ctrl-."))
+
+    let found = edits.sections(filter: .all, search: "pnpm").flatMap(\.actions).flatMap(\.rows)
+
+    #expect(found.map(\.title) == ["Open Server"])
+  }
+
+  @Test
   func theFiltersNarrowTheActions() throws {
     let extra = Self.entry("cmd-e", "workspace.create")
     let edits = try edits(

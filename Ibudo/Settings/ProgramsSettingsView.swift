@@ -1,5 +1,6 @@
 import Foundation
 import IbudoAppShell
+import IbudoCommands
 import IbudoCore
 import IbudoStorage
 import Observation
@@ -177,6 +178,8 @@ final class ProgramDraft {
 struct ProgramsSettingsView: View {
   let configuration: AppConfigurationOwner
   let navigation: SettingsNavigationModel
+  /// Without it no keys show and none can be set.
+  let editor: KeybindingsEditor?
 
   private struct Row: Identifiable {
     let id: String
@@ -203,16 +206,19 @@ struct ProgramsSettingsView: View {
   }
 
   var body: some View {
+    let edits = editor?.edits
     Section {
       ForEach(rows) { row in
         if let draft = row.draft {
           ProgramEditorRow(
-            draft: draft, done: { navigation.closeProgram() },
-            remove: { navigation.removeProgram() }
+            draft: draft, editor: editor,
+            keyRows: draft.saved.flatMap { edits?.rows(opening: $0.id) } ?? [],
+            done: { navigation.closeProgram() }, remove: { navigation.removeProgram() }
           )
           .id(ObjectIdentifier(draft))
         } else {
-          programRow(row.program)
+          let first = edits?.rows(opening: row.program.id).first
+          programRow(row.program, keys: first?.display(leader: editor?.configuredLeader))
         }
       }
       Button {
@@ -234,19 +240,27 @@ struct ProgramsSettingsView: View {
     }
   }
 
-  private func programRow(_ program: TerminalProgram) -> some View {
+  private func programRow(_ program: TerminalProgram, keys: ShortcutDisplay?) -> some View {
     Button {
       navigation.openProgram(program, configuration: configuration)
     } label: {
-      LabeledContent {
-        Text(program.openIn.title).foregroundStyle(IbudoTheme.secondaryText)
-      } label: {
+      HStack(spacing: IbudoTheme.scaled(6)) {
         VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
-          Text(program.name)
+          Text(program.name).lineLimit(1)
           SettingsHelpText(
             [program.command, program.folder].compactMap { $0 }.joined(separator: " · ")
           )
           .lineLimit(1).truncationMode(.middle)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // With keys beside it, the place has a column of its own, so places line up between rows.
+        Text(program.openIn.title).foregroundStyle(IbudoTheme.secondaryText).lineLimit(1)
+          .frame(width: editor == nil ? nil : IbudoTheme.scaled(92), alignment: .leading)
+        if editor != nil {
+          HStack(spacing: 0) {
+            if let keys { CommandPaletteShortcutKeys(display: keys) }
+          }
+          .frame(width: IbudoTheme.scaled(122), alignment: .trailing)
         }
       }
       .contentShape(Rectangle())
@@ -259,9 +273,13 @@ struct ProgramsSettingsView: View {
 
 private struct ProgramEditorRow: View {
   let draft: ProgramDraft
+  let editor: KeybindingsEditor?
+  /// The keybindings rows that open this program. A new one has none until it is saved.
+  let keyRows: [KeybindingRow]
   let done: () -> Void
   let remove: () -> Void
   @FocusState private var focused: Field?
+  @FocusState private var focusedKeys: String?
   @State private var removeIsHovered = false
 
   private enum Field { case name, command, folder }
@@ -296,6 +314,11 @@ private struct ProgramEditorRow: View {
       if new != nil { draft.beginEditing() }
     }
     .onExitCommand { draft.revert() }
+    .onChange(of: editor?.focusRequest) { _, id in
+      guard let id else { return }
+      focusedKeys = id
+      editor?.focusRequest = nil
+    }
   }
 
   private var folderIsRefused: Bool {
@@ -371,12 +394,90 @@ private struct ProgramEditorRow: View {
         }
         .fixedSize()
       }
+      if let editor { keysRow(editor) }
       if draft.isIncomplete {
         GridRow {
           Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
           SettingsHelpText("It is saved once it has a name and a command.")
         }
       }
+    }
+  }
+
+  private func keysRow(_ editor: KeybindingsEditor) -> some View {
+    let bound = keyRows.filter { $0.entry != nil }
+    let note = editor.note.flatMap { note in
+      keyRows.contains { $0.id == note.rowID } ? note : nil
+    }
+    return GridRow {
+      Text("Keys").fixedSize()
+      VStack(alignment: .leading, spacing: IbudoTheme.scaled(8)) {
+        // One under another: side by side they read as one long leader sequence.
+        VStack(alignment: .leading, spacing: 0) {
+          Group {
+            if bound.isEmpty {
+              keysButton(keyRows.first, editor: editor)
+            } else {
+              ForEach(bound) { keysButton($0, editor: editor) }
+            }
+          }
+          // As tall as the recorder, so the form does not move when it opens.
+          .frame(minHeight: IbudoTheme.scaled(24))
+        }
+        if let openID = editor.openID, keyRows.contains(where: { $0.id == openID }),
+          let open = editor.open
+        {
+          KeybindingStrip(editor: editor, open: open, removeTitle: "Remove keys")
+        } else if let note {
+          KeybindingNoteLine(note: note) { editor.undo() }
+        }
+      }
+    }
+  }
+
+  /// The keys of one of the program's rows, or Add keys for a program without any.
+  @ViewBuilder private func keysButton(_ row: KeybindingRow?, editor: KeybindingsEditor)
+    -> some View
+  {
+    let open = row?.id == editor.openID ? editor.open : nil
+    let leader = editor.configuredLeader
+    let display = row?.display(leader: leader)
+    let identifier = display == nil ? "programs.keys" : "programs.keys.\(row?.id ?? "")"
+    let label =
+      open != nil
+      ? "Stop recording keys for \(title)"
+      : display.map { "Change keys for \(title), now \($0.spokenText)" } ?? "Add keys for \(title)"
+    Group {
+      if open == nil && display == nil {
+        Button {
+          record(row, editor: editor)
+        } label: {
+          Text("Add keys").font(IbudoTheme.swiftUIFont(size: 12))
+        }
+      } else {
+        Button {
+          record(row, editor: editor)
+        } label: {
+          if let open {
+            KeybindingKeysBox(open: open, leader: leader)
+          } else if let display {
+            CommandPaletteShortcutKeys(display: display).contentShape(Rectangle())
+          }
+        }
+        .buttonStyle(.plain)
+      }
+    }
+    .focused($focusedKeys, equals: row?.id ?? "")
+    .disabled(draft.isIncomplete || editor.isBroken)
+    .accessibilityLabel(label)
+    .accessibilityIdentifier(identifier)
+  }
+
+  /// A new program has no row until it is saved, and a name being typed is saved first.
+  private func record(_ row: KeybindingRow?, editor: KeybindingsEditor) {
+    editor.record {
+      guard await draft.commit().value, let id = draft.saved?.id else { return nil }
+      return row?.id ?? editor.edits?.rows(opening: id).first?.id
     }
   }
 
@@ -412,16 +513,5 @@ extension TerminalProgram {
   fileprivate var folderText: String {
     get { folder ?? "" }
     set { folder = newValue.isEmpty ? nil : newValue }
-  }
-}
-
-extension TerminalProgram.Place {
-  fileprivate var title: String {
-    switch self {
-    case .pane: "New Pane"
-    case .splitRight: "Split Right"
-    case .splitDown: "Split Down"
-    case .tab: "New Tab"
-    }
   }
 }

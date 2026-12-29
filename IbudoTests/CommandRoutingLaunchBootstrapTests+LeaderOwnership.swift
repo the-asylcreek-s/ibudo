@@ -98,6 +98,37 @@ extension CommandRoutingLaunchBootstrapTests {
     }
   }
 
+  func testLeaderHintsNameTheProgramsUnderOnePrefix() throws {
+    func open(_ key: String, _ program: String) -> KeymapBindingEntry {
+      .leader(LeaderKeymapBinding(
+        context: .workspace, sequence: LeaderSequence(keys: ["o", key]),
+        value: .action("program.open", payload: ["program": .string(program)])))
+    }
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindingEntries: [open("c", "codex"), open("l", "lazygit")])),
+      registry: try ActionRegistry.builtIns())
+    let context = ShortcutRouteContext(
+      activeContexts: [.workspaceTab, .workspace],
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1"))
+    for (keys, isTextInput) in [("ctrl-,", false), ("o", true)] {
+      _ = runtime.leaderRoutingState.route(
+        router: runtime.router,
+        event: ShortcutKeyEvent(shortcut: Shortcut(keys), isTextInput: isTextInput),
+        context: context)
+    }
+    runtime.leaderRoutingState.showHints()
+
+    let presentation = runtime.leaderKeyPresentation(
+      in: "window-1",
+      programs: [
+        TerminalProgram(id: "codex", name: "Codex", command: "codex"),
+        TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit"),
+      ])
+
+    XCTAssertEqual(presentation?.hints.map(\.title), ["Open Codex", "Open Lazygit"])
+  }
+
   private func leaderPresentationRuntime() throws -> CommandRoutingRuntime {
     let actionID = ActionID("pane.focus_right")
     let keymap = IbudoKeymap(bindingEntries: [

@@ -6,6 +6,15 @@ public struct TerminalProgram: Codable, Equatable, Identifiable, Sendable {
     case splitRight = "split_right"
     case splitDown = "split_down"
     case tab
+
+    public var title: String {
+      switch self {
+      case .pane: "New Pane"
+      case .splitRight: "Split Right"
+      case .splitDown: "Split Down"
+      case .tab: "New Tab"
+      }
+    }
   }
 
   public let id: String

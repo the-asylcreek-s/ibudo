@@ -69,7 +69,8 @@ final class KeybindingsEditor {
     let leader = routing.shortcutMap.configuredLeader?.shortcut
     guard let keymap = routing.shortcutState.keymap else { return nil }
     let list = KeybindingList(
-      keymap: keymap, registry: routing.registry, diagnostics: routing.diagnostics,
+      keymap: keymap, registry: routing.registry,
+      programs: configuration.current.config.terminal.programs, diagnostics: routing.diagnostics,
       conflicts: routing.conflictDiagnostics)
     return KeybindingEdits(
       list: list, keymap: keymap, defaults: .defaults, registry: routing.registry,
@@ -82,6 +83,8 @@ final class KeybindingsEditor {
   }
 
   var leaderKey: Shortcut { configuration.current.config.keymap.leader }
+  /// The leader the running keymap has, which keys are drawn with.
+  var configuredLeader: ConfiguredLeaderShortcut? { routing?.shortcutMap.configuredLeader }
   var isBroken: Bool { configuration.isNotLoaded(.keymap) }
 
   // MARK: - Rows
@@ -92,6 +95,15 @@ final class KeybindingsEditor {
     let current = open.flatMap { $0.id == rowID ? $0 : nil }
     if let current, !current.editsSentKey { return cancel(restoringFocus: true) }
     show(recording(.row(row), place: current?.place ?? row.context ?? row.defaultPlace))
+  }
+
+  /// Records keys for the row that `find` returns, unless the page was left in the meantime.
+  func record(after find: @escaping @MainActor () async -> String?) {
+    let closes = closes
+    Task {
+      guard let rowID = await find(), self.closes == closes else { return }
+      record(rowID)
+    }
   }
 
   /// The key a row sends. It closes the row when the row is recording that key.
