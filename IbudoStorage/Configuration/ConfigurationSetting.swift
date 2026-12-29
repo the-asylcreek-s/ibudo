@@ -2,13 +2,11 @@ import Foundation
 import IbudoCore
 
 public enum ConfigurationSettingCategory: String, CaseIterable, Sendable {
+  case general = "General"
   case appearance = "Appearance"
   case terminal = "Terminal"
-  case browser = "Browser"
   case filesAndGit = "Files & Git"
-  case notifications = "Notifications"
   case keybindings = "Keybindings"
-  case startupAndStorage = "Startup & Storage"
 }
 
 public enum ConfigurationSettingApplyTiming: Sendable {
@@ -94,13 +92,13 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .shellIntegration, .lastPaneExit,
       .newPanePosition, .newTabPosition, .paneResizeStep, .nvimDiscovery, .tmuxDiscovery:
       .terminal
-    case .searchEngine, .pullRequestDestination, .terminalLinkDestination: .browser
     case .showDotfiles, .showNoise, .noise, .previewWrapLines, .previewMarkdown, .showAuthorPhotos:
       .filesAndGit
-    case .notificationsEnabled, .notificationSound, .dockBadge: .notifications
     case .leader, .leaderTimeout, .paletteNumberHintDelay: .keybindings
-    case .restoreOnStartup, .githubCacheTTL, .runtimeLogRetention, .downloadsDirectory:
-      .startupAndStorage
+    case .restoreOnStartup, .notificationsEnabled, .notificationSound, .dockBadge, .searchEngine,
+      .pullRequestDestination, .terminalLinkDestination, .downloadsDirectory, .githubCacheTTL,
+      .runtimeLogRetention:
+      .general
     }
   }
 
@@ -132,11 +130,11 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .searchEngine: "Default search engine"
     case .pullRequestDestination: "Open pull requests in"
     case .leader: "Leader key"
-    case .leaderTimeout: "Leader hint delay (milliseconds)"
-    case .paletteNumberHintDelay: "Palette number hint delay (milliseconds)"
+    case .leaderTimeout: "Leader hint delay"
+    case .paletteNumberHintDelay: "Palette number hint delay"
     case .restoreOnStartup: "Restore on startup"
-    case .githubCacheTTL: "GitHub cache lifetime (minutes)"
-    case .runtimeLogRetention: "Runtime log retention (days)"
+    case .githubCacheTTL: "Keep GitHub results for"
+    case .runtimeLogRetention: "Keep runtime logs for"
     case .downloadsDirectory: "Downloads folder"
     case .sidebarWidth: "Sidebar width"
     case .showDotfiles: "Show dotfiles"
@@ -151,6 +149,36 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .dockBadge: "Count on the Dock icon"
     case .nvimDiscovery: "Detect Neovim"
     case .tmuxDiscovery: "Detect tmux"
+    }
+  }
+
+  /// The number one arrow key press away: the next multiple of the setting's step, within its
+  /// limits. Nil for a setting whose field takes no arrow keys.
+  public func stepped(_ value: Int, up: Bool) -> Int? {
+    let range: ClosedRange<Int>
+    let step: Int
+    switch self {
+    case .leaderTimeout: (range, step) = (IbudoConfig.leaderTimeoutRange, 50)
+    case .paletteNumberHintDelay: (range, step) = (IbudoConfig.paletteNumberHintDelayRange, 50)
+    case .githubCacheTTL: (range, step) = (IbudoConfig.githubCacheTTLRange, 5)
+    case .runtimeLogRetention: (range, step) = (IbudoConfig.runtimeLogRetentionRange, 1)
+    case .sidebarWidth: (range, step) = (IbudoConfig.sidebarWidthRange, 10)
+    default: return nil
+    }
+    let start = min(max(value, range.lowerBound), range.upperBound)
+    let next = up ? (start / step + 1) * step : (start - 1) / step * step
+    return min(max(next, range.lowerBound), range.upperBound)
+  }
+
+  /// What the number counts, shown after it.
+  public func unit(for value: String) -> String? {
+    let isOne = value == "1"
+    return switch self {
+    case .leaderTimeout, .paletteNumberHintDelay: "ms"
+    case .githubCacheTTL: isOne ? "minute" : "minutes"
+    case .runtimeLogRetention: isOne ? "day" : "days"
+    case .sidebarWidth: isOne ? "point" : "points"
+    default: nil
     }
   }
 
@@ -192,13 +220,13 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .pullRequestDestination: "Choose the browser used to open GitHub pull requests."
     case .leader: "Starts a leader keybinding, which is this key and then one or two more."
     case .leaderTimeout:
-      "Pause after the leader before next-key hints appear. The sequence waits for a key or Esc."
+      "Milliseconds after the leader before next-key hints appear. The sequence waits for a key or Esc."
     case .paletteNumberHintDelay:
-      "How long to hold ⌘ in the command palette before row numbers appear. 0 shows them immediately."
+      "How many milliseconds to hold ⌘ in the command palette before row numbers appear. 0 shows them immediately."
     case .restoreOnStartup: "Choose whether the next launch restores the last session."
     case .githubCacheTTL:
-      "How long saved GitHub results count as fresh. The pull request list always reads again. Changes need a restart."
-    case .runtimeLogRetention: "How long runtime logs are retained. Changes apply on the next launch."
+      "How long the GitHub cache counts as fresh. The pull request list always reads again. Changes need a restart."
+    case .runtimeLogRetention: "Runtime log retention, in days. Changes apply on the next launch."
     case .downloadsDirectory:
       "Where downloads from remote file previews are saved."
     case .sidebarWidth:

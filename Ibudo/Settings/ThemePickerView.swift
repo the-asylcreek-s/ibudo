@@ -36,8 +36,8 @@ private struct ThemeListScroll: ViewModifier {
   }
 }
 
-/// One Form row: the current theme, the scopes and search, then a list up to a capped height. The
-/// list is lazy because Ghostty ships about 900 themes, which a grouped Form would not defer.
+/// One row: the current theme, the scopes and search, then a list up to a capped height. The
+/// list is lazy because Ghostty ships about 900 themes, which the page would not defer.
 struct ThemePickerView: View {
   @Bindable var model: ThemePickerModel
   let configuration: AppConfigurationOwner
@@ -50,14 +50,13 @@ struct ThemePickerView: View {
     ScrollViewReader { proxy in
       VStack(alignment: .leading, spacing: IbudoTheme.scaled(8)) {
         if let current = model.currentRow { CurrentThemeBlock(row: current) }
-        IbudoSegmentedControl(
+        SettingsSegments(
           selection: model.tab,
           segments: [
             (.installed, title("Installed", .installed)), (.ghostty, title("Ghostty", .ghostty)),
             (.openVSX, "Open VSX"),
           ],
-          fontSize: 12, accessibilityLabel: "Theme source",
-          accessibilityIdentifier: "settings.theme.source"
+          label: "Theme source", identifier: "settings.theme.source"
         ) { model.tab = $0 }
         .frame(maxWidth: .infinity)
         search(proxy)
@@ -72,7 +71,6 @@ struct ThemePickerView: View {
         }
       }
     }
-    .padding(.vertical, IbudoTheme.scaledExtra(4))
     .task { await model.open() }
     .onChange(of: model.openCount) { reveals += 1 }
     .onChange(of: model.tab) { reveals += 1 }
@@ -92,17 +90,15 @@ struct ThemePickerView: View {
       case .openVSX: "Search Open VSX"
       }
     return HStack(spacing: IbudoTheme.scaled(8)) {
-      // A grouped Form shows a TextField's title as a row label and right-aligns its text.
       TextField(prompt, text: $model.query, prompt: Text(prompt))
-        .labelsHidden().multilineTextAlignment(.leading).textFieldStyle(.roundedBorder)
+        .labelsHidden().settingsField()
         .focused($isSearchFocused)
         .onKeyPress(.upArrow) { step(by: -1, proxy) }
         .onKeyPress(.downArrow) { step(by: 1, proxy) }
-      IbudoSegmentedControl(
+      SettingsSegments(
         selection: model.appearance,
         segments: [(nil, "All"), (.dark, "Dark"), (.light, "Light")],
-        fontSize: 12, accessibilityLabel: "Theme appearance",
-        accessibilityIdentifier: "settings.theme.appearance"
+        label: "Theme appearance", identifier: "settings.theme.appearance"
       ) { model.appearance = $0 }
       .fixedSize()
     }
@@ -157,17 +153,16 @@ private struct CurrentThemeBlock: View {
           Text(" ")
           Text(row.title).lineLimit(1).minimumScaleFactor(0.7)
         }
-        .font(IbudoTheme.swiftUIFont(size: 20, weight: .bold))
+        .font(IbudoTheme.swiftUIFont(size: 17, weight: .bold))
         .fixedSize(horizontal: false, vertical: true)
         Text((["Current theme"] + facts).joined(separator: " · "))
-          .font(IbudoTheme.swiftUIFont(size: 11)).opacity(0.65)
+          .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
           .lineLimit(1).truncationMode(.middle)
       }
       Spacer(minLength: IbudoTheme.scaled(8))
       ThemeDots(colors: paint.dots, size: 18)
     }
-    .padding(IbudoTheme.scaled(14))
-    .themePainted(paint)
+    .padding(.vertical, IbudoTheme.scaled(4))
     .accessibilityElement(children: .ignore)
     .accessibilityAddTraits(.isStaticText)
     .accessibilityLabel((["Current theme", row.title] + facts).joined(separator: ", "))

@@ -358,11 +358,12 @@ public struct IbudoConfigLoader {
     },
     "keymap.leader_timeout_ms": { value, config in
       config.keymap.leaderTimeoutMilliseconds = try int(
-        value, key: "keymap.leader_timeout_ms", range: 1...5000)
+        value, key: "keymap.leader_timeout_ms", range: IbudoConfig.leaderTimeoutRange)
     },
     "keymap.palette_number_hint_delay_ms": { value, config in
       config.keymap.paletteNumberHintDelayMilliseconds = try int(
-        value, key: "keymap.palette_number_hint_delay_ms", range: 0...5000)
+        value, key: "keymap.palette_number_hint_delay_ms",
+        range: IbudoConfig.paletteNumberHintDelayRange)
     },
     "session.restore_on_startup": { value, config in
       config.session.restoreOnStartup = try enumValue(
@@ -373,11 +374,12 @@ public struct IbudoConfigLoader {
     },
     "storage.github_cache_ttl_minutes": { value, config in
       config.storage.githubCacheTTLMinutes = try int(
-        value, key: "storage.github_cache_ttl_minutes", range: 0...1440)
+        value, key: "storage.github_cache_ttl_minutes", range: IbudoConfig.githubCacheTTLRange)
     },
     "storage.runtime_log_retention_days": { value, config in
       config.storage.runtimeLogRetentionDays = try int(
-        value, key: "storage.runtime_log_retention_days", range: 0...365)
+        value, key: "storage.runtime_log_retention_days",
+        range: IbudoConfig.runtimeLogRetentionRange)
     },
     "downloads.directory": { value, config in
       config.downloads.directory = try nonEmptyString(value, key: "downloads.directory")

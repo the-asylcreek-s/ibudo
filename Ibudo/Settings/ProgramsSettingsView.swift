@@ -228,7 +228,6 @@ struct ProgramsSettingsView: View {
           .foregroundStyle(IbudoTheme.accent)
           .frame(maxWidth: .infinity, alignment: .leading)
           .contentShape(Rectangle())
-          .padding(.vertical, IbudoTheme.scaledExtra(4))
       }
       .buttonStyle(.plain)
       .accessibilityIdentifier("programs.add")
@@ -264,7 +263,6 @@ struct ProgramsSettingsView: View {
         }
       }
       .contentShape(Rectangle())
-      .padding(.vertical, IbudoTheme.scaledExtra(4))
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier("programs.row.\(program.id)")
@@ -307,7 +305,6 @@ private struct ProgramEditorRow: View {
       buttons
     }
     .font(IbudoTheme.swiftUIFont(size: 12))
-    .padding(.vertical, IbudoTheme.scaledExtra(4))
     .onAppear { if draft.isNew, draft.saved == nil { focused = .name } }
     .onChange(of: focused) { old, new in
       if old != nil { draft.commit() }
@@ -364,11 +361,10 @@ private struct ProgramEditorRow: View {
         refusal: folderIsRefused ? draft.error : nil)
       GridRow {
         Text("Opens in").fixedSize()
-        IbudoPopUpButton(
+        SettingsPopUp(
           selection: draft.program.openIn.rawValue,
           options: TerminalProgram.Place.allCases.map { .option($0.rawValue, title: $0.title) },
-          sizesToSelection: true, accessibilityLabel: "Opens in",
-          accessibilityIdentifier: "programs.openIn"
+          label: "Opens in", identifier: "programs.openIn"
         ) { value in
           guard let place = TerminalProgram.Place(rawValue: value) else { return }
           draft.edit { $0.openIn = place }
@@ -379,13 +375,12 @@ private struct ProgramEditorRow: View {
       GridRow {
         Text("On quit").fixedSize()
         HStack(alignment: .firstTextBaseline, spacing: IbudoTheme.scaled(10)) {
-          IbudoPopUpButton(
+          SettingsPopUp(
             selection: draft.program.closeOnQuit,
             options: [
               .option(true, title: "Close the Pane"), .option(false, title: "Keep the Pane"),
             ],
-            sizesToSelection: true, accessibilityLabel: "On quit",
-            accessibilityIdentifier: "programs.closeOnQuit"
+            label: "On quit", identifier: "programs.closeOnQuit"
           ) { value in
             draft.edit { $0.closeOnQuit = value }
             draft.commit()
@@ -495,7 +490,7 @@ private struct ProgramEditorRow: View {
             set: { text in draft.edit { $0[keyPath: value] = text } }),
           prompt: Text(placeholder)
         )
-        .labelsHidden().textFieldStyle(.roundedBorder)
+        .labelsHidden().settingsField()
         .frame(width: IbudoTheme.scaled(300))
         .focused($focused, equals: field)
         .onSubmit { draft.commit() }

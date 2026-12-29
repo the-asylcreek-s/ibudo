@@ -821,7 +821,7 @@ extension NSWindow {
   }
 
   /// Applies the system "double-click a window's title bar" setting.
-  fileprivate func performTitlebarDoubleClickAction() {
+  public func performTitlebarDoubleClickAction() {
     let action =
       UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?[
         "AppleActionOnDoubleClick"] as? String

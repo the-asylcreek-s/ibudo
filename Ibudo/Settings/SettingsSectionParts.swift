@@ -2,8 +2,6 @@ import IbudoAppShell
 import IbudoStorage
 import SwiftUI
 
-/// The settings form sets one font and colour for every row, which also replaces the native header
-/// and footer styles. These set them again, so a header outranks its rows and a footer does not.
 struct SettingsSectionHeader: View {
   let title: String
   /// Marks a section that lists problems.
@@ -17,11 +15,9 @@ struct SettingsSectionHeader: View {
   var body: some View {
     HStack(spacing: IbudoTheme.scaled(5)) {
       if warns { SettingsProblemIcon(color: IbudoTheme.warning) }
-      // Set apart by weight, not size: section titles stay at the chosen interface size.
-      Text(title).font(IbudoTheme.swiftUIFont(size: 13, weight: .bold))
-        .foregroundStyle(IbudoTheme.foreground)
+      Text(title).font(IbudoTheme.swiftUIFont(size: 13, weight: .semibold))
+        .foregroundStyle(IbudoTheme.foreground.opacity(0.80)).accessibilityAddTraits(.isHeader)
     }
-    .padding(.top, IbudoTheme.scaledExtra(6))
   }
 }
 
@@ -75,7 +71,7 @@ struct SettingsResetButton: View {
     Button(action: action) {
       Image(systemName: "arrow.uturn.backward")
         .font(IbudoTheme.iconFont(size: 10, weight: .medium))
-        .foregroundStyle(isHovered ? IbudoTheme.foreground : IbudoTheme.secondaryText)
+        .foregroundStyle(isHovered ? IbudoTheme.foreground : IbudoTheme.tertiaryText)
         .frame(width: IbudoTheme.scaled(16), height: IbudoTheme.scaled(16))
         .contentShape(Rectangle())
     }
@@ -87,23 +83,18 @@ struct SettingsResetButton: View {
   }
 }
 
-/// Sample text in the font a group of rows edits, boxed so it does not read as another setting.
+/// Sample text in the font the rows under it edit.
 struct SettingsFontPreview: View {
   let sample: String
   let font: Font
 
   var body: some View {
-    VStack(alignment: .leading, spacing: IbudoTheme.scaled(5)) {
-      Text("Preview").font(IbudoTheme.swiftUIFont(size: 10)).foregroundStyle(IbudoTheme.tertiaryText)
-      Text(sample).font(font).lineLimit(1)
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, IbudoTheme.scaled(10)).padding(.vertical, IbudoTheme.scaled(8))
-    .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 6))
-    .overlay {
-      RoundedRectangle(cornerRadius: 6).strokeBorder(IbudoTheme.foreground.opacity(0.15))
-    }
-    .padding(.vertical, IbudoTheme.scaled(4))
-    .accessibilityElement(children: .combine)
+    Text(sample).font(font).lineLimit(1).foregroundStyle(IbudoTheme.foreground)
+      .padding(.horizontal, IbudoTheme.scaled(12))
+      .frame(maxWidth: .infinity, minHeight: IbudoTheme.scaled(48), alignment: .leading)
+      .background(SettingsStyle.sampleFill, in: .rect(cornerRadius: 7))
+      .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(SettingsStyle.line) }
+      .padding(.vertical, IbudoTheme.scaled(4))
+      .accessibilityLabel("Preview, \(sample)")
   }
 }

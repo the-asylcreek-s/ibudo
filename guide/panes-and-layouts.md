@@ -35,7 +35,7 @@ A floating pane is a terminal in front of the window, for a quick job. Run **New
 
 **Dock** in its header moves it to a new pane, a split or a new tab. The program keeps running. A docked pane cannot float again. The keys that open a pane dock it in the same place: `⌘⇧T` for a new pane, `⌘D` and `⌘⇧D` for a split, `⌘T` for a new tab. You can also give each **Dock Floating Pane** action its own key in **Settings → Keybindings**.
 
-The window behind it blurs. Change that and the pane's shadow in **Settings → Appearance → Window**.
+The window behind it blurs. Change that and the pane's shadow in **Settings → Appearance → Panes**.
 
 ## Popup
 
@@ -85,7 +85,7 @@ Powered by `libghostty` and backed by ibùdó's background terminal server (`Ibu
 
 - **Working directory inheritance:** new terminal panes and tabs inherit the working directory of the focused local terminal pane. When opened from an SSH pane, they open a local terminal on the workspace's Mac (falling back to the tab's first terminal directory, or your home folder).
 - **Shell integration:** tracks your working directory and prompt state automatically in `zsh`, `bash`, and `fish`.
-- **Clickable links (`⌘`-click):** `⌘`-click a web URL to open it in your configured destination (**Settings → Browser → Open terminal links in**), a file path (including `file:line`) to open a File Preview at that line, or a folder path to reveal it in the Files sidebar.
+- **Clickable links (`⌘`-click):** `⌘`-click a web URL to open it in your configured destination (**Settings → General → Open terminal links in**), a file path (including `file:line`) to open a File Preview at that line, or a folder path to reveal it in the Files sidebar.
 - **Ghostty config:** optionally inherit terminal styling from your Ghostty config (**Settings → Terminal → Read Ghostty user config**).
 
 ### Managed SSH panes
@@ -96,10 +96,10 @@ Full terminal panes connected through saved SSH profiles with remote directory t
 
 An embedded WebKit browser pane for local dev servers, docs, and PR previews.
 
-- Open one via `⌘K` (**New Browser Pane in Current Slot**), the menu bar, or by `⌘`-clicking a terminal link when **Settings → Browser → Open terminal links in** is set to ibùdó's browser.
+- Open one via `⌘K` (**New Browser Pane in Current Slot**), the menu bar, or by `⌘`-clicking a terminal link when **Settings → General → Open terminal links in** is set to ibùdó's browser.
 - Keybindings while focused: `⌘L` focus address bar, `⌘[` back, `⌘]` forward, `⌘R` reload. You can also copy the URL or open the page in your default browser from `⌘K`.
 - **SSH port forwarding:** opening a `localhost` URL into a Browser pane from an SSH pane binds the pane to that host (shown with a host badge) and forwards extra `localhost` ports the page requests.
-- Search provider and pull request destination are configurable in **Settings → Browser**.
+- Search provider and pull request destination are configurable in **Settings → General → Links**.
 
 ### File Preview panes
 

@@ -76,9 +76,11 @@ struct ServersSettingsView: View {
         showsAddServer = true
       } label: {
         Label("Add Server…", systemImage: "plus")
-          .font(IbudoTheme.swiftUIFont(size: 13))
+          .foregroundStyle(IbudoTheme.accent)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
+      .buttonStyle(.plain)
     } header: {
       SettingsSectionHeader("Remote servers")
     }
@@ -223,16 +225,13 @@ private struct RemoteServerSettingsRow: View {
         Button(action: retry) {
           Text("Retry").font(IbudoTheme.swiftUIFont(size: 13))
         }
-        .buttonStyle(.bordered)
         .disabled(isPending)
       }
       Toggle(
         "Enable \(row.displayName)",
         isOn: Binding(get: { row.isEnabled }, set: setEnabled)
       )
-      .toggleStyle(.switch)
       .labelsHidden()
-      .controlSize(.small)
       .disabled(isPending)
       IbudoMenuButton(items: {
         var items: [IbudoMenuItem] = [
@@ -262,8 +261,8 @@ private struct RemoteServerSettingsRow: View {
 
   private var deviceTile: some View {
     serverDeviceTile(
-      reportedKind: row.deviceKind, color: color?.swiftUIColor ?? .gray,
-      glyph: color?.usesDarkText == true ? .black : .white)
+      reportedKind: row.deviceKind, color: color?.swiftUIColor,
+      glyph: color.map { $0.usesDarkText ? .black : .white })
   }
 
   private func showColorPicker() {
@@ -313,12 +312,14 @@ private struct RemoteServerSettingsRow: View {
   }
 }
 
-@MainActor private func serverDeviceTile(reportedKind: String?, color: Color = .gray, glyph: Color = .white) -> some View {
+@MainActor private func serverDeviceTile(
+  reportedKind: String?, color: Color? = nil, glyph: Color? = nil
+) -> some View {
   Image(systemName: ServerDeviceKind(reported: reportedKind).symbolName)
     .font(IbudoTheme.iconFont(size: 16, weight: .medium))
-    .foregroundStyle(glyph)
+    .foregroundStyle(glyph ?? IbudoTheme.primaryText)
     .frame(width: 32, height: 32)
-    .background(color, in: RoundedRectangle(cornerRadius: 7))
+    .background(color ?? SettingsStyle.controlFill, in: RoundedRectangle(cornerRadius: 7))
 }
 
 @MainActor private func serverSummary(name: String, metadata: String, statusColor: Color? = nil) -> some View {

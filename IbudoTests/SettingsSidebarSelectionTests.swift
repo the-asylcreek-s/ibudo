@@ -3,9 +3,8 @@ import IbudoAppShell
 import IbudoCore
 import XCTest
 
-/// AppKit adds a `.selection` material view to a selected source-list row, which draws a second
-/// grey pill behind the accent one. The test checks that view is hidden and that the row renders
-/// only the translucent accent pill: transparent in the margin, 25% inside.
+/// The selected row draws the translucent accent pill and nothing of the macOS selection:
+/// transparent in the margin, tinted inside.
 @MainActor
 final class SettingsSidebarSelectionTests: XCTestCase {
   private var originalFonts: ResolvedFonts!
@@ -59,11 +58,11 @@ final class SettingsSidebarSelectionTests: XCTestCase {
     let rep = try XCTUnwrap(row.bitmapImageRepForCachingDisplay(in: row.bounds))
     row.cacheDisplay(in: row.bounds, to: rep)
     let scale = CGFloat(rep.pixelsWide) / row.bounds.width
-    let margin = IbudoTheme.scaled(10)
+    let margin = IbudoTheme.scaled(12)
     let y = rep.pixelsHigh / 2
     let outside = try XCTUnwrap(rep.colorAt(x: Int((margin / 2) * scale), y: y))
     let inside = try XCTUnwrap(rep.colorAt(x: Int((margin + 2) * scale), y: y))
     XCTAssertEqual(outside.alphaComponent, 0, accuracy: 0.01, context)
-    XCTAssertEqual(inside.alphaComponent, 0.25, accuracy: 0.05, context)
+    XCTAssertEqual(inside.alphaComponent, 0.22, accuracy: 0.05, context)
   }
 }

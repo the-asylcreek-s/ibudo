@@ -14,9 +14,6 @@ extension IbudoTheme {
     return (CGFloat(fonts.scaledUI(Double(metric))) * 2).rounded() / 2
   }
 
-  /// What `scaled` adds to the metric: padding on top of a system-sized control, 0 at 13.
-  @MainActor public static func scaledExtra(_ metric: CGFloat) -> CGFloat { scaled(metric) - metric }
-
   @MainActor public static func uiFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
     let size = fonts.scaledUI(size)
     let plain: NSFont
