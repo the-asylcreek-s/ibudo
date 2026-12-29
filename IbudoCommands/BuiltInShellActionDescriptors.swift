@@ -158,4 +158,63 @@ extension BuiltInActions {
       .unavailable(ActionUnavailable(reason: reason, diagnosticCode: diagnosticCode))
     }
   }
+
+  static func panePopupDescriptors(_ popup: PanePopupActionHandlers?) -> [ActionDescriptor] {
+    [
+      ownWindowDescriptor(
+        id: "popup.open", title: "Open in Popup",
+        unavailable: ActionUnavailable(
+          reason: "Select a terminal pane to open in a popup.",
+          diagnosticCode: "popup_needs_terminal_pane"),
+        canRun: popup?.canOpen, run: popup?.open),
+      ownWindowDescriptor(
+        id: "popup.put_back", title: "Put Back Popup",
+        unavailable: ActionUnavailable(
+          reason: "No pane is in a popup.", diagnosticCode: "popup_not_open"),
+        canRun: popup?.canPutBack, run: popup?.putBack),
+      ownWindowDescriptor(
+        id: "popup.minimise", title: "Minimise or Reopen Popup",
+        unavailable: ActionUnavailable(
+          reason: "No pane is in a popup.", diagnosticCode: "popup_not_open"),
+        canRun: popup?.canPutBack, run: popup?.toggleMinimised),
+    ]
+  }
+
+  static func floatingPaneDescriptors(
+    _ floating: FloatingPaneActionHandlers?
+  ) -> [ActionDescriptor] {
+    let notFloating = ActionUnavailable(
+      reason: "No pane is floating.", diagnosticCode: "floating_pane_not_open")
+    return [
+      ownWindowDescriptor(
+        id: "terminal.new_floating_pane", title: "New Floating Pane",
+        unavailable: floatingPaneAlreadyOpen,
+        canRun: floating?.canOpen, run: { floating?.open(nil) }),
+      ownWindowDescriptor(
+        id: "terminal.dock_floating_pane", title: "Dock Floating Pane",
+        unavailable: notFloating, canRun: floating?.canDock, run: floating?.showDockMenu),
+    ]
+      + FloatingPaneDock.allCases.map { place in
+        ownWindowDescriptor(
+          id: place.actionID, title: place.actionTitle, unavailable: notFloating,
+          canRun: floating?.canDock, run: { floating?.dock(place) })
+      }
+  }
+
+  static let floatingPaneAlreadyOpen = ActionUnavailable(
+    reason: "A floating pane is already open.", diagnosticCode: "floating_pane_open")
+
+  private static func ownWindowDescriptor(
+    id: ActionID, title: String, unavailable: ActionUnavailable,
+    canRun: (@Sendable () -> Bool)?, run: (@Sendable () -> Void)?
+  ) -> ActionDescriptor {
+    descriptor(
+      id: id, title: title, category: .terminal, context: .workspace,
+      availability: { _, _ in canRun?() == true ? .available : .unavailable(unavailable) },
+      handler: { _, _, _ in
+        guard let run else { return .unavailable(unavailable) }
+        run()
+        return .succeeded(ActionDispatchReceipt(actionID: id))
+      })
+  }
 }

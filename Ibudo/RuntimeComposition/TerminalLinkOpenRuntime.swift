@@ -257,12 +257,17 @@ extension IbudoRuntime {
       previewPath: { paneID, tabID in
         TerminalLinkOpener.previewPath(of: lookup.record(paneID, tabID))
       },
-      focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
+      focusGuard: { [weak self] tabID in
+        self?.terminalRuntimeRegistry.popupFocusGuard
+          ?? self?.terminalLinkFocusGuard(in: tabID) ?? { false }
+      },
       reveal: { [weak self] paneID, line in
         self?.filePreviewRuntimeStore.requestReveal(line: line, in: paneID)
       },
       focus: { [weak self] paneID, tabID in
-        guard let self, let context = actionContext(tabID: tabID) else { return }
+        guard let self else { return }
+        if let show = terminalRuntimeRegistry.showFromPopup { return show(paneID) }
+        guard let context = actionContext(tabID: tabID) else { return }
         _ = focusPaneKeyboardOwner(
           paneID, tabID: tabID, context: context, reason: .paneFocusAction,
           scheduleFileWatchReconcile: false)
@@ -282,7 +287,7 @@ extension IbudoRuntime {
     }
     terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
       if let self,
-        browserPaneOpener().openTerminalLink(
+        browserPaneOpener(forLinkClick: true).openTerminalLink(
           text, in: pane,
           destination: (settingsConfiguration?.current ?? configuration)?.config.browser
             .terminalLinkDestination,
@@ -333,13 +338,18 @@ extension ForwardedWorkspaceGraph {
       previewPath: { paneID, tabID in
         TerminalLinkOpener.previewPath(of: lookup.record(paneID, tabID))
       },
-      focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
+      focusGuard: { [weak self] tabID in
+        self?.terminalRuntimeRegistry.popupFocusGuard
+          ?? self?.terminalLinkFocusGuard(in: tabID) ?? { false }
+      },
       reveal: { [weak self] paneID, line in
         self?.files.previews.requestReveal(line: line, in: paneID)
       },
       focus: { [weak self] paneID, tabID in
+        guard let self else { return }
+        if let show = terminalRuntimeRegistry.showFromPopup { return show(paneID) }
         // Every claim ends the focus guard of a later click still waiting for its reply.
-        guard let self, !paneHasKeyboardFocus(paneID, in: tabID) else { return }
+        guard !paneHasKeyboardFocus(paneID, in: tabID) else { return }
         _ = claimFocus(paneID, in: tabID)
       },
       claimReveal: { [weak self] in self?.files.tree.store.claimReveal() ?? { false } },
@@ -357,7 +367,7 @@ extension ForwardedWorkspaceGraph {
     }
     terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
       if let self,
-        browserPaneOpener().openTerminalLink(
+        browserPaneOpener(forLinkClick: true).openTerminalLink(
           text, in: pane, destination: browserSettings.terminalLinkDestination,
           workspaceStore: workspaceStore)
       {

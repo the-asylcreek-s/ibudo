@@ -84,6 +84,17 @@ final class SettingsConfigurationTests: SettingsViewTestCase {
     XCTAssertEqual(preference.unfocusedDimming, 0.3)
   }
 
+  func testFloatingPaneBlurAndShadowSavesApplyLive() async throws {
+    let preference = FloatingPanePreference.shared
+    let original = (preference.blur, preference.shadow)
+    defer { preference.apply(blur: original.0, shadow: original.1) }
+
+    try await assertAsync(true, await owner.save(.floatingPaneBlur, value: "0.2", expected: try owner.source()))
+    try await assertAsync(true, await owner.save(.floatingPaneShadow, value: "0.7", expected: try owner.source()))
+    XCTAssertEqual(preference.blur, 0.2)
+    XCTAssertEqual(preference.shadow, 0.7)
+  }
+
   func testAuthorPhotosSaveAppliesLive() async throws {
     let preference = GitAuthorPhotosPreference.shared
     let original = preference.showsAuthorPhotos

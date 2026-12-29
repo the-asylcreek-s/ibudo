@@ -293,7 +293,7 @@ final class GitHubModalCoordinator: NSObject {
   }
 
   func presentationWindow(origin: GitPanelFocusOrigin?) -> NSWindow? {
-    origin?.windowForPresentation ?? NSApp.keyWindow ?? NSApp.mainWindow
+    origin?.windowForPresentation ?? NSApp.keyWindowExceptPopup ?? NSApp.mainWindow
       ?? NSApp.windows.first(where: \.isVisible)
   }
 

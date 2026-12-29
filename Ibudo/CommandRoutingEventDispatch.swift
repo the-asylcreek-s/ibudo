@@ -413,6 +413,7 @@ extension CommandRoutingLaunchBootstrap {
     initialWindowNumber: Int?, windowNumberProvider: @escaping CommandRoutingWindowNumberProvider
   ) -> (NSEvent) -> Bool {
     { event in
+      if event.window is PanePopupPanel || event.window is FloatingPanePanel { return true }
       guard let expectedWindowNumber = windowNumberProvider() ?? initialWindowNumber else {
         return true
       }

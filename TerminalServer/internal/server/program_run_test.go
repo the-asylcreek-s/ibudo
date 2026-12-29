@@ -156,6 +156,21 @@ func TestProgramWhoseEndIsReadDuringAPromptHook(t *testing.T) {
 	}
 }
 
+// The hook can outlive the whole prompt, so no mark comes once the shell has the terminal back.
+func TestProgramWhosePromptIsReadDuringAPromptHook(t *testing.T) {
+	t.Parallel()
+	s, id := programPane(t, "true", true)
+	term := startProgramShell(t, s, id, `set -m; `+fakePrompt+`; IFS= read -r line; printf '\033]133;C\007'; `+
+		`sh -c 'printf "\033]133;D;0\007\033]133;A\007$ \033]133;B\007"; echo HELD; read -r gate'; read -r hold`)
+	c := connectTest(t, s)
+	c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: id})
+	c.output(t, "HELD")
+	requireStays(t, s, id, term)
+	c.send(t, request{Op: "input", Data: []byte("\r")})
+	drain(c)
+	requireClosedCleanly(t, s, id, term)
+}
+
 func TestProgramIsTypedWithoutAnInputMark(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

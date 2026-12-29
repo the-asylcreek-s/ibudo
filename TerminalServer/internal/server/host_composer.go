@@ -313,6 +313,21 @@ func (h *hostServices) composerTabMembership(ctx context.Context, tabID string) 
 	}
 }
 
+// moveComposerCommentsLocked adds the comments of a tab that is going away to another tab, as far
+// as they fit. The caller must hold sessionMu.
+func (h *hostServices) moveComposerCommentsLocked(from, to string) {
+	source := h.composerTabs[from]
+	if source == nil {
+		return
+	}
+	for _, entry := range source.entries {
+		var comment composerComment
+		if json.Unmarshal(entry.encoded, &comment) == nil {
+			h.appendComposerCommentLocked(to, comment)
+		}
+	}
+}
+
 // Prune only after the session transaction commits, while sessionMu still
 // excludes composer requests. A layout mutation publishes at most one change.
 func (h *hostServices) pruneComposerTabs(tabs []sessionWorkspaceTab) {

@@ -20,7 +20,7 @@ func scheduleGitBranchInputModalPresentation(
     let parentWindow: NSWindow?
     let focusCompletion: (@MainActor () -> Void)?
     if let claim {
-      parentWindow = NSApp.keyWindow ?? NSApp.mainWindow
+      parentWindow = NSApp.keyWindowExceptPopup ?? NSApp.mainWindow
       focusCompletion = {
         _ = commandPaletteController?.finishTransferredFocus(claim)
       }

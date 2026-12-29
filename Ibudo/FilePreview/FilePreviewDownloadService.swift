@@ -167,7 +167,7 @@ enum FilePreviewSavePanel {
     panel.nameFieldStringValue = suggestedName
     panel.canCreateDirectories = true
     NSApp.activate()
-    guard let window = NSApp.keyWindow else {
+    guard let window = NSApp.keyWindowExceptPopup else {
       return panel.runModal() == .OK ? panel.url : nil
     }
     return await withCheckedContinuation { continuation in

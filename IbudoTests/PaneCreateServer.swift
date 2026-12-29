@@ -59,6 +59,14 @@ final class PaneCreateServer {
   private let lostFocus: @MainActor () -> Void
   private let routes = ServiceRoutes()
   private var created = 0
+  /// Closing a tab asks the user first, as a tab with a running command does.
+  var tabCloseAsks = false
+  private(set) var closedTabs: [String] = []
+  private(set) var moves: [[String: String]] = []
+  /// The programs `tab.create` named.
+  private(set) var tabPrograms: [String] = []
+  /// What a batch that removed a tab or a pane does to the app.
+  var changed: @MainActor () -> Void = {}
 
   /// `surface` names the tab's layout view, when the test hosts one: the stream's batch updates it
   /// along with the store. `arrived` is what the app does when a batch inserts a pane.
@@ -107,7 +115,18 @@ final class PaneCreateServer {
       await handleSSHReconnect(id: id, commandID: commandID, arguments: arguments)
       return
     case "tab.create":
-      answerTabCreate(sourcePaneID: arguments["sourcePaneID"] as? String ?? "", id: id, commandID: commandID)
+      if let program = arguments["program"] as? String { tabPrograms.append(program) }
+      answerTabCreate(
+        sourcePaneID: arguments["sourcePaneID"] as? String ?? "",
+        named: arguments["tabID"] as? String, id: id, commandID: commandID)
+      return
+    case "tab.close":
+      answerTabClose(
+        tabID: WorkspaceTabID(arguments["workspaceTabID"] as? String ?? ""),
+        acknowledged: arguments["acknowledged"] as? Bool ?? false, id: id, commandID: commandID)
+      return
+    case "pane.move_to_tab":
+      answerMoveToTab(arguments.compactMapValues { $0 as? String }, id: id, commandID: commandID)
       return
     case "workspace.create":
       answerWorkspaceCreate(name: arguments["name"] as? String ?? "", id: id, commandID: commandID)
@@ -161,18 +180,81 @@ final class PaneCreateServer {
   }
 
   /// Appends an unselected tab to the source pane's workspace, as the stream's batch would.
-  private func answerTabCreate(sourcePaneID: String, id: String, commandID: String) {
+  private func answerTabCreate(
+    sourcePaneID: String, named: String?, id: String, commandID: String
+  ) {
     if let refusal { return deliver(refused(refusal), id: id) }
     guard
       let workspace = store()?.workspaces.first(where: { workspace in
         workspace.tabStore.tabs.contains { $0.paneContents.contains { $0.id.rawValue == sourcePaneID } }
-      }), case .created(let tabID) = workspace.tabStore.createTab(select: false),
+      }), let tabID = appendTab(to: workspace.tabStore, named: named),
       let pane = workspace.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents.first
     else { return deliver(refused("source_pane_not_found"), id: id) }
     prepared(pane, tabID)
     deliver(
       created(commandID, ["tabID": tabID.rawValue, "paneID": pane.id.rawValue, "slotID": "slot"]),
       id: id)
+  }
+
+  /// The tab has the caller's id when the command names one.
+  private func appendTab(to tabs: WorkspaceTabStore, named name: String?) -> WorkspaceTabID? {
+    guard let name else {
+      guard case .created(let tabID) = tabs.createTab(select: false) else { return nil }
+      return tabID
+    }
+    created += 1
+    let made = WorkspaceTabStore(
+      initialTabID: WorkspaceTabID(name), initialPaneID: PaneContentID("named-pane-\(created)"))
+    return tabs.installSessionTab(made.tabs[0], saved: SessionSavedValues())
+      ? WorkspaceTabID(name) : nil
+  }
+
+  private func answerTabClose(
+    tabID: WorkspaceTabID, acknowledged: Bool, id: String, commandID: String
+  ) {
+    if holdsReplies {
+      held.append { [weak self] in
+        self?.answerTabClose(
+          tabID: tabID, acknowledged: acknowledged, id: id, commandID: commandID)
+      }
+      return
+    }
+    if let refusal { return deliver(refused(refusal), id: id) }
+    guard let workspace = store()?.workspace(containingTabID: tabID) else {
+      return deliver(refused("tab_not_found"), id: id)
+    }
+    if !acknowledged, tabCloseAsks { return deliver(refused("requires_confirmation"), id: id) }
+    guard workspace.tabStore.removeSessionTab(tabID) else {
+      return deliver(refused("last_workspace_tab"), id: id)
+    }
+    closedTabs.append(tabID.rawValue)
+    deliver(["result": ["commandId": commandID, "sequence": received.count + 1]], id: id)
+    changed()
+  }
+
+  /// Records the move and puts a new pane with the same id in the target's tab. A tab left empty
+  /// goes, as on the server.
+  private func answerMoveToTab(_ arguments: [String: String], id: String, commandID: String) {
+    moves.append(arguments)
+    if let refusal { return deliver(refused(refusal), id: id) }
+    let paneID = PaneContentID(arguments["paneID"] ?? "")
+    if let tabs = store()?.workspace(containingPaneContentID: paneID)?.tabStore,
+      let tab = tabs.tabs.first(where: { $0.paneContents.contains { $0.id == paneID } })
+    {
+      if tab.paneContents.count == 1 {
+        _ = tabs.removeSessionTab(tab.id)
+      } else {
+        _ = tabs.closePaneContent(paneID, in: tab.id)
+      }
+      let targetID = PaneContentID(arguments["targetPaneID"] ?? "")
+      if let target = tabs.tabs.first(where: { $0.paneContents.contains { $0.id == targetID } }) {
+        let restoreFocus = keepFocus(in: tabs, tabID: target.id)
+        _ = tabs.createLocalTerminalPane(in: target.id, paneID: paneID)
+        restoreFocus()
+      }
+    }
+    deliver(["result": ["commandId": commandID, "sequence": received.count + 1]], id: id)
+    changed()
   }
 
   /// Appends a workspace with one tab, without selecting it, as the stream's batch would.

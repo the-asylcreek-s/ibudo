@@ -59,6 +59,10 @@ public final class PaneStatusStore: Observable {
     self[observing: paneID]?.records ?? []
   }
 
+  public func attentionItem(for paneID: PaneContentID) -> PaneAttentionItem? {
+    self[observing: paneID].flatMap { PaneAttentionItem(paneID: paneID, sources: $0) }
+  }
+
   /// OSC 9;4. Its expiry clears only this source. `owner` is whoever keeps it current; see `release`.
   public func setProgress(
     _ status: PaneStatus, for paneID: PaneContentID, owner: AnyObject? = nil

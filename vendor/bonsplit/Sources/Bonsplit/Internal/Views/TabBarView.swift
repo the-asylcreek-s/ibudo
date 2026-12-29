@@ -461,7 +461,7 @@ struct TabBarView: View {
       isPinned: tab.isPinned,
       isUnread: tab.showsNotificationBadge,
       isBrowser: tab.kind == "browser",
-      isTerminal: tab.kind == "terminal",
+      isTerminal: tab.kind == "terminal" || tab.kind == "sshTerminal",
       hasCustomTitle: tab.hasCustomTitle,
       canCloseToLeft: canCloseToLeft,
       canCloseToRight: canCloseToRight,

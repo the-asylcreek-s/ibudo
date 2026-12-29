@@ -318,6 +318,33 @@ final class SessionBatchApplierTests: XCTestCase {
     }
   }
 
+  /// The batch installs tabs in id order, so the tab the pane left can come first or last.
+  func testAPaneMovedToAnotherTabKeepsItsLiveState() throws {
+    let location = try LocalFileLocation(path: "/repo/a.txt")
+    func store(previewIn tabID: WorkspaceTabID, line: Int = 0) -> WorkspaceStore {
+      let store = makeStore()
+      store.selectedTabStore.createOrFocusLocalFilePreviewPane(
+        context: FilePreviewPaneContext(
+          location: location, scroll: FilePreviewScrollPosition(line: line)),
+        in: tabID)
+      return store
+    }
+    for (source, target): (WorkspaceTabID, WorkspaceTabID) in [
+      ("tab-1", "tab-2"), ("tab-2", "tab-1"),
+    ] {
+      let old = try rows(of: store(previewIn: source), at: start)
+      let new = try rows(of: store(previewIn: target), at: start + 1)
+      let viewer = store(previewIn: source, line: 9)
+
+      let result = try applied(
+        applier(for: viewer, mirroring: old).apply(batch(from: old, to: new)))
+
+      XCTAssertEqual(Set(result.changedTabs), [source, target])
+      let moved = viewer.selectedTabStore.tabs.first { $0.id == target }?.paneContents.last
+      XCTAssertEqual(moved?.filePreviewContext?.scroll.line, 9, "to \(target)")
+    }
+  }
+
   func testPreviewScrollSurvivesBatch() throws {
     let location = try LocalFileLocation(path: "/repo/a.txt")
     let writer = makeStore()

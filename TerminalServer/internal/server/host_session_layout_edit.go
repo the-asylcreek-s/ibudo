@@ -138,11 +138,7 @@ func editTabLayout(ctx context.Context, tx *sql.Tx, tabID string, now time.Time,
 	if err := mutate(&layout.LayoutState); err != nil {
 		return nil, layoutEditRefusal(err)
 	}
-	rowIDs := make([]string, len(panes))
-	for i, pane := range panes {
-		rowIDs[i] = pane.ID
-	}
-	if layout.LayoutState.Validate(rowIDs) != nil {
+	if layout.LayoutState.Validate(paneIDs(panes)) != nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
 	after, err := layout.Encode()

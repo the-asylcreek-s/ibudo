@@ -28,6 +28,8 @@ final class TerminalMetadataCoordinator {
   private var acknowledgingNotifications: Set<String> = []
   private var failedNotificationAcknowledgements: Set<String> = []
   private var retryNotificationRows: (() -> Void)?
+  /// Focused with the app in the background, so the user sees it once the app comes forward.
+  private var paneFocusedInBackground: PaneContentID?
   private var notificationObservation: Task<Void, Never>?
   private var progressStates: [PaneContentID: TerminalMetadataProgressState] = [:]
   private let paneStatusStore: PaneStatusStore
@@ -192,9 +194,14 @@ final class TerminalMetadataCoordinator {
   private func acknowledgeSeenProgramStatus(
     of paneIDs: some Sequence<PaneContentID>, requiringVisibleFocus: Bool = true
   ) {
-    guard let statusAcknowledger, statusAcknowledger.isDisplayed(), isAppActive() else { return }
+    guard let statusAcknowledger else { return }
+    let appIsSeen = statusAcknowledger.isDisplayed() && isAppActive()
     acknowledgeProgramStatus(
-      of: paneIDs.filter { !requiringVisibleFocus || isFocusedAndVisible($0) })
+      of: paneIDs.filter {
+        // The popup and the floating pane are used with the app in the background.
+        terminalRuntimeRegistry.ownWindowHasKeyboard($0)
+          || appIsSeen && (!requiringVisibleFocus || isFocusedAndVisible($0))
+      })
   }
 
   /// Acknowledges the finished records of the panes this coordinator owns. It clears nothing: the
@@ -409,7 +416,10 @@ final class TerminalMetadataCoordinator {
     statusAcknowledger = StatusAcknowledger(service: service, isDisplayed: isDisplayed)
     terminalRuntimeRegistry.bindPaneFocusedHandler { [weak self] paneID in
       guard isDisplayed(), let self else { return }
-      if let notification = unreadNotifications[paneID] { acknowledge(notification, using: service) }
+      paneFocusedInBackground = isAppActive() ? nil : paneID
+      if isAppActive(), let notification = unreadNotifications[paneID] {
+        acknowledge(notification, using: service)
+      }
       acknowledgeSeenProgramStatus(of: [paneID], requiringVisibleFocus: false)
     }
     activationObservers = [
@@ -420,6 +430,12 @@ final class TerminalMetadataCoordinator {
       notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated {
           guard let self else { return }
+          if isDisplayed(), self.isAppActive(), let paneID = self.paneFocusedInBackground {
+            self.paneFocusedInBackground = nil
+            if self.isFocusedAndVisible(paneID), let notification = self.unreadNotifications[paneID] {
+              self.acknowledge(notification, using: service)
+            }
+          }
           self.acknowledgeSeenProgramStatus(of: self.programStatusPanes.keys)
           self.retryPendingNotifications()
         }
@@ -506,9 +522,11 @@ final class TerminalMetadataCoordinator {
       unreadNotifications[pane.id] = unread.first
       let unreadCount: Int
       // Only a user looking at the pane has seen it; in the background it waits for activation.
-      if isDisplayed, isAppActive(), terminalRuntimeRegistry.focusedPaneID == pane.id,
-        isSelected(pane.store),
-        pane.store.selectedTabID == pane.tab.id,
+      let isSeen =
+        terminalRuntimeRegistry.ownWindowHasKeyboard(pane.id)
+        || isDisplayed && isAppActive() && terminalRuntimeRegistry.focusedPaneID == pane.id
+          && isSelected(pane.store) && pane.store.selectedTabID == pane.tab.id
+      if isSeen,
         let through = unread.firstIndex(where: { $0.metadata["active"] != .bool(false) }),
         !failedNotificationAcknowledgements.contains(unread[through].id)
       {

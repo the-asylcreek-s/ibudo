@@ -37,6 +37,8 @@ final class IbudoRuntime {
   var uploadPickerCoordinator: UploadPickerCoordinator?
   var imagePasteActivityPanels: [String: ActivityDiagnosticsPanelController] = [:]
   lazy var activityDiagnostics = makeActivityDiagnosticsOwner()
+  private(set) lazy var panePopup = PanePopupController(runtime: self)
+  private(set) lazy var floatingPane = FloatingPaneController(runtime: self)
   var readStorageDiagnostics: (@Sendable () async throws -> DatabaseDiagnosticsReport)?
   var diagnosticsWriter: RuntimeTraceFileWriter?
   var settingsConfiguration: AppConfigurationOwner?
@@ -54,6 +56,8 @@ final class IbudoRuntime {
       oldValue.onLocalWorkspaceDisplayChanged = nil
       remoteServers.prepareUploadPicker = oldValue.prepareUploadPicker
       remoteServers.bindPalette = oldValue.bindPalette
+      remoteServers.floatingPane = oldValue.floatingPane
+      remoteServers.panePopup = oldValue.panePopup
     }
   }
   var ordinaryTerminalTools: ForwardedToolsRuntime?
@@ -512,6 +516,8 @@ final class IbudoRuntime {
       guard let controller = self?.commandPaletteController else { return }
       graph.bindPalette(to: controller)
     }
+    remoteServers.floatingPane = { [weak self] in self?.floatingPane }
+    remoteServers.panePopup = { [weak self] in self?.panePopup }
     remoteServers.onLocalWorkspaceDisplayChanged = { [weak self] _ in
       self?.observeOwnerComposerTabs()
     }

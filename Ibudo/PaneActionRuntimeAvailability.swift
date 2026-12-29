@@ -129,13 +129,13 @@ extension PaneActionHandlers {
     store: WorkspaceTabStore,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy
   ) -> Bool {
-    guard case .closeWorkspaceTab = lastPaneExitPolicy else {
-      return false
-    }
-    guard store.tabs.count > 1, tab.paneContents.count == 1 else {
-      return false
-    }
-    return tab.paneContents.first?.id == paneID
+    guard store.tabs.count > 1, tab.paneContents.count == 1,
+      tab.paneContents.first?.id == paneID
+    else { return false }
+    // Closing the floating pane closes its tab whatever the policy says.
+    if tab.id == store.floatingTabID { return true }
+    if case .closeWorkspaceTab = lastPaneExitPolicy { return true }
+    return false
   }
 
   static func focusedPaneAvailability(
@@ -401,7 +401,7 @@ extension PaneActionHandlers {
         ))
     }
 
-    guard store.tabs.count > 1 else {
+    guard store.visibleTabs.count > 1 else {
       return .unavailable(
         ActionUnavailable(
           reason: direction > 0 ? "No next workspace tab." : "No previous workspace tab.",

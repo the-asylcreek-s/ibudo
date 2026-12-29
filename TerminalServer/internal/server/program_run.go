@@ -20,6 +20,9 @@ const (
 	programPromptWait = 10 * time.Second
 	// The same for a shell without integration, which marks nothing.
 	programPlainWait = time.Second
+	// How long after a mark a prompt hook can still hold the terminal, and how often to look.
+	programHookWait  = 2 * time.Second
+	programHookCheck = 50 * time.Millisecond
 )
 
 type programState int
@@ -38,7 +41,8 @@ type programRun struct {
 	exitCode *int
 	// signingIn is true while an SSH terminal signs in.
 	signingIn bool
-	// timer types the command when no input start mark does; never after deadline.
+	// timer types the command when no input start mark does; never after deadline. Once the
+	// command runs, it looks for the end again.
 	timer    *time.Timer
 	deadline time.Time
 }
@@ -128,18 +132,16 @@ func (s *server) followProgramLocked(t *terminal, events []vt.StatusEvent) {
 		case vt.StatusPromptStart, vt.StatusInputStart:
 			switch {
 			case run.state == programRunning:
-				// The pane's shell is prompting again, so the last end mark was its own. A prompt
-				// hook held the terminal by the time that mark was read.
-				if t.foregroundGroup() == t.pid {
-					t.finishProgramLocked()
-				}
+				t.finishProgramInFrontLocked(run, time.Now().Add(programHookWait))
 			case e.Type == vt.StatusInputStart:
 				s.typeProgramLocked(t)
 			case run.state == programWaiting:
 				run.timer.Reset(min(programPromptSettle, time.Until(run.deadline)))
 			}
 		case vt.StatusOutputStart:
-			if run.state == programTyped {
+			// Once running, this is a shell the command started, running one of its own.
+			if run.state != programWaiting {
+				run.timer.Stop()
 				run.state = programRunning
 				t.programUnstarted.Store(false)
 			}
@@ -148,16 +150,34 @@ func (s *server) followProgramLocked(t *terminal, events []vt.StatusEvent) {
 				continue
 			}
 			run.exitCode = e.ExitCode
-			// A shell the command started marks its own commands; only the pane's shell counts.
-			if t.foregroundGroup() == t.pid {
-				t.finishProgramLocked()
-			}
+			t.finishProgramInFrontLocked(run, time.Now().Add(programHookWait))
 		}
 	}
 }
 
+// finishProgramInFrontLocked ends the run if the pane's shell holds the terminal: a shell the
+// command started marks its own commands and prompts. A prompt hook can hold it while the last
+// marks are read, so it looks again until the time given. Requires t.mu.
+func (t *terminal) finishProgramInFrontLocked(run *programRun, until time.Time) {
+	run.timer.Stop()
+	if t.foregroundGroup() == t.pid {
+		t.finishProgramLocked()
+		return
+	}
+	if time.Now().After(until) {
+		return
+	}
+	run.timer = time.AfterFunc(programHookCheck, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.program == run {
+			t.finishProgramInFrontLocked(run, until)
+		}
+	})
+}
+
 // finishProgramLocked ends the run and closes the pane if the command exited with 0.
-// Requires t.mu, on the reader.
+// Requires t.mu.
 func (t *terminal) finishProgramLocked() {
 	run := t.program
 	t.endProgramLocked()

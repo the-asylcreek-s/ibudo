@@ -902,12 +902,16 @@ struct IbudoApp: App {
       }
       CommandGroup(replacing: .appSettings) { settingsMenuButton }
       CommandGroup(after: IbudoCommandMenuDescriptor.primaryViewCommandPlacement) {
-        newTabMenuButton
-        openBrowserMenuButton
-        commandPaletteMenuButton
-        uploadFilesMenuButton
-        Divider()
-        viewMenuCommands
+        // These act on the main window, which the floating pane covers.
+        Group {
+          newTabMenuButton
+          openBrowserMenuButton
+          commandPaletteMenuButton
+          uploadFilesMenuButton
+          Divider()
+          viewMenuCommands
+        }
+        .disabled(runtime?.floatingPane.paneID != nil)
       }
       InspectorCommands()
       #if DEBUG

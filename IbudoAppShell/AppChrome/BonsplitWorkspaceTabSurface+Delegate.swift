@@ -103,6 +103,7 @@ extension BonsplitWorkspaceTabSurface {
     case .moveToRightPane: _ = dispatch(action: "pane.move_right", paneContentID: paneContentID)
     case .toggleZoom:
       _ = requestToggleMaximizeFromBonsplitChrome(paneContentID: paneContentID)
+    case .openInPopup: openInPopup(paneContentID)
     default: return
     }
   }

@@ -665,7 +665,7 @@ final class IbudoAppLaunch {
       windowMetadataProvider: {
         SessionPersistenceWindowSnapshotContext(
           metadata: windowMetadataCache.snapshot {
-            SessionWindowMetadata(nsWindow: NSApp.mainWindow ?? NSApp.keyWindow)
+            SessionWindowMetadata(nsWindow: NSApp.mainWindow ?? NSApp.keyWindowExceptPopup)
           }
         )
       },
@@ -774,6 +774,9 @@ final class IbudoAppLaunch {
       [weak initializedRuntime] in
       initializedRuntime
     }
+    workspaceTabActionContextProjection?.openInPopup = { [weak initializedRuntime] in
+      initializedRuntime?.panePopup.open($0)
+    }
     initializedRuntime.remoteServers.localServerID = ownerService?.serverID
     workspaceTabActionContextProjection?.refresh()
     initializedRuntime.installImagePaste(
@@ -795,8 +798,7 @@ final class IbudoAppLaunch {
         service: ServerActivityService(client: ownerService.client, owner: ownerService.identity),
         ownerID: ownerService.serverID, workspaceStore: initializedRuntime.workspaceStore,
         isDisplayed: { [weak initializedRuntime] in
-          guard let initializedRuntime else { return false }
-          return initializedRuntime.remoteServers.activeServerID == nil
+          initializedRuntime?.showsLocalWorkspace == true
         })
     }
     let gitBranchInputModalCoordinator = installGitBranchInputModal(

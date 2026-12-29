@@ -380,6 +380,9 @@ final class AppConfigurationOwner {
     PaneTabsPreference.shared.apply(
       glass: current.config.appearance.paneTabs == .glass,
       unfocusedDimming: current.config.appearance.unfocusedSplitDimming)
+    FloatingPanePreference.shared.apply(
+      blur: current.config.appearance.floatingPaneBlur,
+      shadow: current.config.appearance.floatingPaneShadow)
     SidebarPreference.shared.apply(width: current.config.appearance.sidebarWidth)
     GitAuthorPhotosPreference.shared.apply(showsAuthorPhotos: current.config.git.showAuthorPhotos)
   }

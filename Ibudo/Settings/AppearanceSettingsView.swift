@@ -66,7 +66,8 @@ struct AppearanceSettingsView: View {
       title: "Window",
       settings: [
         .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
-        .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .sidebarWidth,
+        .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .floatingPaneBlur,
+        .floatingPaneShadow, .sidebarWidth,
       ],
       configuration: configuration, navigation: navigation)
   }

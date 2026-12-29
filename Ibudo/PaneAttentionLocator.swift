@@ -52,9 +52,15 @@ extension IbudoRuntime {
   }
 
   /// True when the displayed server, workspace and tab show the pane. A pane behind another one in
-  /// its slot, or behind a maximized pane, is not shown.
+  /// its slot, behind a maximized pane, or behind the floating pane is not shown.
   func isPaneDisplayed(_ paneID: PaneContentID) -> Bool {
-    displayedWorkspaces?.selectedTabStore.selectedTab?.isPaneVisible(paneID) == true
+    if let floatingPaneID = floatingPane.paneID { return floatingPaneID == paneID }
+    return displayedWorkspaces?.selectedTabStore.selectedTab?.isPaneVisible(paneID) == true
+  }
+
+  /// True when this Mac's workspace is on screen and no floating pane covers it.
+  var showsLocalWorkspace: Bool {
+    remoteServers.activeServerID == nil && !floatingPane.coversWindow
   }
 
   func hasOtherPaneNeedingAttention() -> Bool {
@@ -80,6 +86,10 @@ extension IbudoRuntime {
   /// finished pane acknowledges it through the existing focus path.
   @discardableResult
   func revealPane(_ paneID: PaneContentID, server: String? = nil) -> ActionDispatchResult {
+    // The floating pane is already in front.
+    if floatingPane.paneID == paneID {
+      return .succeeded(ActionDispatchReceipt(actionID: "pane.reveal"))
+    }
     // Pane IDs are unique only within one server, so a named server limits the search to it.
     let local: WorkspaceStore?
     let graphs: [ForwardedWorkspaceGraph]

@@ -198,10 +198,15 @@ final class SessionBatchApplier {
       for tab in record.tabs { noteOwner(of: tab.id, excluding: record.id) }
       workspaceStore.addSessionWorkspace(record)
     }
+    // Read before any install: either tab of a moved pane can come first.
+    let tabsBefore = workspaceStore.workspaces.flatMap(\.tabStore.tabs)
     for entry in plan.tabInstalls {
-      noteOwner(of: entry.planned.record.id, excluding: entry.workspaceID)
+      let tabID = entry.planned.record.id
+      noteOwner(of: tabID, excluding: entry.workspaceID)
       workspaceStore.workspaces.first { $0.id == entry.workspaceID }?.tabStore
-        .installSessionTab(entry.planned.record, saved: entry.saved)
+        .installSessionTab(
+          entry.planned.record, saved: entry.saved,
+          panesElsewhere: tabsBefore.filter { $0.id != tabID }.flatMap(\.paneContents))
     }
     let removedWorkspaces = Set(delta.workspacesRemoved)
     for removed in delta.tabsRemoved where !removedWorkspaces.contains(removed.workspaceID) {

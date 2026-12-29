@@ -30,6 +30,12 @@ extension GhosttyTerminalRuntimeAdapter {
     scheduleHiddenSurfaceRelease(handle, for: paneContentID)
   }
 
+  public func requestScreen(
+    for paneContentID: PaneContentID, deliver: @escaping @MainActor (TerminalScreen) -> Void
+  ) {
+    handles[paneContentID]?.localServerSession?.requestScreen(deliver)
+  }
+
   /// The local server keeps the screen and scrollback, so a long-hidden surface is freed and
   /// rebuilt from the server's snapshot on reveal, like a hidden tab at launch.
   private func scheduleHiddenSurfaceRelease(

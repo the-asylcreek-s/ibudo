@@ -266,6 +266,22 @@ struct IbudoConfigLoaderSwiftPMTests {
   }
 
   @Test
+  func loadsFloatingPaneBlurAndShadow() throws {
+    let url = try writeConfig(
+      """
+      [appearance]
+      floating_pane_blur = 0
+      floating_pane_shadow = 0.6
+      """)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.diagnostics.isEmpty)
+    #expect(result.config.appearance.floatingPaneBlur == 0)
+    #expect(result.config.appearance.floatingPaneShadow == 0.6)
+  }
+
+  @Test
   func loadsGuiDefaultKeys() throws {
     let url = try writeConfig(
       """
@@ -340,6 +356,7 @@ struct IbudoConfigLoaderSwiftPMTests {
       [terminal.programs.lazygit]
       name = "Lazygit"
       command = "lazygit"
+      open_in = "floating"
       """)
 
     let result = IbudoConfigLoader().loadConfig(from: url)
@@ -348,7 +365,7 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.config.terminal.nvimDiscovery == false)
     #expect(
       result.config.terminal.programs == [
-        TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit"),
+        TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit", openIn: .floating),
         TerminalProgram(
           id: "site", name: "website", command: #"pnpm dev --name "site # 1""#,
           folder: "~/work/site", openIn: .splitDown, closeOnQuit: false),

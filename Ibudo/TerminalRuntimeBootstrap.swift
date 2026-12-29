@@ -450,24 +450,17 @@ public final class TerminalRuntimeBootstrap {
       registry.bindObservedFocusHandler(onObservedFocus)
     }
     return PaneContentRenderer(
-      render: { [registry, hostRepairCoordinator, weak self] request in
+      render: { [self, registry] request in
         onRenderTerminal?(request)
         return AnyView(
-          terminalHostView(
-            registry: registry,
-            repairCoordinator: hostRepairCoordinator,
-            paneContentID: request.paneContentID,
-            isFocused: request.isKeyboardFocused,
-            isVisible: request.isVisible,
-            sshContext: request.paneContent.sshTerminalContext,
-            allowsSSHReplacement: self?.isForwarded == false || self?.managedSSHRuntime != nil,
-            reconnectSSHPane: { [weak self] paneContentID in
-              guard let self, canReconnectSSHPane(paneContentID) else { return false }
-              // Claim the clicked pane now so a later focus change wins during reconnect.
-              onObservedFocus?(paneContentID)
-              return await reconnectSSHPane(paneContentID)
-            }
-          ))
+          PanePopupSlot(
+            isInPopup: { registry.popup.paneIDs.contains(request.paneContentID) },
+            putBack: { registry.popup.putBack?(request.paneContentID) }
+          ) {
+            self.terminalView(
+              for: request.paneContent, isFocused: request.isKeyboardFocused,
+              isVisible: request.isVisible, onObservedFocus: onObservedFocus)
+          })
       },
       renderFilePreview: renderFilePreview,
       renderBrowser: renderBrowser,
@@ -476,6 +469,33 @@ public final class TerminalRuntimeBootstrap {
         hostRepairCoordinator.schedulePostLayoutRepair(for: requests)
       }
     )
+  }
+
+  /// The pane's terminal as a popup or the floating pane shows it. It reports no observed focus,
+  /// so the main window's selection stays.
+  func ownWindowTerminalView(for pane: PaneContentRecord) -> AnyView {
+    AnyView(terminalView(for: pane, isFocused: true, isVisible: true, hasOwnWindow: true))
+  }
+
+  private func terminalView(
+    for pane: PaneContentRecord, isFocused: Bool, isVisible: Bool, hasOwnWindow: Bool = false,
+    onObservedFocus: (@MainActor (PaneContentID) -> Void)? = nil
+  ) -> some View {
+    terminalHostView(
+      registry: registry,
+      repairCoordinator: hostRepairCoordinator,
+      paneContentID: pane.id,
+      isFocused: isFocused,
+      isVisible: isVisible,
+      sshContext: pane.sshTerminalContext,
+      allowsSSHReplacement: !isForwarded || managedSSHRuntime != nil,
+      hasOwnWindow: hasOwnWindow,
+      reconnectSSHPane: { [weak self] paneContentID in
+        guard let self, canReconnectSSHPane(paneContentID) else { return false }
+        // Claim the clicked pane now so a later focus change wins during reconnect.
+        onObservedFocus?(paneContentID)
+        return await reconnectSSHPane(paneContentID)
+      })
   }
 
   static func registry(

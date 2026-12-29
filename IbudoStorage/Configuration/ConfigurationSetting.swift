@@ -43,6 +43,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   case bottomBarFadedOpacity = "appearance.bottom_bar_faded_opacity"
   case paneTabs = "appearance.pane_tabs"
   case unfocusedSplitDimming = "appearance.unfocused_split_dimming"
+  case floatingPaneBlur = "appearance.floating_pane_blur"
+  case floatingPaneShadow = "appearance.floating_pane_shadow"
   case sidebarWidth = "appearance.sidebar_width"
   case uiFont = "appearance.ui_font"
   case uiFontStyle = "appearance.ui_font_style"
@@ -85,8 +87,9 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   public var category: ConfigurationSettingCategory {
     switch self {
     case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
-      .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .uiFont, .uiFontStyle,
-      .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize, .monoFontWeight, .sidebarWidth:
+      .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .floatingPaneBlur,
+      .floatingPaneShadow, .uiFont, .uiFontStyle, .uiFontSize, .monoFont, .monoFontStyle,
+      .monoFontSize, .monoFontWeight, .sidebarWidth:
       .appearance
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .shellIntegration, .lastPaneExit,
       .newPanePosition, .newTabPosition, .paneResizeStep, .nvimDiscovery, .tmuxDiscovery:
@@ -110,6 +113,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .bottomBarFadedOpacity: "Faded bar opacity"
     case .paneTabs: "Pane tabs"
     case .unfocusedSplitDimming: "Dim unfocused splits"
+    case .floatingPaneBlur: "Floating pane blur"
+    case .floatingPaneShadow: "Floating pane shadow"
     case .ghosttyConfigPath: "Ghostty config path"
     case .ghosttyReadUserConfig: "Read Ghostty user config"
     case .uiFont: "Interface font"
@@ -162,6 +167,9 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
       "Classic underlines the selected tab. Glass fits the tabs to the pane header and marks the focused pane's tab with glass."
     case .unfocusedSplitDimming:
       "How much every split except the focused one fades. 0 turns dimming off."
+    case .floatingPaneBlur: "How much the window behind the floating pane blurs. 0 turns blur off."
+    case .floatingPaneShadow:
+      "How dark the shadow around the floating pane is. Light themes use a softer one. 0 removes it."
     case .ghosttyConfigPath: "The user-authored Ghostty configuration file."
     case .ghosttyReadUserConfig: "Inherit terminal appearance from Ghostty configuration."
     case .uiFont: "Font for the app interface. Unset uses the system font."
@@ -216,7 +224,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   public var applyTiming: ConfigurationSettingApplyTiming {
     switch self {
     case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
-      .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .downloadsDirectory,
+      .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .floatingPaneBlur,
+      .floatingPaneShadow, .downloadsDirectory,
       .uiFont, .uiFontStyle, .uiFontSize, .newPanePosition, .newTabPosition, .paneResizeStep,
       .leader, .leaderTimeout, .paletteNumberHintDelay, .searchEngine, .pullRequestDestination,
       .lastPaneExit, .sidebarWidth, .terminalLinkDestination, .showDotfiles, .showNoise, .noise,
@@ -272,7 +281,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public var controlKind: ConfigurationSettingControlKind {
     switch self {
-    case .backgroundOpacity: .opacity(0...1)
+    case .backgroundOpacity, .floatingPaneBlur, .floatingPaneShadow: .opacity(0...1)
     case .bottomBarFadedOpacity: .opacity(IbudoConfig.bottomBarFadedOpacityRange)
     case .unfocusedSplitDimming: .opacity(IbudoConfig.unfocusedSplitDimmingRange)
     case .backgroundGlass:
@@ -314,6 +323,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .bottomBar: config.appearance.bottomBar.rawValue
     case .paneTabs: config.appearance.paneTabs.rawValue
     case .unfocusedSplitDimming: String(config.appearance.unfocusedSplitDimming)
+    case .floatingPaneBlur: String(config.appearance.floatingPaneBlur)
+    case .floatingPaneShadow: String(config.appearance.floatingPaneShadow)
     case .bottomBarPinnedSidebar:
       config.appearance.bottomBarPinnedSidebar?.rawValue ?? IbudoConfig.bottomBarPinnedSidebarNone
     case .bottomBarFadedOpacity: String(config.appearance.bottomBarFadedOpacity)

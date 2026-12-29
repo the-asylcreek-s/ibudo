@@ -588,6 +588,12 @@ public protocol TerminalRenderingVisibilityAdapter: AnyObject {
 }
 
 @MainActor
+public protocol TerminalScreenReadingAdapter: AnyObject {
+  func requestScreen(
+    for paneContentID: PaneContentID, deliver: @escaping @MainActor (TerminalScreen) -> Void)
+}
+
+@MainActor
 public protocol TerminalObservedFocusReportingAdapter: AnyObject {
   var observedFocusHandler: TerminalObservedFocusHandler? { get set }
 }

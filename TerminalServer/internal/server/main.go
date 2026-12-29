@@ -236,9 +236,8 @@ type terminal struct {
 	program *programRun
 	// programUnstarted is true while program has yet to start its command, so that input takes mu only
 	// then. Set under mu.
-	programUnstarted atomic.Bool
-	// closedByProgram is set by the reader, which is also the only one to read it.
-	closedByProgram         bool
+	programUnstarted        atomic.Bool
+	closedByProgram         bool // set under mu
 	tmuxNotificationCovered atomic.Bool
 	remoteTmuxNotifications atomic.Pointer[sshToolBridge]
 	tools                   *hosttools.Session
@@ -698,9 +697,11 @@ func (s *server) read(t *terminal) {
 		code = -int(status.Signal())
 	}
 	// The hangup that closed a finished program's shell is not the program failing.
+	t.mu.Lock()
 	if t.closedByProgram {
 		code = 0
 	}
+	t.mu.Unlock()
 	s.mu.Lock()
 	s.dropActiveStatusLocked(t.id)
 	s.recordExit(t.id, code)

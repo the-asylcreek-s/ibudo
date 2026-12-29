@@ -28,6 +28,8 @@ final class ForwardedWorkspaceGraph {
     diagnosticCode: "remote_workspace_git_unavailable")
 
   var ownsDisplayedGit: @MainActor () -> Bool = { false }
+  var floatingPane: @MainActor () -> FloatingPaneController? = { nil }
+  var panePopup: @MainActor () -> PanePopupController? = { nil }
   weak var commandPaletteController: CommandPaletteController?
   private(set) var git: ForwardedGitRuntime?
 
@@ -333,7 +335,12 @@ final class ForwardedWorkspaceGraph {
     bindForwardedPasteLoading()
     terminalRuntimeRegistry.bindForwardedPaste(
       client: serviceClient, identity: handshake.cursor.identity, methods: Set(handshake.info.methods),
-      isDisplayed: { [weak self] in self?.isDisplayed == true },
+      // Only a pane on screen can be pasted into: a displayed graph's, a popup's or the floating
+      // one.
+      isDisplayed: { [weak self] in
+        self?.isDisplayed == true || self?.terminalRuntimeRegistry.popup.paneIDs.isEmpty == false
+          || self?.terminalRuntimeRegistry.floatingPaneID != nil
+      },
       isCurrent: { [weak self] pane in
         guard let self, servicesAvailable,
           let tabStore = workspaceStore.workspace(containingPaneContentID: pane)?.tabStore
@@ -684,6 +691,7 @@ final class ForwardedWorkspaceGraph {
       layoutLifecycleRecorder: lifecycle, paneContentRenderer: renderer,
       managedSSHCloseState: store.managedSSHCloseState)
     surface.paneOwnerServerID = { [serverID] in serverID }
+    surface.openInPopup = { [weak self] in self?.panePopup()?.open($0) }
     surface.setDividerRatio = { [weak self] branch, ratio in
       let arrangement = PaneArrangement(
         commands: { self?.sessionWriter.sessionCommands },
@@ -801,39 +809,67 @@ final class ForwardedWorkspaceGraph {
         return
       }
       terminalBootstrap.prepareRestoredManagedSSH(in: workspaceStore.selectedTabStore)
+      // A pane in its own window may be in another workspace.
+      for pane in workspaceStore.workspaces.flatMap(\.tabStore.tabs).flatMap(\.paneContents)
+      where terminalRuntimeRegistry.hasOwnWindow(pane.id) {
+        managed.prepare(pane)
+      }
     }
   }
 
+  /// Whether the pane can be on screen: its graph is, or it has its own window.
+  func views(_ paneID: PaneContentID) -> Bool {
+    isDisplayed || terminalRuntimeRegistry.hasOwnWindow(paneID)
+  }
+
   /// A viewer with a paste still running stays until it ends, while the server is reachable. The
-  /// owner's connections stay observed that long, so a dropped one still ends the paste.
+  /// owner's connections stay observed that long, so a dropped one still ends the paste. The
+  /// viewer of a pane in its own window stays, and keeps its screen through a drop.
   func releaseHiddenSSHViewers() {
     // A shown graph keeps its viewers, and so their screens, through a drop.
     let keepsViewers = isDisplayed && suspended && !retired && !sessionWriter.hidesContent
     var pasting = false
+    var ownWindowPanes: [PaneContentRecord] = []
     for pane in workspaceStore.workspaces.flatMap({ $0.tabStore.tabs }).flatMap(\.paneContents)
-    where pane.kind == .sshTerminal && terminalRuntimeRegistry.hasLiveEntry(pane.id) {
-      if keepsViewers {
+    where pane.kind == .sshTerminal {
+      let hasOwnWindow =
+        !retired && !sessionWriter.hidesContent && terminalRuntimeRegistry.hasOwnWindow(pane.id)
+      if hasOwnWindow { ownWindowPanes.append(pane) }
+      guard terminalRuntimeRegistry.hasLiveEntry(pane.id) else { continue }
+      if keepsViewers || (hasOwnWindow && !servicesAvailable) {
         // The paste must not arrive after the reconnect.
         terminalRuntimeRegistry.cancelImagePaste(for: pane.id)
       } else if servicesAvailable && terminalRuntimeRegistry.isImagePasteLoading(for: pane.id) {
         pasting = true
-      } else {
+      } else if !hasOwnWindow {
         terminalRuntimeRegistry.destroy(pane.id)
       }
     }
-    if !pasting { terminalBootstrap.managedSSHRuntime?.cancelPreparations() }
+    if !pasting {
+      terminalBootstrap.managedSSHRuntime?.cancelPreparations()
+      for pane in ownWindowPanes { terminalBootstrap.managedSSHRuntime?.prepare(pane) }
+    }
   }
 
   private func forwardedPane(
     _ request: PaneContentRenderRequest, content: @escaping () -> AnyView
   ) -> AnyView {
+    forwardedPane(
+      request.paneContentID,
+      isInFocusedSplit: { [weak surfaceRegistry] in
+        surfaceRegistry?.surface(for: request.workspaceTabID)?.focusedPaneContentID
+          == request.paneContentID
+      }, content: content)
+  }
+
+  func forwardedPane(
+    _ paneID: PaneContentID, isInFocusedSplit: @escaping () -> Bool = { true },
+    content: @escaping () -> AnyView
+  ) -> AnyView {
     AnyView(
       ForwardedPane(
-        paneID: request.paneContentID, writer: sessionWriter, outage: outage,
-        isInFocusedSplit: { [weak surfaceRegistry] in
-          surfaceRegistry?.surface(for: request.workspaceTabID)?.focusedPaneContentID
-            == request.paneContentID
-        }, content: content, reconnect: onReconnect))
+        paneID: paneID, writer: sessionWriter, outage: outage,
+        isInFocusedSplit: isInFocusedSplit, content: content, reconnect: onReconnect))
   }
 
   private func browserRenderer() -> (PaneContentRenderRequest) -> AnyView {

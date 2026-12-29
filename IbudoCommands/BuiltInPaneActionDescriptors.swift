@@ -63,10 +63,13 @@ extension BuiltInActions {
   static func programDescriptors(
     programs: @escaping @MainActor @Sendable () -> [TerminalProgram],
     paneActions: PaneActionHandlers,
-    tabActions: WorkspaceTabActionHandlers
+    tabActions: WorkspaceTabActionHandlers,
+    floatingPane: FloatingPaneActionHandlers?
   ) -> [ActionDescriptor] {
     let opening = { @MainActor @Sendable (request: ActionRequest) in
-      openProgram(request, in: programs(), paneActions: paneActions, tabActions: tabActions)
+      openProgram(
+        request, in: programs(), paneActions: paneActions, tabActions: tabActions,
+        floatingPane: floatingPane)
     }
     return [
       descriptor(
@@ -99,7 +102,7 @@ extension BuiltInActions {
   /// The place decides which creation handler opens the program, and whether it can run.
   private static func openProgram(
     _ request: ActionRequest, in programs: [TerminalProgram], paneActions: PaneActionHandlers,
-    tabActions: WorkspaceTabActionHandlers
+    tabActions: WorkspaceTabActionHandlers, floatingPane: FloatingPaneActionHandlers?
   ) -> (availability: ActionAvailabilityEvaluator, open: AsyncActionHandler?) {
     func refused(_ reason: String, _ code: String) -> (
       availability: ActionAvailabilityEvaluator, open: AsyncActionHandler?
@@ -113,7 +116,8 @@ extension BuiltInActions {
     var place = program.openIn
     if case .string(let value)? = request.payload["place"] {
       guard let chosen = TerminalProgram.Place(rawValue: value) else {
-        return refused("place must be pane, split_right, split_down or tab.", "invalid_request")
+        return refused(
+          "place must be pane, split_right, split_down, tab or floating.", "invalid_request")
       }
       place = chosen
     }
@@ -122,6 +126,18 @@ extension BuiltInActions {
     case .splitRight: (paneActions.splitRightAvailability, paneActions.splitRightAsync)
     case .splitDown: (paneActions.splitDownAvailability, paneActions.splitDownAsync)
     case .tab: ({ _, _ in .available }, tabActions.createAsync)
+    case .floating:
+      (
+        { _, _ in
+          floatingPane?.canOpen() == true ? .available : .unavailable(floatingPaneAlreadyOpen)
+        },
+        { request, _, _, execute in
+          execute {
+            floatingPane?.open(program.id)
+            return .succeeded(ActionDispatchReceipt(actionID: request.id))
+          }
+        }
+      )
     }
   }
 

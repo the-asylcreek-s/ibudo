@@ -276,6 +276,109 @@ extension RemoteServersRuntimeTests {
     assertSuccess(try await graph.dispatchAsync(delete, confirmation: .confirmed(again.id)))
     XCTAssertEqual(server.deletedWorkspaces, ["project"])
   }
+
+  func testThePopupFollowsARebuiltGraphAndEndsWithItsServer() async throws {
+    let old = ServerIdentity(serverID: "mini-installation", epoch: "old")
+    let new = ServerIdentity(serverID: "mini-installation", epoch: "new")
+    let rows = ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())
+    let first = SessionPersistenceTransport(replies: [.layout("first", rows)], identity: old)
+    let second = SessionPersistenceTransport(replies: [.layout("second", rows)], identity: new)
+    let viewer = ServerIdentity(serverID: "local", epoch: "local-process")
+    let local = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil, database: StorageTestFixture.migratedDatabase(),
+      activityEventStore: InMemoryActivityEventSink(),
+      copyToPasteboard: { _ in }, defaultTerminalCWD: "/local-home",
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    let servers = RemoteServersRuntime(client: .init(transport: LocalRequestSpy())) { _, epoch in
+      try await Self.load(epoch == "old" ? first : second, epoch: epoch)
+    }
+    local.remoteServers = servers
+    configure(servers) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    servers.onGraphsChanged = { local.panePopup.reconcile() }
+    let id = UUID()
+    servers.apply(try listing(id, owner: old), identity: viewer)
+    try await waitUntil { servers.workspaceSections.first?.status == .connected }
+    let previous = try XCTUnwrap(servers.graph(for: old.serverID))
+    let workspaceID = previous.workspaceStore.selectedWorkspaceID
+    assertSuccess(
+      servers.dispatchSwitcherAction(
+        .select(.init(serverID: old.serverID, resourceID: workspaceID.rawValue)),
+        confirmation: .none))
+    let pane = try XCTUnwrap(
+      previous.workspaceStore.selectedTabStore.selectedTab?.paneContents.first?.id)
+    local.panePopup.open(pane)
+    XCTAssertEqual(previous.terminalRuntimeRegistry.popup.paneIDs, [pane])
+
+    servers.apply(try listing(id, owner: new), identity: viewer)
+    try await waitUntil { servers.workspaceSections.first?.status == .connected }
+    let rebuilt = try XCTUnwrap(servers.graph(for: old.serverID))
+
+    XCTAssertFalse(rebuilt === previous)
+    XCTAssertEqual(previous.terminalRuntimeRegistry.popup.paneIDs, [])
+    XCTAssertEqual(rebuilt.terminalRuntimeRegistry.popup.paneIDs, [pane])
+    XCTAssertEqual(local.panePopup.current?.paneID, pane)
+
+    servers.apply(try listing(nil, owner: new), identity: viewer)
+
+    XCTAssertNil(local.panePopup.current)
+    XCTAssertEqual(rebuilt.terminalRuntimeRegistry.popup.paneIDs, [])
+  }
+
+  func testTheFloatingPaneFollowsARebuiltGraphAndEndsWithItsServer() async throws {
+    let old = ServerIdentity(serverID: "mini-installation", epoch: "old")
+    let new = ServerIdentity(serverID: "mini-installation", epoch: "new")
+    let rows = ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())
+    let first = SessionPersistenceTransport(replies: [.layout("first", rows)], identity: old)
+    var second = first
+    let viewer = ServerIdentity(serverID: "local", epoch: "local-process")
+    let local = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil, database: StorageTestFixture.migratedDatabase(),
+      activityEventStore: InMemoryActivityEventSink(),
+      copyToPasteboard: { _ in }, defaultTerminalCWD: "/local-home",
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    let servers = RemoteServersRuntime(client: .init(transport: LocalRequestSpy())) { _, epoch in
+      try await Self.load(epoch == "old" ? first : second, epoch: epoch)
+    }
+    local.remoteServers = servers
+    configure(servers) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    servers.onGraphsChanged = { local.floatingPane.reconcile() }
+    let id = UUID()
+    servers.apply(try listing(id, owner: old), identity: viewer)
+    try await waitUntil { servers.workspaceSections.first?.status == .connected }
+    let previous = try XCTUnwrap(servers.graph(for: old.serverID))
+    assertSuccess(
+      servers.dispatchSwitcherAction(
+        .select(.init(serverID: old.serverID, resourceID: "base")), confirmation: .none))
+    let owner = previous.standInPaneCreateServer()
+    defer { local.floatingPane.panel?.dismiss() }
+    local.floatingPane.open()
+    try await waitUntil { local.floatingPane.paneID != nil }
+    let pane = try XCTUnwrap(local.floatingPane.paneID)
+    let tab = try XCTUnwrap(previous.workspaceStore.selectedTabStore.floatingTabID)
+
+    // The restarted server lists the floating tab as any other, in place of the second one.
+    let listed = String(decoding: try JSONEncoder().encode(rows), as: UTF8.self)
+      .replacingOccurrences(of: "tab-b", with: tab.rawValue)
+      .replacingOccurrences(of: "pane-c", with: pane.rawValue)
+    let restarted = try JSONDecoder().decode(ServerSessionSnapshot.self, from: Data(listed.utf8))
+    second = SessionPersistenceTransport(replies: [.layout("second", restarted)], identity: new)
+    servers.apply(try listing(id, owner: new), identity: viewer)
+    try await waitUntil { servers.workspaceSections.first?.status == .connected }
+    let rebuilt = try XCTUnwrap(servers.graph(for: old.serverID))
+
+    XCTAssertFalse(rebuilt === previous)
+    XCTAssertNil(previous.terminalRuntimeRegistry.floatingPaneID)
+    XCTAssertEqual(rebuilt.terminalRuntimeRegistry.floatingPaneID, pane)
+    XCTAssertEqual(rebuilt.workspaceStore.selectedTabStore.floatingTabID, tab)
+    XCTAssertEqual(rebuilt.workspaceStore.selectedTabStore.visibleTabs.map(\.id), ["tab-a"])
+    XCTAssertEqual(local.floatingPane.paneID, pane)
+
+    servers.apply(try listing(nil, owner: new), identity: viewer)
+
+    XCTAssertNil(local.floatingPane.paneID)
+    XCTAssertNil(rebuilt.terminalRuntimeRegistry.floatingPaneID)
+    XCTAssertTrue(owner.closedTabs.isEmpty)
+  }
 }
 
 @MainActor

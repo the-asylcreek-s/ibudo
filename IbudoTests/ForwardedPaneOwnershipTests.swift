@@ -50,6 +50,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertTrue(replacement.gitPanelMemory === graph.gitPanelMemory)
     defer { replacement.retire() }
     replacement.isDisplayed = true
+    replacement.terminalMetadata.isAppActive = { true }
     let replacementSurface = try XCTUnwrap(replacement.selectedSurface())
     let replacementTab = try XCTUnwrap(replacementSurface.tabID(for: pane))
     try await wait("replacement activity refresh") { await replacementOwner.activityWaits >= 1 }

@@ -121,3 +121,20 @@ struct WindowGlassBackground: NSViewRepresentable {
     nsView.updateTheme()
   }
 }
+
+/// The background of a pane in its own window, the same as a pane's in the main window.
+struct PaneWindowBackground: View {
+  var body: some View {
+    WindowGlassBackground()
+      .overlay { PaneRegionFills() }
+  }
+}
+
+/// What the main window has between its glass and a pane. Without these the same opacity looks
+/// greyer than the theme.
+struct PaneRegionFills: View {
+  var body: some View {
+    AppChromeStyle.regionSunkenFill
+      .overlay(AppChromeStyle.regionSunkenFill)
+  }
+}

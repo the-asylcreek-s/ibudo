@@ -38,11 +38,26 @@ public final class ManagedSSHCloseState {
   }
 }
 
+/// Redraws a view that shows a pane without its tab's surface.
+@MainActor
+@Observable
+public final class WorkspaceTabChanges {
+  public internal(set) var count = 0
+}
+
 @MainActor
 public final class WorkspaceTabStore {
   public let managedSSHCloseState = ManagedSSHCloseState()
-  public internal(set) var tabs: [WorkspaceTabRecord]
+  public let tabChanges = WorkspaceTabChanges()
+  public internal(set) var tabs: [WorkspaceTabRecord] {
+    didSet { tabChanges.count += 1 }
+  }
   public internal(set) var selectedTabID: WorkspaceTabID
+  /// The tab whose pane is in the floating window. It is never selected, and only this Mac's memory
+  /// holds it, so after a relaunch it is an ordinary tab.
+  public var floatingTabID: WorkspaceTabID? {
+    didSet { reindexTabs() }
+  }
   internal var composerDraftObservers: [UUID: (WorkspaceTabID) -> Void] = [:]
   internal var composerCommentObservers: [UUID: (WorkspaceTabID) -> Void] = [:]
   internal weak var lifecycleRecorder: WorkspaceTabLifecycleRecording?
@@ -149,8 +164,12 @@ public final class WorkspaceTabStore {
     if !incomingIDs.contains(selectedTabID) {
       let preceding = tabs.prefix { $0.id != selectedTabID }
       let following = tabs.dropFirst(preceding.count)
-      selectedTabID = (preceding.last { incomingIDs.contains($0.id) }
-        ?? following.first { incomingIDs.contains($0.id) } ?? records[0]).id
+      let selectable = { (tab: WorkspaceTabRecord) in
+        incomingIDs.contains(tab.id) && tab.id != self.floatingTabID
+      }
+      selectedTabID =
+        (preceding.last(where: selectable) ?? following.first(where: selectable)
+        ?? records.first { $0.id != floatingTabID } ?? records[0]).id
     }
 
     let existing = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
@@ -167,6 +186,7 @@ public final class WorkspaceTabStore {
       Self.nextNumericSuffix(
         after: records.flatMap { $0.layoutState.slotRecords.map(\.id.rawValue) }, prefix: "slot-")
     )
+    if floatingTabID != nil { reindexTabs() }
   }
 
   func preservingPresentation(
@@ -281,7 +301,7 @@ public final class WorkspaceTabStore {
 
   @discardableResult
   public func selectTab(_ id: WorkspaceTabID) -> WorkspaceTabSelectResult {
-    guard tabs.contains(where: { $0.id == id }) else {
+    guard id != floatingTabID, tabs.contains(where: { $0.id == id }) else {
       return .notFound(id)
     }
 
@@ -664,9 +684,12 @@ public final class WorkspaceTabStore {
   }
 
   internal func reindexTabs(updatedAt: Date? = nil) {
-    tabs = tabs.enumerated().map { offset, tab in
+    var shown = 0
+    tabs = tabs.map { tab in
       var tab = tab
-      tab.displayIndex = offset + 1
+      // Numbered last, so the tabs in the strip count from 1 without a gap.
+      if tab.id != floatingTabID { shown += 1 }
+      tab.displayIndex = tab.id == floatingTabID ? tabs.count : shown
       tab.fallbackTitle = "Tab \(tab.displayIndex)"
       if let updatedAt {
         tab.updatedAt = updatedAt

@@ -26,6 +26,8 @@ struct RuntimeLaunchShellActionInputs {
   var openSettings: @MainActor @Sendable () -> Void = {}
   var addServer: (@MainActor @Sendable () -> Void)?
   var editPrograms: (@MainActor @Sendable (String?) -> Void)?
+  var panePopup: (@MainActor @Sendable () -> PanePopupController?)?
+  var floatingPane: (@MainActor @Sendable () -> FloatingPaneController?)?
   var checkForUpdates: (@MainActor @Sendable () -> Void)?
   var showUsageReport: (@MainActor @Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
   var setServerEnabledAvailability: ActionAvailabilityEvaluator?
@@ -149,6 +151,8 @@ extension CommandRoutingLaunchBootstrap {
           return .succeeded(ActionDispatchReceipt(actionID: "program.edit"))
         }
       },
+      panePopup: inputs.panePopup.map(panePopupActions),
+      floatingPane: inputs.floatingPane.map(floatingPaneActions),
       checkForUpdates: inputs.checkForUpdates.map { checkForUpdates in
         { @Sendable in
           runOnMainActor(checkForUpdates)
@@ -156,6 +160,35 @@ extension CommandRoutingLaunchBootstrap {
         }
       }
     )
+  }
+
+  private nonisolated static func panePopupActions(
+    _ popup: @escaping @MainActor @Sendable () -> PanePopupController?
+  ) -> PanePopupActionHandlers {
+    PanePopupActionHandlers(
+      canOpen: {
+        Thread.isMainThread && MainActor.assumeIsolated { popup()?.openablePaneID != nil }
+      },
+      open: {
+        runOnMainActor {
+          guard let controller = popup(), let paneID = controller.openablePaneID else { return }
+          controller.open(paneID)
+        }
+      },
+      canPutBack: { Thread.isMainThread && MainActor.assumeIsolated { popup()?.current != nil } },
+      putBack: { runOnMainActor { popup()?.current?.putBack() } },
+      toggleMinimised: { runOnMainActor { popup()?.current?.toggleMinimised() } })
+  }
+
+  nonisolated static func floatingPaneActions(
+    _ floating: @escaping @MainActor @Sendable () -> FloatingPaneController?
+  ) -> FloatingPaneActionHandlers {
+    FloatingPaneActionHandlers(
+      canOpen: { Thread.isMainThread && MainActor.assumeIsolated { floating()?.canOpen == true } },
+      open: { program in runOnMainActor { floating()?.open(program: program) } },
+      canDock: { Thread.isMainThread && MainActor.assumeIsolated { floating()?.paneID != nil } },
+      showDockMenu: { runOnMainActor { floating()?.showDockMenu() } },
+      dock: { place in runOnMainActor { floating()?.dock(place) } })
   }
 
   private nonisolated static func openCommandPalette(
@@ -426,13 +459,20 @@ extension CommandRoutingLaunchBootstrap {
           request.id.rawValue == "settings.open"
             || request.id.rawValue == "servers.add"
             || request.id.rawValue == "program.edit"
+            || request.id.rawValue == "popup.open"
+            || request.id.rawValue == "terminal.new_floating_pane"
+            || request.id.rawValue == "program.open"
+              && inputs.runtimeReference.runtime?.floatingPane.canOpen == false
+            // Reopening a popup gives it the keyboard; minimising it returns to the pane.
+            || request.id.rawValue == "popup.minimise"
+              && inputs.runtimeReference.runtime?.panePopup.current?.isMinimised == false
             || request.id.rawValue == "ssh.upload_files"
             || request.id.rawValue == GitBranchActionID.openRenameCurrentBranchModal.rawValue
             || request.id.rawValue
               == GitBranchActionID.openCheckoutRemoteBranchModal.rawValue
         },
         focusCoordinator: inputs.focusTransitionCoordinator,
-        currentFocusWindow: { NSApplication.shared.keyWindow ?? NSApplication.shared.mainWindow },
+        currentFocusWindow: { NSApplication.shared.keyWindowExceptPopup ?? NSApp.mainWindow },
         focusTraceRecorder: inputs.focusTraceRecorder,
         presentSuccessfulResult: { result in
           guard case .succeeded(let receipt) = result else { return }

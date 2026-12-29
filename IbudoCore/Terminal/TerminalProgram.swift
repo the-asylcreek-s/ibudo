@@ -6,6 +6,7 @@ public struct TerminalProgram: Codable, Equatable, Identifiable, Sendable {
     case splitRight = "split_right"
     case splitDown = "split_down"
     case tab
+    case floating
 
     public var title: String {
       switch self {
@@ -13,6 +14,7 @@ public struct TerminalProgram: Codable, Equatable, Identifiable, Sendable {
       case .splitRight: "Split Right"
       case .splitDown: "Split Down"
       case .tab: "New Tab"
+      case .floating: "Floating Pane"
       }
     }
   }

@@ -20,6 +20,8 @@ final class RemoteServersRuntime {
 
   /// Called for each graph as it loads, before it is displayed: the palette follows its sources.
   var bindPalette: @MainActor (ForwardedWorkspaceGraph) -> Void = { _ in }
+  var floatingPane: @MainActor () -> FloatingPaneController? = { nil }
+  var panePopup: @MainActor () -> PanePopupController? = { nil }
 
   typealias LayoutLoad = (
     handshake: ServerHandshake, service: ServerSessionService,
@@ -821,6 +823,8 @@ final class RemoteServersRuntime {
       guard let self, let graph else { return false }
       return activeGraph === graph && isCurrent(graph)
     }
+    graph.floatingPane = { [weak self] in self?.floatingPane() }
+    graph.panePopup = { [weak self] in self?.panePopup() }
     bindPalette(graph)
     return graph
   }

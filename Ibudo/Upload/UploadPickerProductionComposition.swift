@@ -68,7 +68,8 @@ extension IbudoRuntime {
       guard let self else { return }
       let servers = remoteServers.copyPickerServers(origin: origin)
       let coordinator = resolveUploadPickerCoordinator()
-      let parent = NSApp.keyWindow ?? graph?.terminalRuntimeRegistry.mainWindow
+      let parent =
+        NSApp.keyWindowExceptPopup ?? graph?.terminalRuntimeRegistry.mainWindow
         ?? terminalRuntimeRegistry.mainWindow ?? NSApp.mainWindow
       Task { @MainActor [weak self] in
         await Task.yield()

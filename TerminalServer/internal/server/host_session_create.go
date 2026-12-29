@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -17,12 +18,15 @@ import (
 )
 
 // tab.create and workspace.create add a tab or workspace with one terminal. The
-// server mints the ids and writes rows only: the terminal process starts when an
-// app first attaches. Selection is per Mac and never written here.
+// server mints the ids, except a tab id the client names, and writes rows only:
+// the terminal process starts when an app first attaches. Selection is per Mac
+// and never written here.
 
 type tabCreateArguments struct {
 	SourcePaneID string `json:"sourcePaneID"`
 	Program      string `json:"program"`
+	// TabID lets the sender recognise its tab in the batch, which precedes the reply.
+	TabID string `json:"tabID"`
 }
 
 type workspaceCreateArguments struct {
@@ -50,6 +54,17 @@ func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.
 	args := decodeSessionRequest[tabCreateArguments](bytes.NewReader(arguments))
 	if args == nil || args.SourcePaneID == "" {
 		return nil, sessionRefusal("invalid_request")
+	}
+	if args.TabID != "" {
+		// Upper case only, as minted ids are, so two spellings cannot name two tabs.
+		if !hostapi.ValidUUID(args.TabID) || args.TabID != strings.ToUpper(args.TabID) {
+			return nil, sessionRefusal("invalid_request")
+		}
+		if err := requireTab(ctx, tx, args.TabID); err == nil {
+			return nil, sessionRefusal("invalid_request")
+		} else if !errors.Is(err, sessionRefusal("tab_not_found")) {
+			return nil, err
+		}
 	}
 	source, err := readSessionPane(ctx, tx, args.SourcePaneID)
 	if errors.Is(err, sessionRefusal("pane_not_found")) {
@@ -98,7 +113,7 @@ func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.
 	}
 	created := newTab{
 		windowID: sourceTab.WindowID, workspaceID: sourceTab.WorkspaceID, position: next,
-		tabID: ids[0], paneID: ids[1], slotID: ids[2], cwd: cwd,
+		tabID: cmp.Or(args.TabID, ids[0]), paneID: ids[1], slotID: ids[2], cwd: cwd,
 	}
 	if launch != nil {
 		created.ssh = launch.spec

@@ -11,7 +11,7 @@ typealias FilePreviewRuntimeLoader =
 @Observable
 final class FilePreviewRuntimeModel {
   private(set) var workspaceID: WorkspaceID
-  private(set) var tabID: WorkspaceTabID
+  var tabID: WorkspaceTabID
   private(set) var paneID: PaneContentID
   private(set) var context: FilePreviewPaneContext
   private(set) var generation: FilePreviewRequestGeneration = .initial

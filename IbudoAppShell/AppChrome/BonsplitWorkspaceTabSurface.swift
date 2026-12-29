@@ -47,6 +47,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   @ObservationIgnored public var confirmAction: ActionConfirmationRequester
   /// Installation ID of the server that owns these panes; it scopes copied pane IDs.
   @ObservationIgnored public var paneOwnerServerID: @MainActor () -> String? = { nil }
+  @ObservationIgnored public var openInPopup: @MainActor (PaneContentID) -> Void = { _ in }
   @ObservationIgnored private var interactionFocusRealizedHandler:
     ((PaneContentID, String) -> Void)?
   weak var layoutLifecycleRecorder: PaneLayoutLifecycleRecording?

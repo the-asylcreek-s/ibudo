@@ -22,6 +22,10 @@ public enum ShortcutRouteOwner: Equatable, Sendable {
   case commandPalette
   case composer
   case leader
+  case popup
+  case floatingPane
+  /// The floating pane's own close. The window that had the key closes itself.
+  case floatingPaneClose
 }
 
 public struct ShortcutRouteContext: Equatable, Sendable {
@@ -34,6 +38,10 @@ public struct ShortcutRouteContext: Equatable, Sendable {
   public let firstResponderHasMarkedText: Bool
   public let paneKeyboardFocused: Bool
   public let terminalFocused: Bool
+  public let popupFocused: Bool
+  public let floatingPaneFocused: Bool
+  /// Whether the pane in the popup or the floating pane is an SSH one.
+  public let paneWindowHoldsSSH: Bool
   public let actionContext: ActionContextSnapshot
 
   public init(
@@ -46,6 +54,9 @@ public struct ShortcutRouteContext: Equatable, Sendable {
     firstResponderHasMarkedText: Bool = false,
     paneKeyboardFocused: Bool? = nil,
     terminalFocused: Bool = false,
+    popupFocused: Bool = false,
+    floatingPaneFocused: Bool = false,
+    paneWindowHoldsSSH: Bool = false,
     actionContext: ActionContextSnapshot
   ) {
     self.activeContexts = activeContexts
@@ -57,6 +68,9 @@ public struct ShortcutRouteContext: Equatable, Sendable {
     self.firstResponderHasMarkedText = firstResponderHasMarkedText
     self.paneKeyboardFocused = paneKeyboardFocused ?? terminalFocused
     self.terminalFocused = terminalFocused
+    self.popupFocused = popupFocused
+    self.floatingPaneFocused = floatingPaneFocused
+    self.paneWindowHoldsSSH = paneWindowHoldsSSH
     self.actionContext = actionContext
   }
 }
@@ -218,6 +232,10 @@ public struct ShortcutRouter: Sendable {
     _ event: ShortcutKeyEvent,
     context: ShortcutRouteContext
   ) -> ShortcutRouteDecision {
+    if context.popupFocused || context.floatingPaneFocused {
+      return paneWindowRoute(event, context: context)
+    }
+
     if context.commandPaletteOpen {
       if StandardMacCommand(shortcut: event.shortcut) != nil {
         return .appKitPassthrough
@@ -286,6 +304,52 @@ public struct ShortcutRouter: Sendable {
     }
 
     return .appKitPassthrough
+  }
+
+  /// The popup and the floating pane hold one terminal each. Their keys never start the leader or
+  /// act on the main window.
+  private func paneWindowRoute(
+    _ event: ShortcutKeyEvent,
+    context: ShortcutRouteContext
+  ) -> ShortcutRouteDecision {
+    if context.firstResponderHasMarkedText {
+      return .nativeInputPassthrough
+    }
+    if StandardMacCommand(shortcut: event.shortcut) != nil {
+      return .appKitPassthrough
+    }
+    let contexts = (context.paneWindowHoldsSSH ? [.sshPane] : []) + Self.paneWindowContexts
+    guard let binding = map.binding(for: event.shortcut, in: contexts) else {
+      return .terminalPassthrough
+    }
+    if binding.request.id == "input.send_key" {
+      return .dispatch(binding.request, context.actionContext)
+    }
+    if context.floatingPaneFocused {
+      if binding.request.id == "pane.close" {
+        return .handled(.floatingPaneClose)
+      }
+      if binding.request.id == "terminal.dock_floating_pane" {
+        return .dispatch(binding.request, context.actionContext)
+      }
+      if let place = FloatingPaneDock.allCases.first(where: {
+        [$0.actionID, $0.openingActionID].contains(binding.request.id)
+      }) {
+        return .dispatch(ActionRequest(id: place.actionID), context.actionContext)
+      }
+      // A key with ⌘ is consumed, so the menu cannot run it on the main window. The rest is the
+      // program's.
+      return event.shortcut.normalized.split(separator: "-").contains("cmd")
+        ? .handled(.floatingPane) : .terminalPassthrough
+    }
+    if binding.request.id.rawValue.hasPrefix("popup.") {
+      return .dispatch(binding.request, context.actionContext)
+    }
+    if binding.request.id == "pane.close" {
+      return .dispatch(ActionRequest(id: "popup.put_back"), context.actionContext)
+    }
+    // Consumed, so the menu cannot run it on the main window instead.
+    return .handled(.popup)
   }
 
   private func routePendingLeader(
@@ -403,7 +467,10 @@ public struct ShortcutRouter: Sendable {
     case .handled(.shortcutRecorder),
       .handled(.modal),
       .handled(.commandPalette),
-      .handled(.composer):
+      .handled(.composer),
+      .handled(.popup),
+      .handled(.floatingPane),
+      .handled(.floatingPaneClose):
       return preLeaderDecision
     case .appKitPassthrough where context.modalState == .active || context.commandPaletteOpen:
       return preLeaderDecision
@@ -495,6 +562,12 @@ public struct ShortcutRouter: Sendable {
     "abdefhklnoptvy".map { Shortcut("ctrl-\($0)") })
 
   private static let nativeInputOwnedShortcuts = ShortcutKeyName.nativeTextInputOwnedShortcuts
+
+  /// The contexts that can act on a terminal pane or its window. Panel and palette contexts stay
+  /// out: they bind plain keys such as Return.
+  private static let paneWindowContexts: [KeymapContext] = [
+    .terminalPane, .pane, .workspaceTab, .workspace,
+  ]
 
   private static let paneKeymapContexts: Set<KeymapContext> = [
     .browserPane,

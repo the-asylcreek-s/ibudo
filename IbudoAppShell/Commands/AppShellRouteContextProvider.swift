@@ -115,6 +115,18 @@ public enum AppShellRouteContextProvider {
   @MainActor
   public static func freshRouteContext(for event: NSEvent) -> ShortcutRouteContext {
     let window = event.window
+    // Ahead of the focus coordinator, which describes the main window's focus.
+    if let window = window as? PaneWindow {
+      var actionContext = currentActionContext()
+      actionContext.focusedWindowID = String(window.windowNumber)
+      return ShortcutRouteContext(
+        activeContexts: [],
+        firstResponderHasMarkedText: ShortcutEventAdapter.responderHasMarkedText(
+          window.firstResponder),
+        terminalFocused: true, popupFocused: window is PanePopupPanel,
+        floatingPaneFocused: window is FloatingPanePanel, paneWindowHoldsSSH: window.holdsSSH,
+        actionContext: actionContext)
+    }
     return routeContext(
       for: event,
       currentActionContext: currentActionContext,

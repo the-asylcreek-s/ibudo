@@ -96,7 +96,8 @@ extension ForwardedWorkspaceGraph {
       browserCoordinator.releaseRuntime(for: pane.content.id)
       git?.releaseDiffRuntime(for: pane.content.id)
     }
-    for pane in inserted {
+    // A hidden graph views no SSH connection for a new pane, also while a popup keeps one.
+    for pane in inserted where isDisplayed || pane.content.kind != .sshTerminal {
       terminalBootstrap.prepareSyncedPane(pane.content, in: pane.tabID)
     }
     if !removed.isEmpty { pagePorts.panesRemoved() }

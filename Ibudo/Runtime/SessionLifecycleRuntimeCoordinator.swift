@@ -99,7 +99,8 @@ extension IbudoRuntime {
     confirmQuit: @escaping @MainActor () -> Bool = ApplicationQuitConfirmation.confirm
   ) -> Task<Bool, Never> {
     return Task { @MainActor in
-      let requiresConfirmation = terminalRuntimeRegistry.needsConfirmQuit
+      guard let asked = await floatingPane.closeForQuit() else { return false }
+      let requiresConfirmation = !asked && terminalRuntimeRegistry.needsConfirmQuit
       let span = runtimeTraceRecorder.startSpan(
         name: "app.quit", category: .action,
         attributes: ["confirmation_required": .bool(requiresConfirmation)])

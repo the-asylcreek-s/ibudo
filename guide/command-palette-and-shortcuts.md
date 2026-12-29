@@ -74,6 +74,7 @@ Change the leader key or hint delay in **Settings → Keybindings** (or `keymap.
 | `⌃⌘=` | Make panes the same size |
 | `⌘⌥↩` | Maximize or restore pane |
 | `⌘W` | Close active pane |
+| `⌃⌘M` | Minimise or reopen the last used [popup](panes-and-layouts.md#popup) |
 
 ### Context-specific
 

@@ -18,14 +18,27 @@ public struct SessionSavedValues: Equatable, Sendable {
 
 extension WorkspaceTabStore {
   /// Replaces the tab in place, keeping this device's view state, or appends it. Order is set
-  /// separately by `orderSessionTabs`; selection is never touched.
+  /// separately by `orderSessionTabs`; selection is never touched. `panesElsewhere` are the panes
+  /// the other tabs had before the batch, so one that moved here keeps its live state.
   @discardableResult
-  public func installSessionTab(_ record: WorkspaceTabRecord, saved: SessionSavedValues) -> Bool {
+  public func installSessionTab(
+    _ record: WorkspaceTabRecord, saved: SessionSavedValues,
+    panesElsewhere: [PaneContentRecord] = []
+  ) -> Bool {
+    var record = record
+    for index in record.paneContents.indices {
+      let id = record.paneContents[index].id
+      guard let previous = panesElsewhere.first(where: { $0.id == id }) else { continue }
+      record.paneContents[index].preserveViewerState(
+        from: previous, savedTerminalDirectory: saved.terminalDirectories[id])
+      record.paneContents[index].preserveLocalPaneState(from: previous)
+    }
     if let index = tabs.firstIndex(where: { $0.id == record.id }) {
       tabs[index] = mergingLocalState(of: tabs[index], into: record, saved: saved)
     } else {
       tabs.append(record)
     }
+    if floatingTabID != nil { reindexTabs() }
     pruneSessionBookkeeping()
     nextPaneSlotIndex = max(
       nextPaneSlotIndex,
@@ -41,7 +54,12 @@ extension WorkspaceTabStore {
     guard tabs.count > 1, let index = tabs.firstIndex(where: { $0.id == id }) else { return false }
     tabs.remove(at: index)
     reindexTabs()
-    if selectedTabID == id { selectedTabID = tabs[max(index - 1, 0)].id }
+    if selectedTabID == id {
+      // The nearest tab before it, else after it. The floating tab only when it is all there is.
+      let preceding = tabs[..<index].last { $0.id != floatingTabID }
+      selectedTabID =
+        (preceding ?? tabs[index...].first { $0.id != floatingTabID } ?? tabs[0]).id
+    }
     pruneSessionBookkeeping()
     return true
   }

@@ -4,6 +4,7 @@ import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
+import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoAppShell
@@ -105,6 +106,61 @@ extension ForwardedPaneOwnershipTests {
 
     XCTAssertNil(registry.managedSSHResource(for: Self.sshPane))
     XCTAssertEqual(stream.adapter.destroyedPaneContentIDs, [Self.sshPane])
+  }
+
+  func testHidingTheGraphKeepsTheSSHViewerOfThePopupPane() async throws {
+    try await assertHidingKeepsTheViewer {
+      $0.popup.paneIDs = $1.map { [$0] } ?? []
+    }
+  }
+
+  func testHidingTheGraphKeepsTheSSHViewerOfTheFloatingPane() async throws {
+    try await assertHidingKeepsTheViewer { $0.floatingPaneID = $1 }
+  }
+
+  private func assertHidingKeepsTheViewer(
+    ofPaneMarkedBy mark: (TerminalRuntimeRegistry, PaneContentID?) -> Void
+  ) async throws {
+    let (stream, resource) = try await startSSHWorkspaceStream()
+    let graph = stream.graph
+    defer { graph.retire() }
+    let registry = graph.terminalRuntimeRegistry
+    select(Self.sshWorkspace, on: graph)
+    await stream.owner.publishSSH(state: "connected", milestones: [])
+    try await eventually { registry.managedSSHResource(for: Self.sshPane) == resource }
+    select("base", on: graph)
+    mark(registry, Self.sshPane)
+
+    graph.isDisplayed = false
+
+    XCTAssertEqual(registry.managedSSHResource(for: Self.sshPane), resource)
+    XCTAssertEqual(stream.adapter.destroyedPaneContentIDs, [])
+    mark(registry, nil)
+    graph.refreshManagedSSHViewers()
+    XCTAssertEqual(stream.adapter.destroyedPaneContentIDs, [Self.sshPane])
+  }
+
+  func testAReconnectTakesUpThePopupPaneOfAnotherWorkspace() async throws {
+    let (stream, resource) = try await startSSHWorkspaceStream()
+    let graph = stream.graph
+    defer { graph.retire() }
+    let registry = graph.terminalRuntimeRegistry
+    select(Self.sshWorkspace, on: graph)
+    await stream.owner.publishSSH(state: "connected", milestones: [])
+    try await eventually { registry.managedSSHResource(for: Self.sshPane) == resource }
+    select("base", on: graph)
+    registry.popup.paneIDs = [Self.sshPane]
+    let layout = SessionPersistenceTransport.Reply.layout(
+      "again", ServerSessionSnapshot(rows: stream.rows))
+
+    graph.suspend()
+    try graph.resume(JSONDecoder().decode(ServerSessionService.ReadResult.self, from: layout.encoded()))
+    await stream.owner.publishSSH(state: "failed", milestones: [])
+
+    try await eventually {
+      stream.tab("tab-ssh")?.paneContents.first?.sshTerminalContext?.startupProgress?.canReconnect
+        == true
+    }
   }
 
   /// A failed surface drops its managed binding but keeps its entry; hiding must still destroy it,

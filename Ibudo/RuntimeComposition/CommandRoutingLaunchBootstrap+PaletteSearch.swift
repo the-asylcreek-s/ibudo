@@ -505,7 +505,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   }
 
   /// `homeDirectory` belongs to the Mac running the pane, so a remote path is never shortened.
-  private static func paneDetail(_ pane: PaneContentRecord) -> String? {
+  static func paneDetail(_ pane: PaneContentRecord) -> String? {
     func abbreviated(_ path: String) -> String {
       let home = pane.homeDirectory
       if path == home { return "~" }

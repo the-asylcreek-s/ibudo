@@ -408,7 +408,7 @@ extension WorkspaceTabActionHandlers {
     { request, context in
       MainActor.assumeIsolated {
         let store = store(context)
-        let last = movesLeft(request) ? store.tabs.first : store.tabs.last
+        let last = movesLeft(request) ? store.visibleTabs.first : store.visibleTabs.last
         guard targetTabID(request, context: context, in: store) == last?.id else {
           return .available
         }
@@ -425,7 +425,7 @@ extension WorkspaceTabActionHandlers {
   ) -> TitleOrderPrepare {
     let reorder = reorderPreparation(store, reporter: reporter)
     return { request, context in
-      let tabs = store(context).tabs.map(\.id)
+      let tabs = store(context).visibleTabs.map(\.id)
       let tabID = targetTabID(request, context: context, in: store(context))
       guard let index = tabs.firstIndex(of: tabID) else { return .refused(workspaceTabNotFound()) }
       let destination = movesLeft(request) ? max(0, index - 1) : index + 2

@@ -69,7 +69,8 @@ public enum BuiltInActions {
       snippetActions: snippetActions
     )
     descriptors += programDescriptors(
-      programs: programs, paneActions: paneActions, tabActions: workspaceTabActions)
+      programs: programs, paneActions: paneActions, tabActions: workspaceTabActions,
+      floatingPane: shellActions.floatingPane)
     descriptors.append(
       descriptor(
         id: "diagnostics.copy_action_context",
@@ -137,6 +138,8 @@ public enum BuiltInActions {
       setServerEnabledAvailability: shellActions.setServerEnabledAvailability,
       setServerEnabledHandler: shellActions.setServerEnabled
     )
+      + panePopupDescriptors(shellActions.panePopup)
+      + floatingPaneDescriptors(shellActions.floatingPane)
       + workspaceActionDescriptors(actions: workspaceActions)
       + workspaceTabDescriptors(actions: workspaceTabActions)
       + paneActionDescriptors(actions: paneActions)

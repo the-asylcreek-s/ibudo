@@ -298,6 +298,8 @@ enum CommandRoutingLaunchBootstrap {
       firstResponderHasMarkedText: routeContext.firstResponderHasMarkedText,
       paneKeyboardFocused: routeContext.paneKeyboardFocused,
       terminalFocused: routeContext.terminalFocused,
+      popupFocused: routeContext.popupFocused,
+      floatingPaneFocused: routeContext.floatingPaneFocused,
       actionContext: actionContext
     )
 
@@ -470,6 +472,9 @@ enum CommandRoutingLaunchBootstrap {
     let decision = result.decision
     // Modal default/cancel controls still need AppKit delivery after routing blocks workspace actions.
     if decision == .handled(.modal) { return .appKitPassthrough }
+    if decision == .handled(.floatingPaneClose) {
+      (event.window as? FloatingPanePanel)?.requestClose()
+    }
     if routeContext.commandPaletteOpen, decision == .nativeInputPassthrough {
       recordKeyboardMenuFallbackHandled(event, paletteOwned: true)
       CommandPaletteKeyboardInput.deliver(event)
@@ -491,6 +496,15 @@ enum CommandRoutingLaunchBootstrap {
     }
 
     guard runtime.keyboardDispatchDeduplicator.claim(event: event, keyEvent: keyEvent) else {
+      return decision
+    }
+
+    // The action sends to the server on screen, and this window's pane can be another server's.
+    if request.id == "input.send_key", let window = event.window as? PaneWindow {
+      if case .string(let key)? = request.payload["key"], let key = InputKeyStroke(key) {
+        window.sendKey(key)
+      }
+      recordKeyboardMenuFallbackHandled(event)
       return decision
     }
 

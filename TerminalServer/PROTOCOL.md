@@ -529,12 +529,14 @@ renaming it into place. Only `version: 1` is required.
 
 `newPanePosition` and `newTabPosition` are `end` (the default) or
 `after_current`; any other value makes the policy invalid. They decide where
-`pane.create` with `sameSlot`, `diff.open` and `tab.create` put the new item.
+`pane.create` with `sameSlot`, `diff.open` and `tab.create` put the new item, and
+where `pane.move_to_tab` with `sameSlot` puts the moved pane.
 
 `programs` is an array of
 `{id,name,command,folder?,openIn,closeOnQuit}`; absent means none. `openIn` is
-`pane`, `split_right`, `split_down` or `tab`. A blank `id` or `command`, a control
-character in a string or another `openIn` makes the policy invalid.
+`pane`, `split_right`, `split_down`, `tab` or `floating`. A blank `id` or
+`command`, a control character in a string or another `openIn` makes the policy
+invalid.
 `server.info.programs` repeats the array in the same order, empty when there are
 none. See "Programs".
 
@@ -826,8 +828,9 @@ the client can resend once before the original deadline, using the same
 | `pane.move_to_slot` | `{paneID,targetSlotID,targetIndex?}` | Moves the pane into a slot of its tab. See "Layout commands". |
 | `pane.reorder_in_slot` | `{paneID,targetIndex}` | Moves the pane within its slot. See "Layout commands". |
 | `pane.split_with_pane` | `{paneID,targetSlotID,edge}` | Moves the pane into a new slot on one edge of a slot. See "Layout commands". |
+| `pane.move_to_tab` | `{paneID,targetPaneID,placement}` | Moves the pane next to a pane in another tab of the same workspace. See below. |
 | `layout.set_ratio` | `{workspaceTabID,branchID,ratio}` | Sets a divider's ratio. See "Layout commands". |
-| `tab.create` | `{sourcePaneID,program?}` | Adds a tab with one terminal at the end of the source pane's workspace, or after the source tab per the terminal policy. See below. |
+| `tab.create` | `{sourcePaneID,program?,tabID?}` | Adds a tab with one terminal at the end of the source pane's workspace, or after the source tab per the terminal policy. See below. |
 | `workspace.create` | `{name?}` | Adds a workspace with one tab and one terminal. See below. |
 | `workspace.delete` | `{workspaceID,acknowledged?}` | Deletes the workspace with its tabs and panes. See below. |
 | `file_preview.set_metadata` | `{paneID,metadata}` | Sets the preview metadata. |
@@ -1185,8 +1188,8 @@ with no `created`. Each writes the tab's layout row and the pane rows whose
 `position` changed (positions are renumbered in layout order), and nothing else.
 Selection and focus are device state and are never written.
 
-- The pane operations take the tab from the pane's row. A slot of another tab is
-  `slot_not_found`; the server never moves a pane between tabs.
+- These pane operations take the tab from the pane's row. A slot of another tab
+  is `slot_not_found`. Only `pane.move_to_tab` moves a pane between tabs.
 - `pane.move_to_slot` puts the pane in the slot at `targetIndex`, clamped to the
   slot's length; omitted appends. A source slot the move empties is removed and
   its sibling takes the parent split's place. Moving within the pane's own slot
@@ -1211,13 +1214,31 @@ unknown `edge`), `pane_not_found`, `tab_not_found`, `slot_not_found`,
 `branch_not_found`, `invalid_layout` (including a layout that fails validation
 after the edit). Each refusal writes nothing.
 
+##### `pane.move_to_tab`
+
+Moves `paneID` into the tab that holds `targetPaneID`. `placement` is as for
+`pane.create`: `sameSlot` adds it to the target pane's slot (following
+`newPanePosition`), `splitRight` and `splitBelow` put it in a new slot beside or
+below that slot. Both panes must be in the same workspace and in different tabs.
+
+The pane keeps its id, terminal, SSH connection and status. Its row and payload
+take the new `workspaceTabID`; a running shell keeps its `IBUDO_WORKSPACE_TAB_ID`.
+A tab the move empties is deleted with its layout, its composer comments go to
+the target pane's tab as far as they fit there, and later tabs are renumbered;
+otherwise its layout closes over the pane. It is all one batch. The reply is `{commandId,sequence}` with no `created`. Selection and
+focus are never written.
+
+Codes: `invalid_request` (a missing id, an unknown `placement`, the same tab,
+another workspace, a `diff` pane), `pane_not_found`, `tab_not_found`,
+`invalid_layout`. Each refusal writes nothing.
+
 ##### `tab.create`, `workspace.create` and `workspace.delete`
 
-The server mints the ids and writes rows only: a new terminal process starts when
-an app first attaches to its pane. Selection and focus are device state and are
-never written: the app that asked selects what was created, once the rows have
-arrived. No command deletes the default workspace or leaves a workspace without
-tabs.
+The server mints the ids, except a `tabID` sent with `tab.create`, and writes
+rows only: a new terminal process starts when an app first attaches to its pane.
+Selection and focus are device state and are never written: the app that asked
+selects what was created, once the rows have arrived. No command deletes the
+default workspace or leaves a workspace without tabs.
 
 - `tab.create` adds a tab at the end of the source pane's workspace, or right
   after the source tab when the terminal policy `newTabPosition` is
@@ -1226,6 +1247,9 @@ tabs.
   one-slot layout. The terminal starts in the source pane's reported directory,
   else its requested one, else the source tab's first terminal's, else the home
   directory. `result.created` is `{tabID,paneID,slotID}`.
+  `tabID`, when sent, is the new tab's id: an upper-case UUID that no tab has.
+  The sender can then recognise the tab in the batch, which arrives before the
+  reply. A malformed or taken id is `invalid_request`.
 - `workspace.create` adds a workspace after the last one in the window of the
   first workspace by position. A blank `name` (after trimming) becomes
   `Workspace N` (N = workspaces in that window + 1). It is never the default
@@ -1274,8 +1298,9 @@ program; a focus report alone does not. When that command ends (`D`) with exit
 code 0 while the pane's shell is in the foreground and `closeOnQuit` is true,
 the server hangs up the shell and treats it as an exit with code 0 (see
 "Terminal exit policy"). Otherwise the shell stays. A prompt mark (`A` or `B`)
-with the pane's shell in the foreground after `C` also ends the run, and the
-shell stays: the `D` before it was missed.
+with the pane's shell in the foreground after `C` also ends the run: like a `D`
+if the last one had exit code 0, else the shell stays. A prompt hook can hold the
+foreground while these marks arrive, so the server looks again for 2 s after each.
 
 In a managed SSH terminal only a mark types the command (`B`, or 200 ms after
 `A`), never a timeout, and `input` sent before the connection is `connected` (it

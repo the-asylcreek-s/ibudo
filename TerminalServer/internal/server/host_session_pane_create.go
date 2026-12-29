@@ -191,26 +191,9 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
-	slotID := slot.ID
-	switch args.Placement {
-	case paneCreatePlacementSame:
-		err = h.addPaneToSlot(state, slotID, args.SourcePaneID, paneID, now)
-	default:
-		var branchID string
-		if slotID, err = h.mintSessionID(); err == nil {
-			branchID, err = h.mintSessionID()
-		}
-		if err != nil {
-			return nil, sessionRefusal("internal_error")
-		}
-		axis := layout.AxisHorizontal
-		if args.Placement == paneCreatePlacementBelow {
-			axis = layout.AxisVertical
-		}
-		err = state.SplitSlot(layout.Split{TargetSlotID: slot.ID, NewSlotID: slotID, BranchID: branchID, PaneID: paneID, Axis: axis}, now)
-	}
+	slotID, err := h.placePane(state, args.Placement, slot.ID, args.SourcePaneID, paneID, now)
 	if err != nil {
-		return nil, sessionRefusal("invalid_layout")
+		return nil, err
 	}
 	title := paneTitlePrefix[args.Kind] + strconv.Itoa(nextPaneNumber(panes))
 	if args.Kind == "sshTerminal" {
@@ -237,6 +220,31 @@ func (h *hostServices) addPaneToSlot(state *layout.State, slotID, sourceID, pane
 		return state.InsertPaneAfter(sourceID, paneID, now)
 	}
 	return state.AppendPane(slotID, paneID, now)
+}
+
+// placePane adds a pane the layout does not hold, where placement says relative
+// to targetID and its slot, and returns the slot that now holds it.
+func (h *hostServices) placePane(state *layout.State, placement, slotID, targetID, paneID string, now time.Time) (string, error) {
+	var err error
+	if placement == paneCreatePlacementSame {
+		err = h.addPaneToSlot(state, slotID, targetID, paneID, now)
+	} else {
+		split := layout.Split{TargetSlotID: slotID, PaneID: paneID, Axis: layout.AxisHorizontal}
+		if placement == paneCreatePlacementBelow {
+			split.Axis = layout.AxisVertical
+		}
+		if split.NewSlotID, err = h.mintSessionID(); err == nil {
+			split.BranchID, err = h.mintSessionID()
+		}
+		if err != nil {
+			return "", sessionRefusal("internal_error")
+		}
+		slotID, err = split.NewSlotID, state.SplitSlot(split, now)
+	}
+	if err != nil {
+		return "", sessionRefusal("invalid_layout")
+	}
+	return slotID, nil
 }
 
 // writeNewPane stores a pane the layout already holds: its row, the siblings
@@ -320,14 +328,18 @@ func sourcePaneIndex(ctx context.Context, tx *sql.Tx, panes []sessionPaneTab, so
 
 // checkPlacement checks the tab, the source and where the new pane goes.
 func (a *paneCreateArguments) checkPlacement() error {
-	if a == nil || a.WorkspaceTabID == "" || a.SourcePaneID == "" {
+	if a == nil || a.WorkspaceTabID == "" || a.SourcePaneID == "" || !validPlacement(a.Placement) {
 		return sessionRefusal("invalid_request")
 	}
-	switch a.Placement {
+	return nil
+}
+
+func validPlacement(placement string) bool {
+	switch placement {
 	case paneCreatePlacementSame, paneCreatePlacementRight, paneCreatePlacementBelow:
-		return nil
+		return true
 	}
-	return sessionRefusal("invalid_request")
+	return false
 }
 
 func (a *paneCreateArguments) check() error {
@@ -366,6 +378,14 @@ func (a *paneCreateArguments) check() error {
 
 func paneCreated(paneID, slotID, outcome string) map[string]string {
 	return map[string]string{"paneID": paneID, "slotID": slotID, "outcome": outcome}
+}
+
+func paneIDs(panes []sessionPaneTab) []string {
+	ids := make([]string, len(panes))
+	for i, pane := range panes {
+		ids[i] = pane.ID
+	}
+	return ids
 }
 
 func readTabPanes(ctx context.Context, tx *sql.Tx, tabID string) ([]sessionPaneTab, error) {

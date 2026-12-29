@@ -17,7 +17,7 @@ final class ViewerStream {
   let owner: OwnerPaneService
   private let sources: StreamSources
   private let identity: ServerIdentity
-  private var rows: SessionRowSnapshot
+  private(set) var rows: SessionRowSnapshot
   private var sequence: UInt64 = 1
 
   init(

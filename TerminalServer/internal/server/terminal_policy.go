@@ -106,7 +106,7 @@ func validProgram(p hostapi.Program) bool {
 		}
 	}
 	return strings.TrimSpace(p.ID) != "" && strings.TrimSpace(p.Command) != "" &&
-		slices.Contains([]string{"pane", "split_right", "split_down", "tab"}, p.OpenIn)
+		slices.Contains([]string{"pane", "split_right", "split_down", "tab", "floating"}, p.OpenIn)
 }
 
 // program finds id in the owner's policy and the folder it starts in, "" for the

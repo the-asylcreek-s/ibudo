@@ -386,6 +386,18 @@
                       "description" : "Maximize or Restore Pane"
                     },
                     {
+                      "const" : "popup.minimise",
+                      "description" : "Minimise or Reopen Popup"
+                    },
+                    {
+                      "const" : "popup.open",
+                      "description" : "Open in Popup"
+                    },
+                    {
+                      "const" : "popup.put_back",
+                      "description" : "Put Back Popup"
+                    },
+                    {
                       "const" : "program.edit",
                       "description" : "Edit Programs…"
                     },
@@ -432,6 +444,30 @@
                     {
                       "const" : "ssh_profile.insert_login_password",
                       "description" : "Insert SSH Login Password"
+                    },
+                    {
+                      "const" : "terminal.dock_floating_pane",
+                      "description" : "Dock Floating Pane"
+                    },
+                    {
+                      "const" : "terminal.dock_floating_pane_as_pane",
+                      "description" : "Dock Floating Pane as New Pane"
+                    },
+                    {
+                      "const" : "terminal.dock_floating_pane_as_tab",
+                      "description" : "Dock Floating Pane as New Tab"
+                    },
+                    {
+                      "const" : "terminal.dock_floating_pane_down",
+                      "description" : "Dock Floating Pane Below"
+                    },
+                    {
+                      "const" : "terminal.dock_floating_pane_right",
+                      "description" : "Dock Floating Pane to the Right"
+                    },
+                    {
+                      "const" : "terminal.new_floating_pane",
+                      "description" : "New Floating Pane"
                     },
                     {
                       "const" : "terminal.new_pane",
@@ -4971,6 +5007,87 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "popup.minimise"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "popup.open"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "popup.put_back"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "program.edit"
                           }
                         ],
@@ -5893,6 +6010,168 @@
                         "items" : [
                           {
                             "const" : "ssh_profile.insert_login_password"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "terminal.dock_floating_pane"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "terminal.dock_floating_pane_as_pane"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "terminal.dock_floating_pane_as_tab"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "terminal.dock_floating_pane_down"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "terminal.dock_floating_pane_right"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "terminal.new_floating_pane"
                           }
                         ],
                         "minItems" : 1
@@ -7652,6 +7931,18 @@
                           "description" : "Maximize or Restore Pane"
                         },
                         {
+                          "const" : "popup.minimise",
+                          "description" : "Minimise or Reopen Popup"
+                        },
+                        {
+                          "const" : "popup.open",
+                          "description" : "Open in Popup"
+                        },
+                        {
+                          "const" : "popup.put_back",
+                          "description" : "Put Back Popup"
+                        },
+                        {
                           "const" : "program.edit",
                           "description" : "Edit Programs…"
                         },
@@ -7774,6 +8065,30 @@
                         {
                           "const" : "ssh_profile.insert_login_password",
                           "description" : "Insert SSH Login Password"
+                        },
+                        {
+                          "const" : "terminal.dock_floating_pane",
+                          "description" : "Dock Floating Pane"
+                        },
+                        {
+                          "const" : "terminal.dock_floating_pane_as_pane",
+                          "description" : "Dock Floating Pane as New Pane"
+                        },
+                        {
+                          "const" : "terminal.dock_floating_pane_as_tab",
+                          "description" : "Dock Floating Pane as New Tab"
+                        },
+                        {
+                          "const" : "terminal.dock_floating_pane_down",
+                          "description" : "Dock Floating Pane Below"
+                        },
+                        {
+                          "const" : "terminal.dock_floating_pane_right",
+                          "description" : "Dock Floating Pane to the Right"
+                        },
+                        {
+                          "const" : "terminal.new_floating_pane",
+                          "description" : "New Floating Pane"
                         },
                         {
                           "const" : "terminal.new_pane",

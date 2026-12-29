@@ -373,4 +373,51 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
     XCTAssertEqual(texts(), ["v2", "v2"])
     XCTAssertEqual(reads, 6, "a read that keeps failing must not repeat on every reconcile")
   }
+
+  func testAPreviewMovedToAnotherTabLoadsThere() async throws {
+    let location = try RemoteFileLocation(
+      sourcePaneContentID: "ssh", launchIdentity: .testProfile(address: "book"),
+      rootPath: "/home", path: "/home/file.txt")
+    let target = ResolvedTerminalContextSnapshot(
+      workspaceID: "w", workspaceTabID: "floating", paneContentID: "ssh", paneKind: .sshTerminal,
+      resolvedAt: Date(), remoteCWD: .init(authority: "book", path: "/home", trust: .reported),
+      cwdSource: .sshRemote
+    ).contextTarget
+    let store = FilePreviewRuntimeStore(
+      loader: { _ in fatalError("Remote previews must not call the local loader") },
+      traceRecorder: nil)
+    let shownTab = WorkspaceTabID("behind")
+    store.remoteRuntime = RemoteFilePreviewRuntime(
+      capture: { _, _ in
+        .init(
+          reader: { request, _ in
+            guard request.identity.tabID == shownTab else { throw SSHRemoteFilesError.staleContext }
+            return .read(
+              .init(
+                kind: .file, size: 2, offset: 0, text: nil, isBinary: false, hasMore: false,
+                data: Data("v1".utf8), revision: String(repeating: "1", count: 64)))
+          }, isCurrent: { true })
+      },
+      restoredShellTarget: { _ in target }, isPreviewVisible: { $0.tabID == shownTab })
+    let pane = PaneContentRecord(
+      id: "preview", displayIndex: 1, kind: .filePreview,
+      filePreviewContext: .init(location: .remote(location)), fallbackTitle: "file.txt")
+    func reconcile(in tabID: WorkspaceTabID) async {
+      let tab = WorkspaceTabRecord(
+        id: tabID, displayIndex: 1, fallbackTitle: "Tab",
+        layoutState: .initial(slotID: "slot", paneContentID: pane.id, now: Date()),
+        paneContents: [pane],
+        focusState: .init(selectedPaneContentID: pane.id, focusHistory: [pane.id]),
+        createdAt: Date(), updatedAt: Date())
+      await store.reconcile(
+        workspaces: [.init(workspaceID: "w", tabs: [tab])],
+        isPaneVisible: { _ in tabID == shownTab })
+    }
+
+    await reconcile(in: "floating")
+    XCTAssertEqual(store.model(for: pane.id)?.hasLoadedContent, false)
+    await reconcile(in: shownTab)
+
+    XCTAssertEqual(store.model(for: pane.id)?.hasLoadedContent, true)
+  }
 }
