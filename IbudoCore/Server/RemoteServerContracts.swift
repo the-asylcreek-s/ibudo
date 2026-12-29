@@ -22,9 +22,15 @@ public struct RemoteServerEndpoint: Decodable, Sendable {
   public let epoch: String
 }
 
+public enum RemoteServerRoute: String, Sendable {
+  case lan
+  case vpn
+  case ssh
+}
+
 public struct RemoteServerRow: Decodable, Identifiable, Sendable {
   public let id: UUID
-  public let profileID: UUID
+  public let profileID: UUID?
   public let displayName: String
   public let color: String?
   public let deviceKind: String?
@@ -40,7 +46,17 @@ public struct RemoteServerRow: Decodable, Identifiable, Sendable {
   public let build: String?
   public let serverVersion: String?
   public let endpoint: RemoteServerEndpoint?
+  // Kept as text: a route this app does not know must not fail the whole list.
+  private let routeName: String?
 
+  private enum CodingKeys: String, CodingKey {
+    case id, profileID, displayName, color, deviceKind, installationID, disabled, status, reason
+    case profileLabel, target, hostname, protocolVersion, minimumProtocolVersion, build
+    case serverVersion, endpoint
+    case routeName = "route"
+  }
+
+  public var route: RemoteServerRoute? { routeName.flatMap(RemoteServerRoute.init(rawValue:)) }
   public var isEnabled: Bool { disabled != true && status != .off }
 }
 

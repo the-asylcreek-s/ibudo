@@ -66,6 +66,24 @@ final class RemoteServerContractsSwiftPMTests: XCTestCase {
     XCTAssertEqual(new.servers.first?.serverVersion, "0.1.0")
   }
 
+  func testRowDecodesWithoutAProfileAndWithAnUnknownRoute() throws {
+    let base = #"""
+      "id":"1E21EFD0-BB80-49F4-998A-C24B4CCE2179","displayName":"Mini",
+      "installationID":"installation","status":"connected"
+      """#
+    func row(_ extra: String) throws -> RemoteServerRow {
+      try JSONDecoder().decode(RemoteServerRow.self, from: Data("{\(base)\(extra)}".utf8))
+    }
+    let today = try row(#","profileID":"D644173E-436D-4202-AC5B-12314CBD29E4","route":"ssh""#)
+    XCTAssertEqual(today.profileID?.uuidString, "D644173E-436D-4202-AC5B-12314CBD29E4")
+    XCTAssertEqual(today.route, .ssh)
+    let network = try row(#","route":"lan""#)
+    XCTAssertNil(network.profileID)
+    XCTAssertEqual(network.route, .lan)
+    XCTAssertNil(try row(#","route":"carrier-pigeon""#).route)
+    XCTAssertNil(try row("").route)
+  }
+
   func testTerminalRangeRulesMatchTheServer() {
     XCTAssertEqual(ServerProtocol.terminalRange, 3...3)
     XCTAssertEqual(ServerProtocol.peerTerminalRange(minimum: nil, current: 3), 3...3)
