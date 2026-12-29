@@ -855,12 +855,13 @@ private struct ForwardedPane: View {
   var body: some View {
     if !writer.hidesContent {
       // The content keeps its place in the view tree through a drop, and so keeps its state.
-      content().overlay(alignment: .bottom) {
+      VStack(spacing: 0) {
         if hasStrip && !writer.acceptsStructuralActions {
           LocalServerPaneStatusView(
             message: "Remote server offline.", actionTitle: "Reconnect", action: reconnect,
             isStrip: true)
         }
+        content()
       }
     } else {
       VStack {
