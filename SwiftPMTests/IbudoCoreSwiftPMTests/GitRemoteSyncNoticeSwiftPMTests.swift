@@ -55,6 +55,15 @@ struct GitRemoteSyncNoticeSwiftPMTests {
   }
 
   @Test
+  func droppedConnectionSaysTheOperationNeverStarted() {
+    let notice = GitRemoteSyncNotice.make(
+      action: .push, outcome: .notApplied(.rejected), diagnosticCode: "git_connection_dropped",
+      snapshot: nil)
+    #expect(notice?.title == "Push failed")
+    #expect(notice?.detail == "The connection dropped before this could start. Nothing was sent.")
+  }
+
+  @Test
   func unreadableRepositoryIsNotBlamedOnTheRemote() {
     let notice = GitRemoteSyncNotice.make(
       action: .push, outcome: .notApplied(.rejected),

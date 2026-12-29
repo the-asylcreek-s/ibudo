@@ -201,6 +201,52 @@ struct GitOperationQueueSwiftPMTests {
   }
 
   @Test
+  func droppedConnectionIsNamedToWhatHadNotReachedGitAndKeepsTheQueueOpen() async throws {
+    let enqueueObserved = OperationReadiness()
+    let queue = GitOperationQueue(
+      clock: TestClock(
+        Date(timeIntervalSince1970: 26),
+        onRead: { Task { await enqueueObserved.signal() } }
+      ).now
+    )
+    let gate = AsyncGate()
+    let readiness = OperationReadiness()
+    let attempts = AttemptCounter()
+    let checking = Task {
+      try await queue.enqueue(Self.request(id: "drop-checking", repoRoot: "/repo")) { _ in
+        await readiness.signal()
+        await gate.wait()
+        try Task.checkCancellation()
+        return GitOperationCompletion()
+      }
+    }
+    try await readiness.waitForCount(1)
+    let queued = Task {
+      try await queue.enqueue(Self.request(id: "drop-queued", repoRoot: "/repo")) { _ in
+        await attempts.increment()
+        return GitOperationCompletion()
+      }
+    }
+    try await enqueueObserved.waitForCount(2)
+
+    await queue.dropConnection()
+    await gate.open()
+
+    for operation in [checking, queued] {
+      let error = await #expect(throws: GitContractError.self) { try await operation.value }
+      #expect(error?.diagnosticCode == "git_connection_dropped")
+      #expect(error?.localizedDescription == error?.message)
+    }
+    #expect(await attempts.value == 0)
+
+    _ = try await queue.enqueue(Self.request(id: "drop-after", repoRoot: "/repo")) { _ in
+      await attempts.increment()
+      return GitOperationCompletion()
+    }
+    #expect(await attempts.value == 1)
+  }
+
+  @Test
   func pendingOperationAppearsBeforeCompletionAndClearsAfterSuccess() async throws {
     let clock = TestClock(Date(timeIntervalSince1970: 30))
     let queue = GitOperationQueue(clock: clock.now)

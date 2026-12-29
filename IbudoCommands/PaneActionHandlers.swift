@@ -64,6 +64,11 @@ public struct PaneActionHandlers: Sendable {
   public let clearTitleAvailability: ActionAvailabilityEvaluator
   public let clearTitle: ActionHandler
   public let clearTitleAsync: AsyncActionHandler?
+  /// One handler for the four `pane.resize_…` actions; the request says which way.
+  public let resizeAvailability: ActionAvailabilityEvaluator
+  public let resize: ActionHandler
+  public let balanceAvailability: ActionAvailabilityEvaluator
+  public let balance: ActionHandler
   public let toggleMaximizeAvailability: ActionAvailabilityEvaluator
   public let toggleMaximize: ActionHandler
   public let copyIDAvailability: ActionAvailabilityEvaluator
@@ -130,6 +135,12 @@ public struct PaneActionHandlers: Sendable {
     clearTitleAvailability: @escaping ActionAvailabilityEvaluator,
     clearTitle: @escaping ActionHandler,
     clearTitleAsync: AsyncActionHandler? = nil,
+    resizeAvailability: @escaping ActionAvailabilityEvaluator =
+      paneOperationUnavailableEvaluator,
+    resize: @escaping ActionHandler = paneOperationUnavailableHandler,
+    balanceAvailability: @escaping ActionAvailabilityEvaluator =
+      paneOperationUnavailableEvaluator,
+    balance: @escaping ActionHandler = paneOperationUnavailableHandler,
     toggleMaximizeAvailability: @escaping ActionAvailabilityEvaluator,
     toggleMaximize: @escaping ActionHandler,
     copyIDAvailability: @escaping ActionAvailabilityEvaluator,
@@ -193,6 +204,10 @@ public struct PaneActionHandlers: Sendable {
     self.clearTitleAvailability = clearTitleAvailability
     self.clearTitle = clearTitle
     self.clearTitleAsync = clearTitleAsync
+    self.resizeAvailability = resizeAvailability
+    self.resize = resize
+    self.balanceAvailability = balanceAvailability
+    self.balance = balance
     self.toggleMaximizeAvailability = toggleMaximizeAvailability
     self.toggleMaximize = toggleMaximize
     self.copyIDAvailability = copyIDAvailability
@@ -246,6 +261,10 @@ public struct PaneActionHandlers: Sendable {
       openRenameModal: handler,
       clearTitleAvailability: { _, _ in .available },
       clearTitle: handler,
+      resizeAvailability: { _, _ in .available },
+      resize: handler,
+      balanceAvailability: { _, _ in .available },
+      balance: handler,
       toggleMaximizeAvailability: { _, _ in .available },
       toggleMaximize: handler,
       copyIDAvailability: { _, _ in .available },

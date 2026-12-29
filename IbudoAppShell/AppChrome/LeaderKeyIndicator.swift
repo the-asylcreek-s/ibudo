@@ -79,6 +79,7 @@ struct LeaderKeyOverlay: View {
       .background(
         Capsule().fill(IbudoTheme.backgroundSurface)
           .shadow(color: .black.opacity(hints.isEmpty ? 0.35 : 0), radius: 8, y: 2))
+      .background(.regularMaterial, in: Capsule())
       .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
       .chromeAnimation(value: presentation.isRejected)
       .accessibilityLabel("Leader keys: \(presentation.keys.joined(separator: " "))")
@@ -113,6 +114,7 @@ struct LeaderKeyOverlay: View {
     .background(
       RoundedRectangle(cornerRadius: 8).fill(IbudoTheme.backgroundSurface)
         .shadow(color: .black.opacity(0.35), radius: 12, y: 4))
+    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(IbudoTheme.accent.opacity(0.35)))
     .accessibilityIdentifier("leader-hint-panel")
   }

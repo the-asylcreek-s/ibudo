@@ -638,6 +638,10 @@ extension GitErrorCode {
   }
 }
 
+extension GitContractError: LocalizedError {
+  public var errorDescription: String? { message }
+}
+
 extension GitContractError {
   public var focusedRepoUnavailableReason: GitFocusedRepoUnavailableReason {
     if operationFamily == .refresh && code.isGenericRefreshFailure {

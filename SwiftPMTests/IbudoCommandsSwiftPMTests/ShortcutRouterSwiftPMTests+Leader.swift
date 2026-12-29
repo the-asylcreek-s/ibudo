@@ -107,14 +107,14 @@ extension ShortcutRouterSwiftPMTests {
   }
 
   @Test
-  func nativeInputAndMarkedTextDoNotStartOrAdvancePendingLeaderState() throws {
+  func markedTextDoesNotStartOrAdvancePendingLeaderState() throws {
     let router = try leaderRouter()
     var session = LeaderRoutingSession()
 
     expectEqual(
       router.route(
         ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
-        context: .nativeInputFocused,
+        context: .markedTextInTerminal,
         session: &session
       ).decision,
       .nativeInputPassthrough
@@ -139,25 +139,58 @@ extension ShortcutRouterSwiftPMTests {
         pendingState: nil
       )
     )
+  }
 
-    _ = router.route(
-      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
-      context: .leaderWorkspace,
-      session: &session
-    )
-
-    expectEqual(
+  @Test(arguments: [ShortcutRouteContext.composerFocused, .nativeInputFocused])
+  func leaderSequencesRunFromTextInputsWithoutTyping(context: ShortcutRouteContext) throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+    func press(_ key: String, isTextInput: Bool = false) -> ShortcutRouteDecision {
       router.route(
-        ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false),
-        context: .nativeInputFocused,
-        session: &session
-      ),
-      ShortcutRouteResult(
-        decision: .nativeInputPassthrough,
-        effects: [.cancelLeaderTimeout],
-        pendingState: nil
-      )
-    )
+        ShortcutKeyEvent(shortcut: Shortcut(key), isTextInput: isTextInput),
+        context: context, session: &session
+      ).decision
+    }
+
+    expectEqual(press("ctrl-."), .handled(.leader))
+    expectEqual(press("w", isTextInput: true), .handled(.leader))
+    expectEqual(
+      press("c", isTextInput: true),
+      .dispatch(ActionRequest(id: "pane.focus_right"), context.actionContext))
+
+    for unboundKey in ["z", "escape", "backspace", "cmd-return", "cmd-v"] {
+      expectEqual(press("ctrl-."), .handled(.leader))
+      expectEqual(
+        press(unboundKey, isTextInput: unboundKey == "z"), .handled(.leader), "\(unboundKey)")
+      expectEqual(session.pendingState, nil, "\(unboundKey)")
+    }
+  }
+
+  @Test(arguments: ["space", "alt-f", "ctrl-a", "ctrl-k"])
+  func aLeaderThatTypesOrEditsTextKeepsThatMeaningInATextInput(leader: String) throws {
+    let router = ShortcutRouter(
+      map: EffectiveShortcutMap.build(
+        keymap: IbudoKeymap(bindingEntries: [
+          .leader(
+            LeaderKeymapBinding(
+              context: .workspace,
+              sequence: LeaderSequence(keys: ["w"]),
+              value: .action("pane.focus_left", payload: [:])
+            ))
+        ]),
+        configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut(leader)),
+        registry: try ActionRegistry.builtIns()
+      ).map)
+    let event = ShortcutKeyEvent(shortcut: Shortcut(leader), isTextInput: leader == "space")
+
+    for (context, decision) in [
+      (ShortcutRouteContext.composerFocused, ShortcutRouteDecision.nativeInputPassthrough),
+      (.nativeInputFocused, .nativeInputPassthrough),
+      (.leaderTerminalFocused, .handled(.leader)),
+    ] {
+      var session = LeaderRoutingSession()
+      expectEqual(router.route(event, context: context, session: &session).decision, decision)
+    }
   }
 
   @Test
@@ -270,57 +303,6 @@ extension ShortcutRouterSwiftPMTests {
   }
 
   @Test
-  func pendingLeaderCancelsWhenComposerTakesOver() throws {
-    let router = try leaderRouter()
-    var session = LeaderRoutingSession()
-
-    _ = router.route(
-      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
-      context: .leaderWorkspace,
-      session: &session
-    )
-
-    expectEqual(
-      router.route(
-        ShortcutKeyEvent(shortcut: Shortcut("cmd-return"), isTextInput: false),
-        context: .composerFocused,
-        session: &session
-      ),
-      ShortcutRouteResult(
-        decision: .dispatch(
-          ActionRequest(id: "composer.send"), ShortcutRouteContext.composerFocused.actionContext),
-        effects: [.cancelLeaderTimeout],
-        pendingState: nil
-      )
-    )
-  }
-
-  @Test
-  func pendingLeaderCancelsWithoutConsumingPrintableComposerInput() throws {
-    let router = try leaderRouter()
-    var session = LeaderRoutingSession()
-
-    _ = router.route(
-      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
-      context: .leaderWorkspace,
-      session: &session
-    )
-
-    expectEqual(
-      router.route(
-        ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
-        context: .composerFocused,
-        session: &session
-      ),
-      ShortcutRouteResult(
-        decision: .appKitPassthrough,
-        effects: [.cancelLeaderTimeout],
-        pendingState: nil
-      )
-    )
-  }
-
-  @Test
   func unambiguousCompleteLeaderSequenceDispatchesImmediately() throws {
     let router = try leaderRouter()
     var session = LeaderRoutingSession()
@@ -395,9 +377,9 @@ extension ShortcutRouterSwiftPMTests {
       for: LeaderPendingState(activeContexts: [.workspace], enteredStrokes: []))
 
     expectEqual(top.map(\.key).sorted(), ["p", "w", "x"])
-    expectEqual(top.first { $0.key == "w" }?.actionID, "pane.focus_left")
+    expectEqual(top.first { $0.key == "w" }?.request?.id, "pane.focus_left")
     expectEqual(top.first { $0.key == "w" }?.followUpActionIDs, ["pane.focus_right"])
-    expectEqual(top.first { $0.key == "p" }?.actionID, nil)
+    expectEqual(top.first { $0.key == "p" }?.request, nil)
     expectEqual(top.first { $0.key == "p" }?.followUpActionIDs, ["workspace_tab.create"])
     expectEqual(top.first { $0.key == "x" }?.followUpActionIDs, [])
 
@@ -533,7 +515,6 @@ extension ShortcutRouterSwiftPMTests {
       .focusChanged,
       .modalActivated,
       .commandPaletteActivated,
-      .nativeTextInputFocused,
       .firstResponderMarkedText,
       .activeContextsChanged,
       .appDeactivated,

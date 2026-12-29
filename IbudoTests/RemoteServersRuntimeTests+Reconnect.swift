@@ -143,6 +143,55 @@ extension RemoteServersRuntimeTests {
     XCTAssertTrue(graph.servicesAvailable)
   }
 
+  func testTheOfflineCardNamesTheMacOnScreenUntilItIsBack() async throws {
+    ForwardedOutage.delayForTesting = .zero
+    let owner = ServerIdentity(serverID: "mini-installation", epoch: "old")
+    let rows = ServerSessionSnapshot(rows: try twoWorkspaceRows())
+    let transport = SessionPersistenceTransport(
+      replies: [
+        .layout("first", rows), .layout("first", rows),
+        .unavailable("storage_bootstrap_required"), .layout("first", rows),
+      ], identity: owner)
+    let viewer = SessionPersistenceTransport(replies: [])
+    let runtime = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
+      try await Self.load(transport, epoch: epoch)
+    }
+    configure(runtime) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    let savedID = UUID()
+    runtime.apply(try listing(savedID, owner: owner), identity: viewer.identity)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    let graph = try XCTUnwrap(runtime.graph(for: owner.serverID))
+
+    // Another Mac's outage is no news for the local workspace.
+    runtime.apply(try listing(savedID, owner: owner, connected: false), identity: viewer.identity)
+    try await waitUntil { graph.outage.isShown }
+    XCTAssertNil(runtime.offlineNotice)
+
+    let selected = ServerResourceReference(serverID: owner.serverID, resourceID: "base")
+    runtime.apply(try listing(savedID, owner: owner), identity: viewer.identity)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    assertSuccess(runtime.dispatchSwitcherAction(.select(selected), confirmation: .none))
+    XCTAssertNil(runtime.offlineNotice)
+
+    runtime.apply(try listing(savedID, owner: owner, connected: false), identity: viewer.identity)
+    try await waitUntil {
+      runtime.offlineNotice == .init(name: "Mini", isReconnecting: false)
+    }
+    XCTAssertTrue(graph.outage.covers("pane-a"))
+
+    // The Mac answers, but nothing tries again by itself, so the card must not say it does.
+    runtime.apply(try listing(savedID, owner: owner), identity: viewer.identity)
+    try await waitUntil {
+      runtime.offlineNotice
+        == .init(
+          name: "Mini", problem: "Open ibùdó on Mini to prepare its workspace storage.",
+          isReconnecting: false)
+    }
+    runtime.reconnectDisplayedServer()
+    try await waitUntil { runtime.offlineNotice == nil }
+    XCTAssertEqual(runtime.workspaceSections.first?.status, .connected)
+  }
+
   func testAnotherServerOnTheSameRowStartsWithNothingKept() async throws {
     let mini = ServerIdentity(serverID: "mini-installation", epoch: "old")
     let studio = ServerIdentity(serverID: "studio-installation", epoch: "old")
@@ -333,6 +382,44 @@ extension RemoteServersRuntimeTests {
 }
 
 @MainActor
+final class ForwardedOutageTests: XCTestCase {
+  override func tearDown() {
+    ForwardedOutage.delayForTesting = nil
+    super.tearDown()
+  }
+
+  func testAShortDropShowsNothing() async throws {
+    ForwardedOutage.delayForTesting = .milliseconds(20)
+    let outage = ForwardedOutage()
+    outage.setServerOffline(true)
+    XCTAssertFalse(outage.isShown)
+    outage.setServerOffline(false)
+
+    try await Task.sleep(for: .milliseconds(40))
+    XCTAssertFalse(outage.isShown)
+  }
+
+  func testTerminalsThatNoticeFirstAreCoveredBeforeTheRest() async throws {
+    ForwardedOutage.delayForTesting = .zero
+    let outage = ForwardedOutage()
+    outage.setOfflineTerminals(["terminal"])
+    for _ in 0..<200 where !outage.isShown { try await Task.sleep(for: .milliseconds(2)) }
+    XCTAssertTrue(outage.covers("terminal"))
+    XCTAssertFalse(outage.covers("preview"))
+
+    outage.setServerOffline(true)
+    XCTAssertTrue(outage.covers("preview"))
+
+    // Terminals attach again a moment after the server is back.
+    outage.setServerOffline(false)
+    XCTAssertTrue(outage.covers("terminal"))
+    XCTAssertFalse(outage.covers("preview"))
+    outage.setOfflineTerminals([])
+    XCTAssertFalse(outage.isShown)
+  }
+}
+
+@MainActor
 final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
   func testAReconnectKeepsGitAndReadsItAgain() async throws {
     let fixture = try await makeLocalGitFixture()
@@ -350,6 +437,9 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
   }
 
   func testAGitWriteCaughtByADropDoesNotRunAfterIt() async throws {
+    let (notices, bell) = recordingGitNotices()
+    GitRuntimeComposition.notices = notices
+    defer { GitRuntimeComposition.notices = nil }
     let fixture = try await makeLocalGitFixture()
     let graph = try await connectedRemote(fixture)
     await fixture.remote.pauseNextStage()
@@ -370,14 +460,153 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
     await fixture.remote.resumeStage()
     try await forceBackgroundRefresh(on: fixture.remote)
 
+    try await waitUntil { bell.items.contains { $0.app == "Couldn't stash changes" } }
     let stashes = await fixture.remote.stashAttempts
     XCTAssertEqual(stashes, 0)
+    let told = bell.items.filter { $0.app?.localizedCaseInsensitiveContains("stash") == true }
+    XCTAssertEqual(told.map(\.app), ["Couldn't stash changes"])
+    XCTAssertEqual(
+      told.map(\.message), ["The connection dropped before this could start, so nothing changed."])
     // Nothing is left spinning: the same write is offered and runs again.
     try await waitUntil {
       if case .succeeded = graph.dispatch(ActionRequest(id: "git.stage_all")) { return true }
       return false
     }
     try await waitUntil { await fixture.remote.stagedPaths == ["--all", "--all"] }
+  }
+
+  func testAFetchQueuedWhenTheLinkDropsSaysNothingWasSent() async throws {
+    try await assertAFetchCaughtByADropSaysNothingWasSent { fixture in
+      try fixture.applyListing(connected: false)
+      await fixture.remote.resumeStage()
+    }
+  }
+
+  func testAFetchStillInItsChecksWhenTheLinkDropsSaysNothingWasSent() async throws {
+    try await assertAFetchCaughtByADropSaysNothingWasSent { fixture in
+      await fixture.remote.pauseNextRead(of: "refs/heads/main")
+      await fixture.remote.resumeStage()
+      try await fixture.remote.waitForPausedRefRead()
+      try fixture.applyListing(connected: false)
+      await fixture.remote.resumeRefRead()
+    }
+  }
+
+  /// `drop` starts with the fetch queued behind a stage that is held up.
+  private func assertAFetchCaughtByADropSaysNothingWasSent(
+    _ drop: @MainActor (LocalGitFixture) async throws -> Void
+  ) async throws {
+    let (notices, bell) = recordingGitNotices()
+    GitRuntimeComposition.remoteSyncNotifier = notices
+    defer { GitRuntimeComposition.remoteSyncNotifier = nil }
+    let fixture = try await makeLocalGitFixture()
+    await fixture.remote.publishTrackingBranch()
+    let graph = try await connectedRemote(fixture)
+    await fixture.remote.pauseNextStage()
+    addTeardownBlock {
+      await fixture.remote.resumeStage()
+      await fixture.remote.resumeRefRead()
+    }
+    assertSuccess(graph.dispatch(ActionRequest(id: "git.stage_all")))
+    try await fixture.remote.waitForPausedStage()
+    assertSuccess(
+      try await graph.dispatchAsync(
+        ActionRequest(id: "git.fetch", payload: ["remote": .string("origin")])))
+    let queue = try XCTUnwrap(graph.git).assembly.operationQueue
+    try await waitUntil { await queue.pendingOperations().count == 2 }
+
+    try await drop(fixture)
+
+    try await waitUntil { bell.items.first?.app == "Fetch failed" }
+    XCTAssertEqual(
+      bell.items.map(\.message),
+      ["The connection dropped before this could start. Nothing was sent."])
+    let commands = await fixture.remote.gitCommands
+    XCTAssertFalse(commands.contains { $0.first == "fetch" })
+  }
+
+  func testADropWhileADiffPaneOpensSaysItMayStillOpen() async throws {
+    var alerts: [String] = []
+    let presenter = GestureFailurePresenter { title, message in alerts.append("\(title): \(message)") }
+    try await GestureFailurePresenter.$override.withValue(presenter) {
+      let fixture = try await makeLocalGitFixture()
+      let graph = try await connectedRemote(fixture)
+      graph.serveDiffOpens().store = { _ in
+        try fixture.applyListing(connected: false)
+        throw ServerServiceError.disconnected
+      }
+      dispatchCapturedGitPanelAction(
+        ActionRequest(id: "git.open_diff_pane"), context: graph.actionContext(),
+        runtime: fixture.runtime, tracing: ActionDispatchTraceContext(), completion: { _ in })
+      try await waitUntil { !alerts.isEmpty }
+    }
+    XCTAssertEqual(
+      alerts,
+      [
+        "Action not confirmed: The connection dropped before the server confirmed the action. "
+          + "Check before you repeat it."
+      ])
+  }
+
+  func testADropWhileADeleteIsStillPreparingItsQuestionIsReported() async throws {
+    let alerts = try await alertsDeletingABranch { fixture, delete in
+      await fixture.remote.pauseNextRead(of: "refs/heads")
+      delete { _ in
+        XCTFail("A dropped link must not ask")
+        return false
+      }
+      try await fixture.remote.waitForPausedRefRead()
+      try fixture.applyListing(connected: false)
+      await fixture.remote.resumeRefRead()
+    }
+    XCTAssertEqual(alerts, [ForwardedWorkspaceGraph.offlineAction.reason])
+  }
+
+  func testADropNoticedOnlyOnceADeleteIsConfirmedIsReported() async throws {
+    let alerts = try await alertsDeletingABranch { fixture, delete in
+      delete { _ in
+        // The dialog holds the main actor, so a drop behind it lands after the answer.
+        Task { @MainActor in try fixture.applyListing(connected: false) }
+        return true
+      }
+    }
+    XCTAssertEqual(
+      alerts, ["The connection dropped before this could start, so nothing changed."])
+  }
+
+  private func alertsDeletingABranch(
+    _ drop: @MainActor (
+      LocalGitFixture,
+      _ delete: @MainActor (@escaping @MainActor (ActionConfirmationPrompt) -> Bool) -> Void
+    ) async throws -> Void
+  ) async throws -> [String] {
+    var alerts: [String] = []
+    let presenter = GestureFailurePresenter { _, message in alerts.append(message) }
+    try await GestureFailurePresenter.$override.withValue(presenter) {
+      let fixture = try await makeLocalGitFixture()
+      await fixture.remote.setPaletteBranch("topic")
+      let graph = try await connectedRemote(fixture)
+      let model = try XCTUnwrap(graph.git?.store.model(for: "tab-a"))
+      try await waitUntil {
+        model.repositoryModel?.currentSnapshot.branches.contains { $0.displayName == "topic" } == true
+      }
+      addTeardownBlock { await fixture.remote.resumeRefRead() }
+      try await drop(fixture) { confirm in
+        XCTAssertNotNil(dispatchGitPanelActionIfAsync(
+          ActionRequest(
+            id: "git.delete_branch",
+            payload: [
+              "repository_id": .string("/repo"), "full_ref_name": .string("refs/heads/topic"),
+              "object_id": .string(String(repeating: "a", count: 40)),
+            ]),
+          context: graph.actionContext(), runtime: fixture.runtime,
+          tracing: appActionTraceContext(
+            runtime: fixture.runtime, recorder: AppLifecycleLogger.shared),
+          confirmAction: confirm))
+      }
+      try await waitUntil { !alerts.isEmpty }
+    }
+    return alerts
   }
 
   func testAnOfflineWindowPresentsKeptGitRowsUntilTheServerRestarts() async throws {

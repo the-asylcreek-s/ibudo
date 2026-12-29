@@ -28,6 +28,7 @@ struct RuntimeLaunchShellActionInputs {
   var editPrograms: (@MainActor @Sendable (String?) -> Void)?
   var panePopup: (@MainActor @Sendable () -> PanePopupController?)?
   var floatingPane: (@MainActor @Sendable () -> FloatingPaneController?)?
+  var checkForUpdates: (@MainActor @Sendable () -> Void)?
   var showUsageReport: (@MainActor @Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
   var setServerEnabledAvailability: ActionAvailabilityEvaluator?
   var setServerEnabled: AsyncActionHandler?
@@ -151,7 +152,13 @@ extension CommandRoutingLaunchBootstrap {
         }
       },
       panePopup: inputs.panePopup.map(panePopupActions),
-      floatingPane: inputs.floatingPane.map(floatingPaneActions)
+      floatingPane: inputs.floatingPane.map(floatingPaneActions),
+      checkForUpdates: inputs.checkForUpdates.map { checkForUpdates in
+        { @Sendable in
+          runOnMainActor(checkForUpdates)
+          return .succeeded(ActionDispatchReceipt(actionID: "updates.check"))
+        }
+      }
     )
   }
 

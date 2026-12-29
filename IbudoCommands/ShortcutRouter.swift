@@ -94,17 +94,17 @@ public enum ShortcutRouteEffect: Equatable, Sendable {
 public struct LeaderContinuation: Equatable, Sendable {
   public let key: String
   /// Set when this key completes a binding.
-  public let actionID: ActionID?
+  public let request: ActionRequest?
   /// Actions reached by pressing more keys after this one.
   public let followUpActionIDs: [ActionID]
   /// The keymap's name for the prefix this key opens, if it names one.
   public let groupName: String?
 
   public init(
-    key: String, actionID: ActionID?, followUpActionIDs: [ActionID], groupName: String? = nil
+    key: String, request: ActionRequest?, followUpActionIDs: [ActionID], groupName: String? = nil
   ) {
     self.key = key
-    self.actionID = actionID
+    self.request = request
     self.followUpActionIDs = followUpActionIDs
     self.groupName = groupName
   }
@@ -157,7 +157,6 @@ public enum LeaderRoutingCancellationContext: Equatable, Sendable {
   case shortcutRecorderActivated
   case modalActivated
   case commandPaletteActivated
-  case nativeTextInputFocused
   case firstResponderMarkedText
   case activeContextsChanged
   case appDeactivated
@@ -284,7 +283,11 @@ public struct ShortcutRouter: Sendable {
       return .nativeInputPassthrough
     }
 
-    if context.nativeTextInputFocused && configuredLeader?.shortcut == event.shortcut {
+    // A leader that types or edits keeps that meaning inside a text field.
+    if (context.composerFocused || context.nativeTextInputFocused)
+      && configuredLeader?.shortcut == event.shortcut
+      && (Self.nativeInputOwns(event) || Self.textSystemControlShortcuts.contains(event.shortcut))
+    {
       return .nativeInputPassthrough
     }
 
@@ -364,18 +367,10 @@ public struct ShortcutRouter: Sendable {
       )
     }
 
-    if context.firstResponderHasMarkedText || (context.nativeTextInputFocused && !context.composerFocused) {
+    if context.firstResponderHasMarkedText {
       session.clearPending()
       return ShortcutRouteResult(
         decision: .nativeInputPassthrough,
-        effects: [.cancelLeaderTimeout]
-      )
-    }
-
-    if context.composerFocused {
-      session.clearPending()
-      return ShortcutRouteResult(
-        decision: preLeaderDecision,
         effects: [.cancelLeaderTimeout]
       )
     }
@@ -479,11 +474,12 @@ public struct ShortcutRouter: Sendable {
       return preLeaderDecision
     case .appKitPassthrough where context.modalState == .active || context.commandPaletteOpen:
       return preLeaderDecision
-    case .nativeInputPassthrough:
+    case .nativeInputPassthrough where context.modalState == .active:
       return preLeaderDecision
     case .handled(.leader),
       .dispatch,
       .terminalPassthrough,
+      .nativeInputPassthrough,
       .appKitPassthrough:
       return nil
     }
@@ -529,8 +525,8 @@ public struct ShortcutRouter: Sendable {
       let next = entered + [key]
       return LeaderContinuation(
         key: key,
-        actionID: map.leaderBinding(
-          for: LeaderSequence(keys: next), in: pendingState.activeContexts)?.request.id,
+        request: map.leaderBinding(
+          for: LeaderSequence(keys: next), in: pendingState.activeContexts)?.request,
         followUpActionIDs: longer
           .filter { $0.keys.count > next.count && $0.keys.starts(with: next) }
           .compactMap { map.leaderBinding(for: $0, in: pendingState.activeContexts)?.request.id },
@@ -560,6 +556,10 @@ public struct ShortcutRouter: Sendable {
       Shortcut(ShortcutKeyName.returnKey),
       Shortcut(ShortcutKeyName.escape),
     ] + (1...9).map { Shortcut("cmd-\($0)") })
+
+  /// The Control keys macOS binds to text editing.
+  private static let textSystemControlShortcuts: Set<Shortcut> = Set(
+    "abdefhklnoptvy".map { Shortcut("ctrl-\($0)") })
 
   private static let nativeInputOwnedShortcuts = ShortcutKeyName.nativeTextInputOwnedShortcuts
 

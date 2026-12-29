@@ -13,7 +13,7 @@ struct KeybindingListSwiftPMTests {
     let rows = try rows([])
 
     let simple = registry.allDescriptors().filter(ShortcutKeymapEligibility.runsWithoutDetails)
-    #expect(simple.count == 130)
+    #expect(simple.count == 139)
     #expect(
       rows.map(\.actionID.rawValue).sorted()
         == (simple.map(\.id.rawValue)
@@ -45,12 +45,26 @@ struct KeybindingListSwiftPMTests {
   }
 
   @Test
-  func eachProgramIsNamed() throws {
-    let programs = try bound([
-      regular("cmd-l", "program.open", ["program": .string("lazygit")]),
-      regular("cmd-k", "program.open", ["program": .string("codex")]),
-    ])
-    #expect(programs.map(\.title) == ["Open Program lazygit", "Open Program codex"])
+  func eachProgramHasARowInOrderWithOrWithoutKeys() throws {
+    let programs = [
+      TerminalProgram(id: "codex", name: "Codex", command: "codex"),
+      TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit"),
+    ]
+    let found = try rows(
+      [
+        regular("cmd-k", "program.open", ["program": .string("gone")]),
+        regular("cmd-l", "program.open", ["program": .string("lazygit")]),
+        regular(
+          "cmd-j", "program.open", ["program": .string("codex"), "place": .string("tab")]),
+      ], programs: programs
+    ).filter { $0.actionID == "program.open" }
+
+    #expect(
+      found.map(\.title)
+        == ["Open Codex (New Tab)", "Open Codex", "Open Lazygit", "Open gone"])
+    #expect(found.map { $0.entry != nil } == [true, false, true, true])
+    #expect(found.allSatisfy { $0.topic == .programs })
+    #expect(Set(found.map(\.id)).count == found.count)
   }
 
   @Test
@@ -181,13 +195,15 @@ struct KeybindingListSwiftPMTests {
       remoteToolDescriptors: RemoteToolActions.descriptors { _ in })
   }
 
-  private func rows(_ entries: [KeymapBindingEntry]) throws -> [KeybindingRow] {
+  private func rows(_ entries: [KeymapBindingEntry], programs: [TerminalProgram] = []) throws
+    -> [KeybindingRow]
+  {
     let keymap = IbudoKeymap(bindingEntries: entries)
     let registry = try registry()
     let build = EffectiveShortcutMap.build(
       keymap: keymap, configuredLeader: leader, registry: registry)
     return KeybindingList(
-      keymap: keymap, registry: registry, diagnostics: build.diagnostics,
+      keymap: keymap, registry: registry, programs: programs, diagnostics: build.diagnostics,
       conflicts: build.conflictDiagnostics
     ).rows
   }

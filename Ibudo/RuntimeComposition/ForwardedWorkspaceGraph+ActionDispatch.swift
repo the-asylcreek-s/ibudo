@@ -70,6 +70,13 @@ extension ForwardedWorkspaceGraph {
       if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
       return operation()
     }
+    // Git calls a repository it could not read again out of date, which hides the dropped link.
+    if connection != connectionID, request.id.rawValue.hasPrefix("git."),
+      case .unavailable(let refusal) = result, !refusal.isAlreadyTold,
+      GestureFailurePresenter.unconfirmed(refusal.diagnosticCode) == nil
+    {
+      return .unavailable(Self.offlineAction)
+    }
     // A finished action keeps its own result even if the link dropped since.
     guard case .requiresConfirmation = result else {
       didDispatch(request, result: result)
@@ -152,7 +159,8 @@ extension ForwardedWorkspaceGraph {
     case "workspace.select", "workspace.next", "workspace.previous",
       "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.goto",
       "pane.focus", "pane.focus_left", "pane.focus_right", "pane.focus_up", "pane.focus_down",
-      "pane.focus_in_slot", "pane.copy_id", "workspace_tab.toggle_git_sidebar":
+      "pane.focus_in_slot", "pane.copy_id", "workspace_tab.toggle_git_sidebar",
+      "file_preview.toggle_wrap", "file_preview.toggle_markdown":
       return true
     default:
       return false

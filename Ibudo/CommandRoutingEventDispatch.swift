@@ -198,6 +198,7 @@ final class CommandRoutingLeaderRoutingState: @unchecked Sendable {
       return .activeContextsChanged
     }
     if context.composerFocused != pendingRouteContext.composerFocused
+      || context.nativeTextInputFocused != pendingRouteContext.nativeTextInputFocused
       || context.paneKeyboardFocused != pendingRouteContext.paneKeyboardFocused
       || context.terminalFocused != pendingRouteContext.terminalFocused
       || context.actionContext.focusedWindowID != pendingRouteContext.actionContext.focusedWindowID
@@ -224,9 +225,6 @@ final class CommandRoutingLeaderRoutingState: @unchecked Sendable {
     if context.commandPaletteOpen {
       return .commandPaletteActivated
     }
-    if context.nativeTextInputFocused {
-      return .nativeTextInputFocused
-    }
     if context.firstResponderHasMarkedText {
       return .firstResponderMarkedText
     }
@@ -238,8 +236,6 @@ final class CommandRoutingLeaderRoutingState: @unchecked Sendable {
     return context.shortcutRecorderActive
       || context.modalState == .active
       || context.commandPaletteOpen
-      || context.composerFocused
-      || context.nativeTextInputFocused
       || context.firstResponderHasMarkedText
   }
 }

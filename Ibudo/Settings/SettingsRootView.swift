@@ -9,7 +9,7 @@ struct SettingsRootView: View {
   let configuration: AppConfigurationOwner
   @Bindable var navigation: SettingsNavigationModel
   let remoteServers: RemoteServersRuntime?
-  /// Without it the Keybindings page has no list.
+  /// Without it the Keybindings page has no list, and the Programs page shows no keys.
   var routing: CommandRoutingRuntime?
 
   /// Set while the Keybindings page shows its list, which is not part of the grouped form.
@@ -20,6 +20,11 @@ struct SettingsRootView: View {
 
   private var editor: KeybindingsEditor {
     navigation.keybindingsEditor(configuration: configuration, routing: routing)
+  }
+
+  private var showsProgramKeys: Bool {
+    routing != nil && navigation.search.isEmpty
+      && navigation.category == SettingsNavigationModel.programsCategory
   }
 
   private var matches: [ConfigurationSetting] {
@@ -42,6 +47,12 @@ struct SettingsRootView: View {
       .onChange(of: configuration.revision) { _, _ in
         navigation.programsReloaded(configuration.current.config.terminal.programs)
       }
+      .onChange(of: routing?.shortcutRevision.value) { _, _ in
+        navigation.keybindingsEditor?.keymapChanged()
+      }
+      .onChange(of: configuration.isNotLoaded(.keymap)) { _, isBroken in
+        if isBroken { navigation.keybindingsEditor?.cancel() }
+      }
       .onChange(of: navigation.revealedSetting) { _, setting in
         if let setting { proxy.scrollTo(setting, anchor: .center) }
       }
@@ -62,7 +73,9 @@ struct SettingsRootView: View {
       } else if navigation.category == SettingsNavigationModel.filesCategory {
         SettingsFilesView(configuration: configuration)
       } else if navigation.category == SettingsNavigationModel.programsCategory {
-        ProgramsSettingsView(configuration: configuration, navigation: navigation)
+        ProgramsSettingsView(
+          configuration: configuration, navigation: navigation,
+          editor: routing == nil ? nil : editor)
       } else if navigation.category == SettingsNavigationModel.serversCategory,
         let remoteServers
       {
@@ -86,9 +99,9 @@ struct SettingsRootView: View {
       || keymapProblem != nil
   }
 
-  /// Why the Keybindings page's controls are off.
+  /// Why the controls that change keybindings are off.
   private var keymapProblem: String? {
-    listRouting != nil && configuration.isNotLoaded(.keymap)
+    (listRouting != nil || showsProgramKeys) && configuration.isNotLoaded(.keymap)
       ? "The keymap file has a mistake. Fix it to change keybindings here." : nil
   }
 
@@ -198,7 +211,7 @@ struct SettingsRootView: View {
         footer:
           "Changes reload open terminals, including SSH and forwarded ones."
       )
-      settingsSection("Behavior", settings: [.lastPaneExit, .newPanePosition, .newTabPosition])
+      settingsSection("Behavior", settings: [.lastPaneExit, .newPanePosition, .newTabPosition, .paneResizeStep])
       settingsSection(
         "Tool detection", settings: [.nvimDiscovery, .tmuxDiscovery],
         footer: "Changes apply to terminals you open afterwards.")

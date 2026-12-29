@@ -409,6 +409,22 @@ struct KeybindingEditsSwiftPMTests {
       taken.taken?.text == "⌘t is already New Tab. Replacing it leaves that with no keybinding.")
   }
 
+  @Test
+  func aQuestionAndANoteNameTheProgram() throws {
+    let open = KeymapBindingEntry.regular(
+      KeymapBinding(
+        context: .workspace, shortcut: Shortcut("cmd-l"),
+        value: .action("program.open", payload: ["program": .string("lazygit")])))
+    let edits = try edits(
+      [open], programs: [TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit")])
+
+    let taken = edits.add(
+      sending: stroke("escape"), trigger: .shortcut(Shortcut("cmd-l")), place: .terminalPane)
+
+    #expect(taken.taken?.text.hasPrefix("⌘l is already Open Lazygit.") == true)
+    #expect(taken.note(returned: [open]).contains("⌘l is Open Lazygit again."))
+  }
+
   private func stroke(_ key: String) -> InputKeyStroke {
     InputKeyStroke(key)!
   }
@@ -422,15 +438,34 @@ struct KeybindingEditsSwiftPMTests {
         value: .action("input.send_key", payload: ["key": .string(key)])))
   }
 
+  @Test
+  func aProgramsRowsAreTheOnesThatOpenItAsItIsSetUp() throws {
+    func open(_ keys: String, _ payload: [String: ActionPayload]) -> KeymapBindingEntry {
+      .regular(
+        KeymapBinding(
+          context: .workspace, shortcut: Shortcut(keys),
+          value: .action("program.open", payload: payload)))
+    }
+    let programs = ["lazygit", "top"].map { TerminalProgram(id: $0, name: $0, command: $0) }
+    let plain = open("cmd-l", ["program": .string("lazygit")])
+    let again = open("cmd-e", ["program": .string("lazygit")])
+    let placed = open("cmd-u", ["program": .string("lazygit"), "place": .string("tab")])
+    let edits = try edits([plain, placed, again], programs: programs)
+
+    #expect(edits.rows(opening: "lazygit").map(\.entry) == [plain, again])
+    #expect(edits.rows(opening: "top").map(\.entry) == [nil])
+  }
+
   private func edits(
-    _ entries: [KeymapBindingEntry], defaults: [KeymapBindingEntry] = []
+    _ entries: [KeymapBindingEntry], defaults: [KeymapBindingEntry] = [],
+    programs: [TerminalProgram] = []
   ) throws -> KeybindingEdits {
     let registry = try ActionRegistry.builtIns(
       shellActions: .unavailable,
       remoteToolDescriptors: RemoteToolActions.descriptors { _ in })
     let keymap = IbudoKeymap(bindingEntries: entries)
     return KeybindingEdits(
-      list: KeybindingList(keymap: keymap, registry: registry), keymap: keymap,
+      list: KeybindingList(keymap: keymap, registry: registry, programs: programs), keymap: keymap,
       defaults: IbudoKeymap(bindingEntries: defaults), registry: registry,
       leader: Shortcut("ctrl-."))
   }

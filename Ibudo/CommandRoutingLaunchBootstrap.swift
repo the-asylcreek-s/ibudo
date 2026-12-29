@@ -438,6 +438,13 @@ enum CommandRoutingLaunchBootstrap {
     if SettingsWindowController.owns(event.window ?? NSApplication.shared.keyWindow) {
       return .appKitPassthrough
     }
+    // The monitor only sees the main window's plain keys, so a sequence started in a popover or an
+    // alert could never go on.
+    if event.window is NSPanel,
+      keyEvent.shortcut == runtime.shortcutState.shortcutMap.configuredLeader?.shortcut
+    {
+      return .appKitPassthrough
+    }
     if paletteAlreadyConsumed(event) { return .handled(.commandPalette) }
     if !routeContext.commandPaletteOpen,
       keyEvent.shortcut == Shortcut("cmd-return"), runtime.diffCommentKeyboardOwnership.owns(event)

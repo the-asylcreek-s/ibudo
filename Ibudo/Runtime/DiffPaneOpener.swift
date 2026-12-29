@@ -64,7 +64,9 @@ struct DiffPaneOpener {
 
   /// What a refused open reports to an action's caller.
   static func unavailable(code: String) -> ActionUnavailable {
-    ActionUnavailable(reason: "Diff pane could not be opened: \(code).", diagnosticCode: code)
+    ActionUnavailable(
+      reason: GestureFailurePresenter.unconfirmed(code) ?? "Diff pane could not be opened: \(code).",
+      diagnosticCode: code)
   }
 
   /// The sender of a stream's command channel.

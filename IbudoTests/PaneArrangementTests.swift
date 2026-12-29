@@ -343,6 +343,81 @@ final class PaneArrangementTests: XCTestCase {
     try await harness.stop()
   }
 
+  func testAHeldResizeKeySendsOneRatioWhereTheDividerCameToRest() async throws {
+    let (harness, channel, surface, _) = try await dividerFixture()
+    surface.controller.setContainerFrame(CGRect(x: 0, y: 0, width: 1000, height: 800))
+    surface.dividerSaveDelay = .milliseconds(20)
+    let start = try XCTUnwrap(liveRatio(surface))
+
+    for _ in 0..<3 {
+      XCTAssertEqual(
+        dispatch("pane.resize_right", in: harness),
+        .succeeded(ActionDispatchReceipt(actionID: "pane.resize_right")))
+    }
+    XCTAssertEqual(try XCTUnwrap(liveRatio(surface)), start + 0.09, accuracy: 0.001)
+    XCTAssertTrue(channel.sent.isEmpty)
+
+    try await eventually { !channel.sent.isEmpty }
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(channel.sent.map(\.operation), ["layout.set_ratio"])
+    XCTAssertEqual(
+      try XCTUnwrap(Double(channel.sent[0].arguments["ratio"] ?? "")), start + 0.09, accuracy: 0.001)
+
+    _ = dispatch("pane.resize_left", points: 60, in: harness)
+    XCTAssertEqual(try XCTUnwrap(liveRatio(surface)), start + 0.03, accuracy: 0.001)
+    _ = dispatch("pane.balance", in: harness)
+    XCTAssertEqual(try XCTUnwrap(liveRatio(surface)), 0.5, accuracy: 0.001)
+    try await harness.stop()
+  }
+
+  func testAResizeIsSavedWhenItsWorkspaceIsLeftRightAfter() async throws {
+    let harness: StreamHarness
+    let channel: HeldCommandChannel
+    weak var left: BonsplitWorkspaceTabSurface?
+    do {
+      let fixture = try await dividerFixture()
+      (harness, channel) = (fixture.0, fixture.1)
+      left = fixture.2
+      fixture.2.controller.setContainerFrame(CGRect(x: 0, y: 0, width: 1000, height: 800))
+      fixture.2.dividerSaveDelay = .milliseconds(20)
+      _ = dispatch("pane.resize_right", in: harness)
+    }
+
+    harness.viewer.bonsplitWorkspaceTabSurfaceRegistry.transitionSelection(
+      to: "elsewhere", activeTabIDs: ["elsewhere"])
+
+    try await eventually { !channel.sent.isEmpty }
+    XCTAssertEqual(channel.sent.map(\.operation), ["layout.set_ratio"])
+    try await eventually { left == nil }
+    try await harness.stop()
+  }
+
+  func testResizeIsRefusedWithoutABorderToMove() async throws {
+    let (harness, _, surface, _) = try await dividerFixture()
+    surface.controller.setContainerFrame(CGRect(x: 0, y: 0, width: 1000, height: 800))
+    func refusal(_ id: ActionID, points: Double? = nil) -> String? {
+      guard case .unavailable(let refusal) = dispatch(id, points: points, in: harness) else { return nil }
+      return refusal.diagnosticCode
+    }
+
+    XCTAssertEqual(refusal("pane.resize_up"), "pane_divider_missing")
+    XCTAssertEqual(refusal("pane.resize_left", points: 0), "invalid_request")
+
+    _ = dispatch("pane.toggle_maximize", in: harness)
+    XCTAssertEqual(refusal("pane.resize_left"), "pane_divider_missing")
+    XCTAssertEqual(refusal("pane.balance"), "pane_divider_missing")
+    try await harness.stop()
+  }
+
+  private func dispatch(
+    _ id: ActionID, points: Double? = nil, in harness: StreamHarness
+  ) -> ActionDispatchResult {
+    var payload: [String: ActionPayload] = ["pane_id": .string("pane-a")]
+    if let points { payload["points"] = .number(points) }
+    return harness.viewer.actionDispatcher.dispatch(
+      ActionRequest(id: id, payload: payload), context: harness.viewer.currentActionContext())
+  }
+
   func testAwaitedMoveDoesNotClaimFocusIfUserMovedOnWhileInFlight() async throws {
     let harness = try await StreamHarness()
     try await harness.start()

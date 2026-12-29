@@ -27,6 +27,8 @@ public enum ConfigurationSettingControlKind: Equatable, Sendable {
   /// A slider over `range`, shown as a percentage.
   case opacity(ClosedRange<Double>)
   case choice([String])
+  /// A distance in points, picked from a list.
+  case points([Int])
   /// A folder path, chosen with a folder panel and shown read-only.
   case folder
   /// A list of names, drafted as the TOML array text the file holds.
@@ -55,6 +57,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   case lastPaneExit = "terminal.when_last_pane_exits"
   case newPanePosition = "terminal.new_pane_position"
   case newTabPosition = "terminal.new_tab_position"
+  case paneResizeStep = "terminal.pane_resize_step"
   case nvimDiscovery = "terminal.nvim_discovery"
   case tmuxDiscovery = "terminal.tmux_discovery"
   case searchEngine = "browser.default_search_engine"
@@ -86,7 +89,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
       .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize, .monoFontWeight, .sidebarWidth:
       .appearance
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .shellIntegration, .lastPaneExit,
-      .newPanePosition, .newTabPosition, .nvimDiscovery, .tmuxDiscovery:
+      .newPanePosition, .newTabPosition, .paneResizeStep, .nvimDiscovery, .tmuxDiscovery:
       .terminal
     case .searchEngine, .pullRequestDestination, .terminalLinkDestination: .browser
     case .showDotfiles, .showNoise, .noise, .previewWrapLines, .previewMarkdown, .showAuthorPhotos:
@@ -120,6 +123,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .lastPaneExit: "When the last pane exits"
     case .newPanePosition: "New pane opens"
     case .newTabPosition: "New workspace tab opens"
+    case .paneResizeStep: "Resize panes by"
     case .searchEngine: "Default search engine"
     case .pullRequestDestination: "Open pull requests in"
     case .leader: "Leader key"
@@ -175,6 +179,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .lastPaneExit: "Choose what happens when a workspace's final terminal exits."
     case .newPanePosition: "Right after the focused pane, or at the end of its split."
     case .newTabPosition: "Right after the current workspace tab, or at the end."
+    case .paneResizeStep: "How far one press of a Resize Pane keybinding moves the border."
     case .searchEngine: "Search provider used for browser search input."
     case .pullRequestDestination: "Choose the browser used to open GitHub pull requests."
     case .leader: "Starts a leader keybinding, which is this key and then one or two more."
@@ -212,7 +217,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
       .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .downloadsDirectory,
-      .uiFont, .uiFontStyle, .uiFontSize, .newPanePosition, .newTabPosition,
+      .uiFont, .uiFontStyle, .uiFontSize, .newPanePosition, .newTabPosition, .paneResizeStep,
       .leader, .leaderTimeout, .paletteNumberHintDelay, .searchEngine, .pullRequestDestination,
       .lastPaneExit, .sidebarWidth, .terminalLinkDestination, .showDotfiles, .showNoise, .noise,
       .previewWrapLines, .previewMarkdown, .showAuthorPhotos, .notificationsEnabled,
@@ -287,6 +292,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
       .choice([TerminalLastPaneExitPolicy.newTerminal, .closeWorkspaceTab].map(\.rawValue))
     case .newPanePosition, .newTabPosition:
       .choice([NewItemPosition.end, .afterCurrent].map(\.rawValue))
+    case .paneResizeStep: .points(PaneResizeStep.choices)
     case .searchEngine: .choice(BrowserSearchEngine.allCases.map(\.rawValue))
     case .pullRequestDestination, .terminalLinkDestination:
       .choice(WebLinkDestination.allCases.map(\.rawValue))
@@ -324,6 +330,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .lastPaneExit: config.terminal.whenLastPaneExits.rawValue
     case .newPanePosition: config.terminal.newPanePosition.rawValue
     case .newTabPosition: config.terminal.newTabPosition.rawValue
+    case .paneResizeStep: String(config.terminal.paneResizeStep)
     case .searchEngine: config.browser.defaultSearchEngine.rawValue
     case .pullRequestDestination: config.browser.pullRequestOpenDestination.rawValue
     case .leader: config.keymap.leader.normalized

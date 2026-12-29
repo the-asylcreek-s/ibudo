@@ -308,6 +308,32 @@ extension PaneActionHandlers {
     )
   }
 
+  /// Whether the pane has a border to move on `axis`, or for nil, whether the tab has any. A
+  /// maximized pane hides them. Read from the stored layout: the palette asks for every ⌘K amount.
+  static func borderAvailability(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    axis: SerializedSplitAxis?
+  ) -> ActionAvailability {
+    if case .unavailable(let unavailable) = focusedPaneAvailability(
+      request: request, context: context, store: store)
+    {
+      return .unavailable(unavailable)
+    }
+    guard let tab = targetTab(request: request, context: context, store: store),
+      let paneID = targetPaneID(request: request, context: context, store: store, tab: tab),
+      tab.maximizedPaneContentID == nil,
+      let slot = tab.layoutState.slotRecords.first(where: { $0.contentIDs.contains(paneID) }),
+      axis.map({ tab.layoutState.root.hasDivider(beside: slot.id, along: $0) })
+        ?? (tab.layoutState.slotRecords.count > 1)
+    else { return .unavailable(noBorderToMove) }
+    return .available
+  }
+
+  static let noBorderToMove = ActionUnavailable(
+    reason: "There is no border to move here.", diagnosticCode: "pane_divider_missing")
+
   static func maximizeAvailability(
     request: ActionRequest,
     context: ActionContextSnapshot,

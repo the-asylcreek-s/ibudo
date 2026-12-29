@@ -4,7 +4,9 @@ import IbudoCore
 
 extension CommandRoutingRuntime {
   @MainActor
-  func leaderKeyPresentation(in windowID: String?) -> LeaderKeyPresentation? {
+  func leaderKeyPresentation(in windowID: String?, programs: [TerminalProgram])
+    -> LeaderKeyPresentation?
+  {
     let leader = shortcutMap.configuredLeader.map { Self.keyLabel($0.shortcut.normalized) } ?? "leader"
     if let rejected = leaderRoutingState.rejectedKeys(in: windowID) {
       return LeaderKeyPresentation(keys: [leader] + rejected.map(Self.keyLabel), isRejected: true)
@@ -13,14 +15,16 @@ extension CommandRoutingRuntime {
     var hints: [LeaderKeyPresentation.Hint] = []
     let continuations = router.leaderContinuations(for: pending)
     if leaderRoutingState.hintsVisible {
-      hints = continuations.map(hint).sorted(by: Self.hintOrder)
+      hints = continuations.map { hint($0, programs: programs) }.sorted(by: Self.hintOrder)
       if let current = shortcutMap.leaderBinding(
         for: LeaderSequence(keys: pending.enteredStrokes), in: pending.activeContexts),
         let action = descriptor(for: current.request.id),
         !hints.contains(where: { $0.key == Self.keyLabel(ShortcutKeyName.returnKey) })
       {
         hints.insert(
-          .init(key: "⏎", title: action.title, icon: Self.icon(action.category), isGroup: false),
+          .init(
+            key: "⏎", title: title(current.request, programs: programs),
+            icon: Self.icon(action.category), isGroup: false),
           at: 0)
       }
     }
@@ -30,12 +34,23 @@ extension CommandRoutingRuntime {
         && !continuations.contains { $0.key == ShortcutKeyName.backspace })
   }
 
-  private func hint(_ next: LeaderContinuation) -> LeaderKeyPresentation.Hint {
+  private func title(_ request: ActionRequest, programs: [TerminalProgram]) -> String {
+    KeybindingList.title(
+      request.id, payload: request.payload, registry: registry, programs: programs)
+  }
+
+  private func hint(_ next: LeaderContinuation, programs: [TerminalProgram])
+    -> LeaderKeyPresentation.Hint
+  {
     let key = Self.keyLabel(next.key)
-    if let action = next.actionID.flatMap(descriptor(for:)), next.followUpActionIDs.isEmpty {
-      return .init(key: key, title: action.title, icon: Self.icon(action.category), isGroup: false)
+    if let request = next.request, let action = descriptor(for: request.id),
+      next.followUpActionIDs.isEmpty
+    {
+      return .init(
+        key: key, title: title(request, programs: programs), icon: Self.icon(action.category),
+        isGroup: false)
     }
-    let actions = ([next.actionID].compactMap { $0 } + next.followUpActionIDs)
+    let actions = ([next.request?.id].compactMap { $0 } + next.followUpActionIDs)
       .compactMap(descriptor(for:))
     let categories = Set(actions.map(\.category))
     return .init(

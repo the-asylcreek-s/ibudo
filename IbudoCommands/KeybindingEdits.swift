@@ -22,27 +22,32 @@ public struct KeybindingProposal: Sendable {
   fileprivate var returnedReplacesSummary = false
   private let leader: ConfiguredLeaderShortcut
   private let registry: ActionRegistry
+  private let programs: [TerminalProgram]
 
   public var isEmpty: Bool { removing.isEmpty && adding.isEmpty }
 
   /// What the note says once this is saved, given the defaults that came back.
   public func note(returned: [KeymapBindingEntry]) -> String {
-    let back = KeybindingList(keymap: IbudoKeymap(bindingEntries: returned), registry: registry)
-      .rows
-      .compactMap { row in
-        row.display(leader: leader).map { "\($0.keysText) is \(row.title) again." }
-      }
+    let back = KeybindingList(
+      keymap: IbudoKeymap(bindingEntries: returned), registry: registry, programs: programs
+    )
+    .rows
+    .compactMap { row in
+      row.display(leader: leader).map { "\($0.keysText) is \(row.title) again." }
+    }
     let first = returnedReplacesSummary && !back.isEmpty ? [] : [summary]
     return (first + back + [followUp].compactMap { $0 }).joined(separator: " ")
   }
 
   fileprivate init(
-    summary: String, isReset: Bool, leader: ConfiguredLeaderShortcut, registry: ActionRegistry
+    summary: String, isReset: Bool, leader: ConfiguredLeaderShortcut, registry: ActionRegistry,
+    programs: [TerminalProgram]
   ) {
     self.summary = summary
     self.isReset = isReset
     self.leader = leader
     self.registry = registry
+    self.programs = programs
   }
 }
 
@@ -80,6 +85,14 @@ public struct KeybindingEdits: Sendable {
 
   public func row(_ id: KeybindingRow.ID) -> KeybindingRow? {
     list.rows.first { $0.id == id }
+  }
+
+  /// The rows that open a program as it is set up, so none with a `place`. A program without keys
+  /// has one.
+  public func rows(opening programID: String) -> [KeybindingRow] {
+    list.rows.filter {
+      $0.actionID == "program.open" && $0.value.payload == ["program": .string(programID)]
+    }
   }
 
   /// The row that now holds `entry`. `Workspace` and `WorkspaceTab` are one place.
@@ -220,7 +233,8 @@ public struct KeybindingEdits: Sendable {
       summary = "\(summary.dropLast()), except in \(places)."
     }
     var proposal = KeybindingProposal(
-      summary: summary, isReset: isReset, leader: leader, registry: registry)
+      summary: summary, isReset: isReset, leader: leader, registry: registry,
+      programs: list.programs)
 
     if adding.contains(where: { $0.trigger == .shortcut(leader.shortcut) }) {
       let keys = ShortcutDisplayLabel.keys(for: leader.shortcut).joined()
@@ -342,7 +356,7 @@ public struct KeybindingEdits: Sendable {
           }
         }.first
       if let kept, !doesSame(kept.entry.value, added.value) {
-        let title = KeybindingList.title(of: kept, registry: registry)
+        let title = KeybindingList.title(of: kept, registry: registry, programs: list.programs)
         return "\(title) keeps \(text(added.trigger)) elsewhere."
       }
     }
@@ -371,7 +385,8 @@ public struct KeybindingEdits: Sendable {
         let title = KeybindingList.title(
           of: LiveEntry(
             position: 0, slot: slot(short), entry: short,
-            actionID: registry.canonicalID(for: actionID)), registry: registry)
+            actionID: registry.canonicalID(for: actionID)), registry: registry,
+          programs: list.programs)
         return "Press ↩ after \(text(short.trigger)) to run \(title)."
       }
     }

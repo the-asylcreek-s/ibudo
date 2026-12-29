@@ -27,9 +27,8 @@ final class FilePreviewRuntimeModel {
   private(set) var isClosed = false
   /// The last read failed, and the content on screen is from an earlier one.
   private(set) var refreshFailed = false
-  /// Survives tab switches, which rebuild the pane view and its @State.
-  @ObservationIgnored var textPresentationMode = FilePreviewTextPresentationMode.source
-  @ObservationIgnored var wrapsTextLines = false
+  var textPresentationMode = FilePreviewTextPresentationMode.source
+  var wrapsTextLines = false
   @ObservationIgnored let pdfPosition = FilePreviewPDFPositionMemory()
   /// Set by a reconcile load until the first file watch attaches, which then skips its own read: the
   /// watch reads again at its baseline. The read on attach is for a watch that never answers (a stale

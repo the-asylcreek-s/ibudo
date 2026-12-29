@@ -619,6 +619,55 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     XCTAssertEqual(previews.model(for: pane)?.textPresentationMode, .source)
   }
 
+  func testWrapAndMarkdownToggleTheSelectedPreview() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let markdown = directory.appendingPathComponent("README.md")
+    let text = directory.appendingPathComponent("notes.txt")
+    try "# Title".write(to: markdown, atomically: true, encoding: .utf8)
+    try "Notes".write(to: text, atomically: true, encoding: .utf8)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: filesConfiguration(.init()),
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in }
+    )
+    func open(_ file: URL) async throws -> FilePreviewRuntimeModel {
+      _ = try await runtime.dispatchPreviewOpen(
+        ActionRequest(id: "file_preview.open", payload: ["path": .string(file.path)]),
+        context: runtime.currentActionContext())
+      await runtime.filePreviewRuntimeStore.reconcile(workspaceStore: runtime.workspaceStore)
+      let pane = try XCTUnwrap(
+        runtime.workspaceTabStore.selectedTab?.paneContents.first {
+          $0.filePreviewContext?.location.path == file.path
+        })
+      let model = try XCTUnwrap(runtime.filePreviewRuntimeStore.model(for: pane.id))
+      try await waitForPaneArrival { model.hasLoadedContent }
+      return model
+    }
+    func toggle(_ id: ActionID) -> ActionDispatchResult {
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: id), context: runtime.currentActionContext())
+    }
+
+    let textModel = try await open(text)
+    XCTAssertEqual(
+      toggle("file_preview.toggle_wrap"),
+      .succeeded(ActionDispatchReceipt(actionID: "file_preview.toggle_wrap")))
+    XCTAssertTrue(textModel.wrapsTextLines)
+    guard case .unavailable = toggle("file_preview.toggle_markdown") else {
+      return XCTFail("Expected plain text to have no Markdown view")
+    }
+
+    let markdownModel = try await open(markdown)
+    _ = toggle("file_preview.toggle_markdown")
+    XCTAssertEqual(markdownModel.textPresentationMode, .renderedMarkdown)
+    XCTAssertFalse(markdownModel.wrapsTextLines)
+    _ = toggle("file_preview.toggle_markdown")
+    XCTAssertEqual(markdownModel.textPresentationMode, .source)
+  }
+
   private static func configuration(
     lastPaneExitPolicy: TerminalLastPaneExitPolicy
   ) -> ConfigurationBootstrapResult {

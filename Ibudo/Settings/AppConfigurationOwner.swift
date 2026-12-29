@@ -160,7 +160,16 @@ final class AppConfigurationOwner {
 
   func removeProgram(id: String, expected: ConfigurationSourceSnapshot) async throws -> Bool {
     _ = try editor.removeProgram(id: id, expected: expected)
-    return await applySaved()
+    guard await applySaved() else { return false }
+    let keys = current.keymap.bindingEntries.filter {
+      $0.value.actionID == "program.open" && $0.value.payload["program"] == .string(id)
+    }
+    // The program is gone either way. A keymap that did not load can't be edited, and Settings
+    // already says so; any other failure shows on its own.
+    if !keys.isEmpty, !isNotLoaded(.keymap) {
+      _ = await saveKeymap(KeymapEdit(removing: keys))
+    }
+    return true
   }
 
   private func saveAndReload(
@@ -237,7 +246,7 @@ final class AppConfigurationOwner {
     let value: LocalControlJSONValue
     switch setting.controlKind {
     case .toggle: value = .bool(raw == "true")
-    case .number, .opacity: value = Double(raw).map(LocalControlJSONValue.number) ?? .null
+    case .number, .opacity, .points: value = Double(raw).map(LocalControlJSONValue.number) ?? .null
     case .text, .choice, .folder: value = .string(raw)
     case .names: value = .array(ConfigurationSetting.names(in: raw).map { .string($0) })
     }
@@ -255,7 +264,8 @@ final class AppConfigurationOwner {
       (.folder, .string(let text)?):
       return text
     case (.toggle, .bool(let enabled)?): return String(enabled)
-    case (.number, .number(let number)?), (.opacity, .number(let number)?):
+    case (.number, .number(let number)?), (.opacity, .number(let number)?),
+      (.points, .number(let number)?):
       guard number.isFinite else { return nil }
       if let integer = Int(exactly: number) { return String(integer) }
       return String(number)

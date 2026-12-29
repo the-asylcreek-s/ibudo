@@ -110,6 +110,14 @@
                       "description" : "Reveal Preview in Finder"
                     },
                     {
+                      "const" : "file_preview.toggle_markdown",
+                      "description" : "Toggle Markdown Preview"
+                    },
+                    {
+                      "const" : "file_preview.toggle_wrap",
+                      "description" : "Toggle Text Wrap in Preview"
+                    },
+                    {
                       "const" : "file_tree.refresh",
                       "description" : "Refresh Files"
                     },
@@ -294,6 +302,10 @@
                       "description" : "Search Workspaces"
                     },
                     {
+                      "const" : "pane.balance",
+                      "description" : "Make Panes the Same Size"
+                    },
+                    {
                       "const" : "pane.clear_title",
                       "description" : "Clear Pane Title"
                     },
@@ -340,6 +352,26 @@
                     {
                       "const" : "pane.open_rename_modal",
                       "description" : "Rename Pane…"
+                    },
+                    {
+                      "const" : "pane.resize_down",
+                      "description" : "Resize Pane Down"
+                    },
+                    {
+                      "const" : "pane.resize_left",
+                      "description" : "Resize Pane Left"
+                    },
+                    {
+                      "const" : "pane.resize_right",
+                      "description" : "Resize Pane Right"
+                    },
+                    {
+                      "const" : "pane.resize_up",
+                      "description" : "Resize Pane Up"
+                    },
+                    {
+                      "const" : "pane.reveal_next_attention",
+                      "description" : "Go to Next Pane That Needs You"
                     },
                     {
                       "const" : "pane.split_down",
@@ -444,6 +476,10 @@
                     {
                       "const" : "terminal.reload_config",
                       "description" : "Reload Terminal Config"
+                    },
+                    {
+                      "const" : "updates.check",
+                      "description" : "Check for Updates…"
                     },
                     {
                       "const" : "usage.show_report",
@@ -1410,6 +1446,64 @@
                         "items" : [
                           {
                             "const" : "file_preview.reveal_in_finder"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "file_preview.toggle_markdown"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "file_preview.toggle_wrap"
                           }
                         ],
                         "minItems" : 1
@@ -3980,6 +4074,38 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "pane.balance"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "pane.clear_title"
                           }
                         ],
@@ -4544,6 +4670,146 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "pane.resize_down"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "points" : {
+                                "type" : "number"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "pane.resize_left"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "points" : {
+                                "type" : "number"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "pane.resize_right"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "points" : {
+                                "type" : "number"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "pane.resize_up"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "points" : {
+                                "type" : "number"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "pane.reveal"
                           }
                         ],
@@ -4567,6 +4833,33 @@
                             "required" : [
                               "pane_id",
                               "server"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "pane.reveal_next_attention"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
                             ],
                             "type" : "object"
                           }
@@ -6219,6 +6512,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "updates.check"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "usage.show_report"
                           }
                         ],
@@ -7147,6 +7467,14 @@
                           "description" : "Reveal Preview in Finder"
                         },
                         {
+                          "const" : "file_preview.toggle_markdown",
+                          "description" : "Toggle Markdown Preview"
+                        },
+                        {
+                          "const" : "file_preview.toggle_wrap",
+                          "description" : "Toggle Text Wrap in Preview"
+                        },
+                        {
                           "const" : "file_tree.copy_path",
                           "description" : "Copy Path"
                         },
@@ -7491,6 +7819,10 @@
                           "description" : "Search Workspaces"
                         },
                         {
+                          "const" : "pane.balance",
+                          "description" : "Make Panes the Same Size"
+                        },
+                        {
                           "const" : "pane.clear_title",
                           "description" : "Clear Pane Title"
                         },
@@ -7559,8 +7891,28 @@
                           "description" : "Reorder Pane In Slot"
                         },
                         {
+                          "const" : "pane.resize_down",
+                          "description" : "Resize Pane Down"
+                        },
+                        {
+                          "const" : "pane.resize_left",
+                          "description" : "Resize Pane Left"
+                        },
+                        {
+                          "const" : "pane.resize_right",
+                          "description" : "Resize Pane Right"
+                        },
+                        {
+                          "const" : "pane.resize_up",
+                          "description" : "Resize Pane Up"
+                        },
+                        {
                           "const" : "pane.reveal",
                           "description" : "Go to Pane"
+                        },
+                        {
+                          "const" : "pane.reveal_next_attention",
+                          "description" : "Go to Next Pane That Needs You"
                         },
                         {
                           "const" : "pane.split_down",
@@ -7773,6 +8125,10 @@
                         {
                           "const" : "transfer.start_replace",
                           "description" : "Start File Transfer and Replace Existing Files"
+                        },
+                        {
+                          "const" : "updates.check",
+                          "description" : "Check for Updates…"
                         },
                         {
                           "const" : "usage.show_report",

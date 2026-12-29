@@ -9,6 +9,7 @@ extension BuiltInActions {
     settingsHandler: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
     addServerHandler: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
     editProgramsHandler: (@Sendable (String?) -> ActionDispatchResult)? = nil,
+    checkForUpdatesHandler: (@Sendable () -> ActionDispatchResult)? = nil,
     setServerEnabledAvailability: ActionAvailabilityEvaluator? = nil,
     setServerEnabledHandler: AsyncActionHandler? = nil
   ) -> [ActionDescriptor] {
@@ -94,6 +95,21 @@ extension BuiltInActions {
             }
             return editPrograms(program)
           }
+        }
+      ),
+      descriptor(
+        id: "updates.check",
+        title: "Check for Updates…",
+        category: .settings,
+        context: .workspace,
+        availability: { _, _ in
+          if checkForUpdatesHandler != nil { return .available }
+          return .unavailable(
+            ActionUnavailable(
+              reason: "This build does not update itself.", diagnosticCode: "missing_updater"))
+        },
+        handler: checkForUpdatesHandler.map { checkForUpdates in
+          { @Sendable _, _, _ in checkForUpdates() }
         }
       ),
       descriptor(

@@ -34,7 +34,7 @@ struct PaneHome {
 
   func terminalView(for pane: PaneContentRecord) -> AnyView {
     let terminal = bootstrap.ownWindowTerminalView(for: pane)
-    return graph?.forwardedPane(hasStrip: false) { terminal } ?? terminal
+    return graph?.forwardedPane(pane.id) { terminal } ?? terminal
   }
 }
 

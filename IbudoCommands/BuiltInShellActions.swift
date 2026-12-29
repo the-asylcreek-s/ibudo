@@ -96,6 +96,7 @@ public struct ShellActionHandlers: Sendable {
   public let editPrograms: (@Sendable (String?) -> ActionDispatchResult)?
   public let panePopup: PanePopupActionHandlers?
   public let floatingPane: FloatingPaneActionHandlers?
+  public let checkForUpdates: (@Sendable () -> ActionDispatchResult)?
   public let openCommandPaletteAvailability: ActionAvailabilityEvaluator
   public let openCommandPalette: @Sendable (ActionContextSnapshot) -> ActionDispatchResult
   public let openPaletteScope: (@Sendable (ActionContextSnapshot, PaletteScope) -> ActionDispatchResult)?
@@ -116,12 +117,14 @@ public struct ShellActionHandlers: Sendable {
     setServerEnabled: AsyncActionHandler? = nil,
     editPrograms: (@Sendable (String?) -> ActionDispatchResult)? = nil,
     panePopup: PanePopupActionHandlers? = nil,
-    floatingPane: FloatingPaneActionHandlers? = nil
+    floatingPane: FloatingPaneActionHandlers? = nil,
+    checkForUpdates: (@Sendable () -> ActionDispatchResult)? = nil
   ) {
     self.openSettings = openSettings
     self.editPrograms = editPrograms
     self.panePopup = panePopup
     self.floatingPane = floatingPane
+    self.checkForUpdates = checkForUpdates
     self.addServer = addServer
     self.setServerEnabledAvailability = setServerEnabledAvailability
     self.setServerEnabled = setServerEnabled

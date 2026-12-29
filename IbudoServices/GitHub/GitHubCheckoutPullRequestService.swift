@@ -189,6 +189,8 @@ public actor GitHubCheckoutPullRequestService {
       where error.diagnosticCode == "github_checkout_other_worktree"
     {
       return .otherWorktree(message: error.message)
+    } catch let error as GitContractError where error.diagnosticCode == "git_connection_dropped" {
+      return .commandNotStarted
     } catch CheckoutRefusal.stale {
       return Task.isCancelled ? .cancelled : .stalePresentation
     } catch CheckoutRefusal.notStarted {

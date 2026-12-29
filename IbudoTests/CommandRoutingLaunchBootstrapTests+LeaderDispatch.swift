@@ -135,6 +135,54 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(counter.count, 1)
   }
 
+  func testLeaderKeepsWaitingInTheComposerAndInTextFieldsOnceItsHintsShow() throws {
+    let counter = DispatchCounter()
+    let scheduler = ManualLeaderTimeoutScheduler()
+    let actionID = ActionID("pane.focus_right")
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindingEntries: [
+          .leader(
+            LeaderKeymapBinding(
+              context: .workspace,
+              sequence: LeaderSequence(keys: ["x"]),
+              value: .action(actionID, payload: [:])
+            ))
+        ])),
+      registry: try ActionRegistry(descriptors: [
+        actionDescriptor(id: actionID, counter: counter, context: .workspace)
+      ]),
+      leaderTimeoutScheduler: scheduler
+    )
+
+    for (index, composerFocused) in [true, false].enumerated() {
+      let context = ShortcutRouteContext(
+        activeContexts: [.workspace],
+        composerFocused: composerFocused,
+        nativeTextInputFocused: !composerFocused,
+        actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+      )
+      let time = TimeInterval(72 + index * 2)
+      _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: time),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+        runtime: runtime,
+        routeContext: context
+      )
+      scheduler.fireTimeout(at: index)
+      XCTAssertTrue(runtime.leaderRoutingState.hintsVisible)
+
+      let decision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: time + 1),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+        runtime: runtime,
+        routeContext: context
+      )
+      XCTAssertEqual(decision, .dispatch(ActionRequest(id: actionID), context.actionContext))
+      XCTAssertEqual(counter.count, index + 1)
+    }
+  }
+
   func testNativeKeyEquivalentDoesNotCancelLeaderEventAlreadyHandledByMonitor() throws {
     let counter = DispatchCounter()
     let actionID = ActionID("workspace_tab.create")
@@ -196,6 +244,41 @@ extension CommandRoutingLaunchBootstrapTests {
       .dispatch(ActionRequest(id: actionID), ActionContextSnapshot())
     )
     XCTAssertEqual(counter.count, 1)
+  }
+
+  func testLeaderDoesNotStartInAPopoverOrAnAlert() throws {
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindingEntries: [
+          .leader(
+            LeaderKeymapBinding(
+              context: .workspace, sequence: LeaderSequence(keys: ["n"]),
+              value: .action("workspace_tab.create", payload: [:])))
+        ])),
+      registry: try ActionRegistry(descriptors: [
+        actionDescriptor(
+          id: "workspace_tab.create", counter: DispatchCounter(), context: .workspace)
+      ]))
+    func startsLeader(in window: NSWindow) -> Bool {
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      return CommandRoutingLaunchBootstrap.dispatchNativeKeyEquivalent(
+        event: keyEvent(
+          characters: ",", modifierFlags: .control, keyCode: 43, windowNumber: window.windowNumber,
+          timestamp: TimeInterval(window.windowNumber)),
+        runtime: runtime,
+        routeContext: ShortcutRouteContext(
+          activeContexts: [.workspace], nativeTextInputFocused: true,
+          actionContext: ActionContextSnapshot()))
+    }
+    let frame = NSRect(x: 0, y: 0, width: 200, height: 100)
+
+    XCTAssertTrue(
+      startsLeader(
+        in: NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)))
+    XCTAssertFalse(
+      startsLeader(
+        in: NSPanel(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)))
   }
 
   func testTerminalKeyDownDefersEventAlreadyHandledByMonitor() throws {

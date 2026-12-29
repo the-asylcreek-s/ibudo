@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0
+
+### Features
+- **Programs:** define named commands and keybindings in Settings, and launch them in new panes from the Command Palette or a key.
+- **Keybindings editor:** search, record, change, and reset keybindings directly on the Keybindings page in Settings without losing `keymap.jsonc` edits.
+- **Find open panes:** search and jump to open panes across every connected Mac from the Command Palette.
+- **More keyboard actions:** resize or equalize panes, jump to panes needing attention, reconnect SSH, and manage tabs from keys or the palette.
+
+### Fixes
+- **Panel and leader keys:** panel keybindings run only while focus is in the sidebar, and leader keys work from text fields and the composer.
+- **Offline feedback:** the offline notice stays on top of every pane, and queued Git or panel actions report dropped-link failures.
+
 ## 0.6.0
 
 ### Features

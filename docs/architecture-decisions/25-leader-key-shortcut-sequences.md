@@ -54,7 +54,7 @@ Routing model:
 - If the next key cannot match any active leader sequence, cancel and swallow the pending leader sequence.
 - `escape` cancels pending leader state. `backspace` removes the last entered key, or cancels at the leader.
 - A binding on `return` or `backspace` at the current position takes precedence over these editing keys.
-- Focus changes (including a mouse click anywhere in the app), modal state, command-palette takeover, native input takeover, or active context changes cancel pending leader state.
+- Focus changes (including a mouse click anywhere in the app), modal state, command-palette takeover, or active context changes cancel pending leader state.
 - Palette takeover is evaluated in the actual presenting window, even before its editor acquires focus. Pending timeout callbacks refresh that window's routing context and retain generation-based cancellation; they cannot dispatch a background action after takeover. The palette permits native quit, hide, hide others, and minimize but does not permit settings or new leader sequences.
 
 Ambiguity rules:
@@ -72,7 +72,14 @@ Terminal behavior:
 - The configured leader key is swallowed in terminal focus only when active contexts contain leader bindings.
 - Unknown or canceled leader sequences are not replayed into the terminal in v1.
 - A literal leader passthrough should be available through an explicit action when the action seam exists cleanly, commonly bound as `<leader> <leader>`.
-- IME and native text input ownership continue to outrank app leader routing.
+
+Text input behavior:
+
+- The leader works from the composer and from every text field of the main window. While a sequence is pending no key reaches the field.
+- A leader that types or edits text keeps that meaning in a field: plain characters, Option characters and the Control keys macOS binds to text editing.
+- Text an input method is still composing keeps every key.
+- Pane and terminal sequences need the pane to have the keyboard, so they do not run from a field.
+- Sheets, popovers, Settings and the command palette hold the keyboard while they are open, so the leader does not start there.
 
 Source lessons:
 

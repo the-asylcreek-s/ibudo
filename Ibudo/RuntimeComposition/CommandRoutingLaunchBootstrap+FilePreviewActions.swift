@@ -96,7 +96,9 @@ extension CommandRoutingLaunchBootstrap {
         return runtime.filePreviewDownloads.download(.remote(remote), serverID: nil) {
           try await runtime.filePreviewDownloadReader(remote)
         }
-      }
+      },
+      textToggleAvailability: runtimeStore.textToggleAvailability,
+      toggleText: runtimeStore.toggleText
     )
   }
 

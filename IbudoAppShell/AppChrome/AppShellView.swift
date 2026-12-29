@@ -92,7 +92,7 @@ struct AppShellView: View {
   @State private var sidebarTakesKeyboard = false
   private let commandPaletteController: CommandPaletteController?
   private let paneAttention: PaneAttentionInputs?
-  private let serverNotice: () -> LocalServerOutdatedToastOverlay?
+  private let serverNotice: () -> ServerToastOverlay?
 
   init(commandPaletteController: CommandPaletteController? = nil) {
     self.composerProjection = { nil }
@@ -356,7 +356,7 @@ struct AppShellView: View {
     composerFocusRequests: ComposerFocusRequestTracker = ComposerFocusRequestTracker(),
     commandPaletteController: CommandPaletteController? = nil,
     paneAttention: PaneAttentionInputs? = nil,
-    serverNotice: @escaping () -> LocalServerOutdatedToastOverlay? = { nil }
+    serverNotice: @escaping () -> ServerToastOverlay? = { nil }
   ) {
     self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext

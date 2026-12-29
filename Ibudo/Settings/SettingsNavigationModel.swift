@@ -159,7 +159,7 @@ final class SettingsNavigationModel {
     let saving = draft?.commit()
     return Task {
       guard await saving?.value != false else { return false }
-      if programDraft === draft { programDraft = nil }
+      if programDraft === draft { dropProgramDraft() }
       return true
     }
   }
@@ -167,14 +167,22 @@ final class SettingsNavigationModel {
   @discardableResult
   func removeProgram() -> Task<Void, Never> {
     let draft = programDraft
+    // Undoing its last key change would bring back keys for a program that is gone.
+    if draft?.saved != nil { keybindingsEditor?.leave() }
     let removing = draft?.remove()
     return Task {
-      if await removing?.value == true, programDraft === draft { programDraft = nil }
+      if await removing?.value == true, programDraft === draft { dropProgramDraft() }
     }
   }
 
   func discardProgram() {
     programDraft?.discard()
+    dropProgramDraft()
+  }
+
+  /// No recorder stays open on a form that is gone.
+  private func dropProgramDraft() {
+    keybindingsEditor?.cancel()
     programDraft = nil
   }
 

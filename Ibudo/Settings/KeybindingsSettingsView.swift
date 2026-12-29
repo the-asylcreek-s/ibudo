@@ -156,8 +156,6 @@ struct KeybindingsSettingsView<Settings: View>: View {
         }
       }
     }
-    .onChange(of: routing.shortcutRevision.value) { _, _ in editor.keymapChanged() }
-    .onChange(of: editor.isBroken) { _, isBroken in if isBroken { editor.cancel() } }
     .onChange(of: editor.focusRequest) { _, id in
       guard let id, id != KeybindingsEditor.leaderID else { return }
       focusedRow = id

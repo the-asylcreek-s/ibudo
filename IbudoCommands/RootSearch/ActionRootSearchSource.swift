@@ -5,7 +5,7 @@ public struct ActionRootSearchSource: Sendable {
   private let descriptors: [ActionDescriptor]
   private let descriptorsByID: [ActionID: ActionDescriptor]
   private let paletteOptionsByID: [ActionID: @Sendable (ActionContextSnapshot) -> ActionPaletteOptions]
-  private let shortcut: @Sendable (ActionRequest) -> ShortcutDisplay?
+  public let shortcut: @Sendable (ActionRequest) -> ShortcutDisplay?
   private let availability:
     (@Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability)?
 

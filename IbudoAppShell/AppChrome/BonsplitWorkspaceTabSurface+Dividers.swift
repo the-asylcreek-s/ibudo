@@ -1,3 +1,5 @@
+import Bonsplit
+import CoreGraphics
 import Foundation
 import IbudoCore
 import IbudoPaneRuntime
@@ -78,6 +80,55 @@ extension BonsplitWorkspaceTabSurface {
       }
       guard refused, let self, let tab = self.currentTabRecord() else { return }
       self.installRestoredTab(tab, force: true)
+    }
+  }
+
+  // MARK: Resizing from the keyboard
+
+  /// Moves the divider beside the pane, as dragging it does. A maximized pane hides them all.
+  public func moveDivider(
+    beside paneContentID: PaneContentID, along axis: SerializedSplitAxis, by points: Double
+  ) -> PaneSurfaceOperationResult {
+    guard let move = dividerMove(beside: paneContentID, along: axis, by: points) else {
+      return .unavailable("pane_divider_missing")
+    }
+    apply([move])
+    return .succeeded
+  }
+
+  /// Gives panes side by side the same width and stacked panes the same height.
+  public func balancePanes() -> PaneSurfaceOperationResult {
+    guard controller.zoomedPaneId == nil else { return .unavailable("pane_divider_missing") }
+    apply(currentLayoutSnapshot().root.evenDividers)
+    return .succeeded
+  }
+
+  private func dividerMove(
+    beside paneContentID: PaneContentID, along axis: SerializedSplitAxis, by points: Double
+  ) -> SplitDividerMove? {
+    guard controller.zoomedPaneId == nil,
+      let slot = paneID(for: paneContentID).flatMap({ paneIDMap[$0] })
+    else { return nil }
+    let container = controller.layoutSnapshot().containerFrame
+    let appearance = controller.configuration.appearance
+    return currentLayoutSnapshot().root.movingDivider(
+      beside: slot, along: axis, by: points,
+      in: CGSize(width: container.width, height: container.height),
+      minimum: axis == .horizontal ? appearance.minimumPaneWidth : appearance.minimumPaneHeight)
+  }
+
+  private func apply(_ moves: [SplitDividerMove]) {
+    for move in moves {
+      guard let split = splitID(matchingLeafSlotIDs: Array(move.slots)) else { continue }
+      controller.setDividerPosition(CGFloat(move.ratio), forSplit: split, fromExternal: true)
+    }
+    // A held key moves the divider many times a second; the server gets where it came to rest.
+    dividerSave?.cancel()
+    // Holds the surface, which goes away when its workspace is left before the save.
+    dividerSave = Task {
+      try? await Task.sleep(for: dividerSaveDelay)
+      guard !Task.isCancelled else { return }
+      sendMovedDividers()
     }
   }
 }

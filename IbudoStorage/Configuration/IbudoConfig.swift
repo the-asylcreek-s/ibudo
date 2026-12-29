@@ -154,6 +154,7 @@ public struct IbudoConfig: Equatable, Sendable {
     public var whenLastPaneExits: TerminalLastPaneExitPolicy
     public var newPanePosition: NewItemPosition = .default
     public var newTabPosition: NewItemPosition = .default
+    public var paneResizeStep = PaneResizeStep.default
     /// Find unconfigured nvim from a pane's foreground job. Off also stops the plugin commands,
     /// which talk to Ibudo on the channel set when it attaches.
     public var nvimDiscovery = true
