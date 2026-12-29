@@ -125,9 +125,8 @@ final class PanePopup {
   var pane: PaneContentRecord? { home.record(of: paneID) }
 
   func putBack() {
-    let hadKeyboard = panel.isKeyWindow
+    if panel.isKeyWindow, NSApp.isActive { makeMainWindowKey() }
     end()
-    if hadKeyboard, NSApp.isActive { makeMainWindowKey() }
     runtime.focusMainWindowPane()
   }
 
@@ -142,14 +141,15 @@ final class PanePopup {
 
   func minimise() {
     guard !isMinimised else { return }
-    let hadKeyboard = panel.isKeyWindow
+    let givesKeyboardBack = panel.isKeyWindow && NSApp.isActive
     screen.latest = nil
     row.setFrame(
       PanePopupRow.frame(from: panel.frame, in: panel.visibleScreenFrame), display: false)
     row.setContent(NSHostingView(rootView: rowContent))
     row.orderFrontRegardless()
+    if givesKeyboardBack { makeMainWindowKey() }
     panel.contentView?.isHidden = true
-    // Hands the keyboard back to the window or app that had it.
+    // Hands the keyboard back to the app that had it.
     panel.orderOut(nil)
     screenReads = Task { @MainActor [weak self] in
       while !Task.isCancelled {
@@ -157,9 +157,7 @@ final class PanePopup {
         try? await Task.sleep(for: .seconds(1))
       }
     }
-    guard hadKeyboard, NSApp.isActive else { return }
-    makeMainWindowKey()
-    runtime.focusMainWindowPane()
+    if givesKeyboardBack { runtime.focusMainWindowPane() }
   }
 
   func reopen() {
@@ -173,7 +171,7 @@ final class PanePopup {
     removeRow()
   }
 
-  /// Otherwise another popup can get the keyboard.
+  /// Before the popup's window hides, or another popup gets the keyboard and counts as used last.
   private func makeMainWindowKey() {
     let window = runtime.terminalRuntimeRegistry.mainWindow
     if window?.isVisible == true { window?.makeKey() }
