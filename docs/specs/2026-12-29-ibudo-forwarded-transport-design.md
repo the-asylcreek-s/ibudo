@@ -1,7 +1,7 @@
 # Forwarded workspaces: a better SSH path, then HTTP
 
 Date: 2026-12-29.
-Status: both parts are agreed. Part 1 is being built. Part 2 has not started.
+Status: both parts are agreed. Part 1 is built. Part 2 has not started.
 Tracking: Kaneo IBD-976 (Part 1) and IBD-977 (Part 2) and their subtasks.
 
 This extends the [remote servers design](2026-11-23-ibudo-remote-servers-design.md). Part 2 replaces its rule of "no HTTP and no network listener". Everything else there still holds: a workspace belongs to one server, and an unreachable server never causes work to run locally.
@@ -61,7 +61,7 @@ Transports compared without the app, typing while other panes load (median ms):
 
 Connecting at 40, 80 and 160 ms takes about 0.5, 1.0 and 1.9 s with ssh, and 0.17, 0.34 and 0.66 s with a WebSocket.
 
-These links are simulated. Nothing has been measured from a real network away from home.
+These links are simulated. A run over a phone hotspot is under Results in Part 1.
 
 ---
 
@@ -90,33 +90,70 @@ App ── Unix socket ──▶ front ──▶ channels opened ahead ──▶
 | Typing | `attach`, `session`, `changes.wait`, `server.info`, health check |
 | Bulk | every other `service` call, `relay` |
 
-For a stream that starts with `hello`, answer it, read the next line, then choose the connection. If the stream moves to the bulk connection, both channels must report the same server ID.
+For a stream that starts with `hello`, answer it, read the next line, then choose the connection. If the stream moves to the bulk connection, both channels must have received the same `hello` reply.
 
-**Health check.** Run it on the typing connection. Treat recently received data as proof that the link is alive, and do not drop the link on one failed check.
+The second ssh starts in the background, so connecting takes no longer. When it ends, it starts again after 5 seconds. If it cannot connect, it stays off until the next link, because some key agents ask the user for every login.
+
+**Health check.** It runs every 15 seconds on the typing connection. When its answer takes over 5 seconds, data that arrived meanwhile proves the link is alive. A silent link is still dropped after one check.
+
+The bulk connection has no such check. A large upload gets no answer until it ends, so the check would close a working connection. ssh's own keepalive, now 5 seconds on both connections, ends it about 20 seconds after the other side goes silent.
 
 ## Details to get right
 
-- `probe` clears ssh's error output before it checks, then reads that output to explain a failure. Channels opened in the background also write there, so they must not disturb the explanation.
+- `probe` clears ssh's error output before it checks, then reads that output to explain a failure. The second ssh has its own output, and so cannot disturb the explanation.
 - If the second ssh cannot connect, run everything over the first. Do not report the server as offline.
 - Key agents that ask for approval each time may ask twice.
 - A pane's own history shares its stream with its typing. The median is 6 KB and the largest seen was 1.6 MB, so leave it.
-- Opening 150 channels in the same instant overflows ssh's local queue. Filling the pool one after another avoids it.
+- Opening 150 channels in the same instant overflows ssh's local queue. The front opens at most 16 at once on each connection.
 - Idle channels cost the other Mac about 35 KB of memory and one open file each. The server sets no time limit on the first line, so they can wait forever. `MaxSessions` in sshd does not limit them.
 
 ## Limits
 
 - On a clean link that is simply full, the second connection barely helps: 138 against 146 ms.
+- When a mesh sends traffic through its relay, both ssh connections share that relay. Typing during page loads then stays slow.
 - SSH cannot survive changing networks. macOS drops the connection after about 19 seconds of outage and Ibudo reconnects.
+- A Unix-socket forward in the user's own ssh config, with `StreamLocalBindUnlink yes`, moves to the second ssh and breaks if only that one ends. Any second ssh to the same host does the same.
 
 ## Slices
 
-1. The front, with channels opened ahead, over one ssh connection.
-2. The second connection and the new health check.
-3. Optional: Git, Activity, Snippets and GitHub refreshes ask for `server.info` each time. Using the saved handshake (`verifiedHandshake` in `ServerServiceClient.swift`) saves one call per refresh.
+1. The front, with channels opened ahead, over one ssh connection (IBD-978).
+2. The second connection and the new health check (IBD-979).
+3. Opening a file or folder uses the saved handshake (`verifiedHandshake` in `ServerServiceClient.swift`) instead of asking for `server.info` first (IBD-980). Git and Activity do not wait for that call, so they gain nothing from this.
 
-## How to prove it
+## Results
 
-Rerun the three live tests with the kit below and compare with the tables above: call and pane times at 80 ms, typing during page loads at 1% loss, and restarting the other server. Go tests cover routing by first line, throwing away closed channels, the server ID check, and falling back to one connection.
+Real app, second server behind a simulated network, 29 December. Middle of 4 or 5 runs. "Before" is the old server. Only the file row also used the old app, so the folder gained a little more than shown.
+
+| 80 ms there and back | Before | After |
+| --- | --- | --- |
+| Open a file | 498 ms | 172 ms |
+| Open the Files panel | 507 ms | 265 ms |
+| Open a folder | 338 ms | 183 ms |
+| Refresh Git (5 calls, one after another) | 1087 ms | 649 ms |
+| Open the Git panel | 1419 ms | 745 ms |
+| Typing | 85 ms | 84 ms |
+
+Typing while three pages load at 80 ms, 1% loss, 20 Mbit down and 5 up: before, no letter arrived within 2 seconds and the link dropped. After, 27 of 28 arrived, typically in 85 ms, and the link stayed up.
+
+| Two Macs at home over a mesh | Before | After |
+| --- | --- | --- |
+| Open a pane | 9 ms | 4 ms |
+| Typing while three pages load | 11 ms | 3 ms |
+| Page speed | 242 Mbit/s | 245 Mbit/s |
+
+| Phone hotspot, 412 ms through the mesh's relay | Before | After |
+| --- | --- | --- |
+| One call | 826 and 856 ms | 421 and 423 ms |
+| Open a pane | 1414 and 1553 ms | 417 and 437 ms |
+| Typing | 418 and 871 ms | 413 and 424 ms |
+| Letters shown within 2 s while three pages load | 0 of 40, twice | 9 and 16 of 40 |
+| Link while three pages load | dropped, twice | kept, twice |
+
+That relay passed only 0.12 Mbit/s, measured with plain ssh, while the phone's own internet reached 23 Mbit/s.
+
+Connecting takes the same time, and so does recovering after the other server restarts (10.6 s). When only the second connection goes silent, it ends after 18 seconds and a new one takes over 5 seconds later. An upload through a forwarded port finishes at 5 and at 2 Mbit/s.
+
+The Git panel still waits for its calls one after another. That is now most of its time.
 
 ---
 
@@ -221,14 +258,16 @@ Later, not now: phone app, browser client (it cannot check a saved key, so it ne
 
 # Test kits
 
-All in `~/Library/Caches/ibudo-research/transports/` on mini.
+The comparison kits were lost on 29 December, when a cleaner emptied `~/Library/Caches`. The live kit was rebuilt in `~/.ibudo-research/transports/` on mini.
 
-| Folder | What it does |
+| File | What it does |
 | --- | --- |
-| `front/` | Prototype of the front: `front ssh SOCK [SOCK2]` for Part 1, and a QUIC version |
-| `delay/` | ssh `ProxyCommand` that adds a set delay |
-| `live/` | Two connected servers with the real app: `two.sh`, `cond.py`, `load.py`, `measure.py`, `watch.py`, `burst.py` |
-| `bench/` | Transports compared in Docker: `ws.sh`, `outage3.sh` |
-| `addrs/` | Lists the addresses a Mac would offer |
+| `setup.sh`, `launch.sh`, `quit.sh` | A separate copy of the debug app with its own settings |
+| `other.sh`, `two.py` | A second server that plays the other Mac, and the connection to it |
+| `net.sh` | Sets the delay, loss and speed between them |
+| `swap.sh`, `pack.sh` | Runs the copy with today's server or the new one |
+| `panels.py`, `cond.py`, `postup.py`, `freeze.py`, `outage.py`, `restart.py` | Timings and failure checks |
+| `book/` | Runs a server on another Mac without the app and times it against mini |
+| `README.md` | How to set it all up again |
 
-T3 Code reference, commit `7cc9bb6eb`, cloned at `~/Library/Caches/ibudo-research/t3code`: `apps/server/src/environment/DirectEndpoints.ts`, and `routes.ts`, `driver.ts` and `supervisor.ts` in `packages/client-runtime/src/connection/`.
+T3 Code reference, commit `7cc9bb6eb`: `apps/server/src/environment/DirectEndpoints.ts`, and `routes.ts`, `driver.ts` and `supervisor.ts` in `packages/client-runtime/src/connection/`.
