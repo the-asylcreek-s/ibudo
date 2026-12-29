@@ -60,5 +60,10 @@ struct PanePopupRowSwiftPMTests {
     #expect(
       PanePopupRow.openFrame(fromRow: outside, size: size, in: visible)
         == CGRect(x: 670, y: 0, width: 330, height: 200))
+
+    // One taller than the screen keeps its header on it.
+    #expect(
+      PanePopupRow.openFrame(fromRow: low, size: CGSize(width: 330, height: 900), in: visible).maxY
+        == 800)
   }
 }

@@ -54,7 +54,7 @@ public struct PanePopupRow: Equatable, Sendable {
     let y = row.midY < screen.midY ? row.minY : row.maxY - size.height
     return CGRect(
       x: max(screen.minX, min(row.minX, screen.maxX - size.width)),
-      y: max(screen.minY, min(y, screen.maxY - size.height)),
+      y: min(max(y, screen.minY), screen.maxY - size.height),
       width: size.width, height: size.height)
   }
 }
