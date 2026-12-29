@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+
+- **Themed Settings window:** Settings now matches the app's chrome and active theme, with Notifications, Links, and Storage grouped under General.
+
 ## 0.8.0
 
 ### Features
