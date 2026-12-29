@@ -37,28 +37,37 @@ func streams(t *testing.T) func() (server, client *Conn) {
 	t.Cleanup(listener.Close)
 	return func() (*Conn, *Conn) {
 		t.Helper()
-		var raw net.Conn
-		transport := &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-				conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
-				raw = conn
-				return conn, err
-			},
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		ws, _, err := websocket.Dial(ctx, listener.URL, &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport}})
+		client, _, err := dialTest(listener.URL, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		server, client := <-accepted, newConn(ws, raw)
+		server := <-accepted
 		t.Cleanup(func() {
 			server.abort()
 			client.abort()
 		})
 		return server, client
 	}
+}
+
+// dialTest opens a stream as a viewing Mac would, without checking the server's key.
+func dialTest(url string, header http.Header) (*Conn, *http.Response, error) {
+	var raw net.Conn
+	transport := &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+			raw = conn
+			return conn, err
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ws, response, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport}, HTTPHeader: header})
+	if err != nil {
+		return nil, response, err
+	}
+	return newConn(ws, raw), response, nil
 }
 
 type readResult struct {
