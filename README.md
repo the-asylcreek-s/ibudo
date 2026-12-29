@@ -37,7 +37,7 @@ Everything stays local. There is no account, no cloud sync, and no telemetry. ib
 ## Features
 
 - **Remote Mac workspaces.** Connect over SSH to another Mac running the ibùdó terminal server to use its workspaces, persistent terminal sessions, file trees, and Git repositories from your laptop. Each server gets its own color so you can tell where a workspace lives at a glance.
-- **Native `libghostty` terminals and persistent sessions.** GPU-accelerated terminal panes, splits, tabs, and workspaces backed by a background terminal server so running shells survive app restarts.
+- **Native `libghostty` terminals and persistent sessions.** GPU-accelerated terminal panes, splits, tabs, workspaces, floating panes, and always-on-top popups backed by a background terminal server so running shells survive app restarts.
 - **Context-aware sidebars.** File tree and Git follow the working directory of whichever terminal or SSH pane you focus, and Ports follows its host — both locally and over SSH.
 - **Built-in Git, diffs, and GitHub PRs.** Stage files or hunks, resolve merge conflicts, switch branches, inspect stashes and commit history, read diffs, and browse pull requests via `gh`.
 - **Zero-config Neovim and tmux integration.** Automatically discovers running `nvim` and `tmux` (3.2+) locally, in forwarded workspaces, and over SSH to follow your active file and working directory. An optional bundled `ibudo.nvim` plugin adds `:IbudoComment` and `:IbudoOpen*` commands.
@@ -86,7 +86,7 @@ When you are not sure where a feature or keybinding lives, press `⌘K` to open 
 Read the [User Guide](guide/README.md) for a walkthrough of everything ibùdó includes:
 
 - [Start Here](guide/README.md) — workspaces, tabs, slots, and the UI layout
-- [Panes & Layouts](guide/panes-and-layouts.md) — terminals, splits, slots, programs, browser, file previews, and diffs
+- [Panes & Layouts](guide/panes-and-layouts.md) — terminals, splits, slots, floating panes, popups, programs, browser, file previews, and diffs
 - [Command Palette & Keybindings](guide/command-palette-and-shortcuts.md) — palette scopes, leader keys, default keybindings, Settings → Keybindings, and `keymap.jsonc`
 - [Sidebars, Git, Composer & Snippets](guide/sidebars-and-workflows.md) — context-following panels, Git/PRs, ports, composer, and comment chips
 - [Remote Macs & SSH](guide/remote-and-ssh.md) — remote Mac workspaces, managed SSH panes, uploads, and port forwarding
