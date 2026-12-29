@@ -639,7 +639,6 @@ final class FilePreviewSourceCommentRuntimeBridge {
     }
     if let remote = location.remote {
       guard let remoteTarget,
-        tab.paneContents.contains(where: { $0.id == remote.sourcePaneContentID && $0.kind == .sshTerminal }),
         runtimeStore?.remoteRuntime?.commentTarget(for: remote) == remoteTarget
       else { return nil }
     }

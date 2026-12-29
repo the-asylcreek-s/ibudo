@@ -623,6 +623,7 @@ extension ForwardedFilesOwnershipTests {
   func nestedToolOwner(
     reportsCWD: Bool = false, otherSplit: Bool = false, git: GitOwnerFixture? = nil,
     snippetTitle: String? = nil, previewRoot: String? = nil, initialOtherTab: Bool = false,
+    previewInInitialTab: Bool = false,
     extraMutations: Int = 0, laterMutations: [String] = [], resourceOwner: ServerIdentity? = nil,
     listsProfiles: Bool = false
   ) throws -> (
@@ -638,14 +639,16 @@ extension ForwardedFilesOwnershipTests {
     let context = SSHTerminalPaneContext(
       launchIdentity: try SSHPaneLaunchIdentity(profile: profile), serverResource: resource)
     let previewID: PaneContentID = "ssh-preview"
+    let initialTab: WorkspaceTabID = "initial-tab"
     let preview = try previewRoot.map { root in
       SessionRestoreFixture.panePayload(
-        id: previewID, tabID: tab, kind: .filePreview, terminalContext: nil,
+        id: previewID, tabID: previewInInitialTab ? initialTab : tab, kind: .filePreview, terminalContext: nil,
         filePreviewContext: .init(location: .remote(try RemoteFileLocation(
           sourcePaneContentID: pane, launchIdentity: context.launchIdentity,
           rootPath: root, path: root + "/notes.txt"))))
     }
-    let initialTab: WorkspaceTabID = "initial-tab"
+    let previewIDs = preview == nil ? [] : [previewID]
+    let previewSlots = preview == nil ? [] : ["preview-slot"]
     let initialPane: PaneContentID = "initial-pane"
     let rows = try SessionRestoreFixture.rows(
       selectedTabID: initialOtherTab ? initialTab : tab,
@@ -660,10 +663,13 @@ extension ForwardedFilesOwnershipTests {
         + (initialOtherTab ? [SessionRestoreFixture.panePayload(id: initialPane, tabID: initialTab)] : []),
       layouts: [
         SessionRestoreFixture.layoutPayload(
-          tabID: tab, paneIDs: (otherSplit ? ["other-terminal", pane] : [pane]) + (preview == nil ? [] : [previewID]),
-          slotIDs: (otherSplit ? ["other-slot", "nested-slot"] : ["nested-slot"]) + (preview == nil ? [] : ["preview-slot"])),
+          tabID: tab, paneIDs: (otherSplit ? ["other-terminal", pane] : [pane])
+            + (previewInInitialTab ? [] : previewIDs),
+          slotIDs: (otherSplit ? ["other-slot", "nested-slot"] : ["nested-slot"])
+            + (previewInInitialTab ? [] : previewSlots)),
       ] + (initialOtherTab ? [SessionRestoreFixture.layoutPayload(
-        tabID: initialTab, paneIDs: [initialPane], slotIDs: ["initial-slot"])] : []))
+        tabID: initialTab, paneIDs: [initialPane] + (previewInInitialTab ? previewIDs : []),
+        slotIDs: ["initial-slot"] + (previewInInitialTab ? previewSlots : []))] : []))
     let ssh = OwnerPaneService(
       rows: rows, listsProfiles: listsProfiles, readyHelper: true, reportsCWD: reportsCWD)
     let owner = FilesOwnerFixture(

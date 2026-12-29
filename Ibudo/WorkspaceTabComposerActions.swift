@@ -181,7 +181,7 @@ private func composerCommentOpenStep(
   if let file = comment.location.ownerFile ?? comment.location.local {
     return .file(composerFilePreviewOpenRequest(file), context)
   } else if let remote = comment.location.remote {
-    guard let target = runtime.liveComposerCommentPreviewTarget(comment, for: remote, tabID: tabID),
+    guard let target = runtime.liveComposerCommentPreviewTarget(comment, for: remote),
       let remoteRuntime = runtime.filePreviewRuntimeStore.remoteRuntime,
       (try? remoteRuntime.bindComment(remote, target: target)) != nil
     else { return .finished(.unavailable(ComposerCommentActionHandlers.missingSource)) }
@@ -363,17 +363,15 @@ extension IbudoRuntime {
       return comment.diffSide == nil || ownerFileDiffContext(comment, in: tab, workspaceID: context.workspaceID) != nil
     }
     guard let remote = comment.location.remote else { return true }
+    if comment.diffSide == nil { return liveComposerCommentPreviewTarget(comment, for: remote) != nil }
+    // Git runs through the tab's SSH pane, so a diff needs it here. A file is read through any tab's.
     guard tab.paneContents.contains(where: {
       $0.id == remote.sourcePaneContentID && $0.sshTerminalContext?.launchIdentity == remote.launchIdentity
-    }) else { return false }
-    if comment.diffSide != nil {
-      guard let captured = comment.diffProvenance?.diffContext,
-        captured.sourceWorkspaceID == context.workspaceID, captured.sourceWorkspaceTabID == tabID
-      else { return false }
-      if gitFocusedRepoRuntimeStore.executionRuntime?.commentBundle(for: comment) != nil { return true }
-      return sshDiffCommentRecoverySource(comment, tabID: tabID) != nil
-    }
-    return liveComposerCommentPreviewTarget(comment, for: remote, tabID: tabID) != nil
+    }), let captured = comment.diffProvenance?.diffContext,
+      captured.sourceWorkspaceID == context.workspaceID, captured.sourceWorkspaceTabID == tabID
+    else { return false }
+    if gitFocusedRepoRuntimeStore.executionRuntime?.commentBundle(for: comment) != nil { return true }
+    return sshDiffCommentRecoverySource(comment, tabID: tabID) != nil
   }
 
   func sshDiffCommentRecoverySource(
@@ -387,12 +385,17 @@ extension IbudoRuntime {
   }
 
   func liveComposerCommentPreviewTarget(
-    _ comment: ComposerSourceComment, for remote: RemoteFileLocation, tabID: WorkspaceTabID
+    _ comment: ComposerSourceComment, for remote: RemoteFileLocation
   ) -> TerminalContextTarget? {
     if let live = filePreviewRuntimeStore.remoteRuntime?.commentTarget(for: remote),
       comment.matchesLiveRemoteTarget(live) { return live }
-    guard let live = refreshedTerminalLikeContext(paneID: remote.sourcePaneContentID, tabID: tabID)?
-      .resolvedTerminalContext?.contextTarget,
+    let paneID = remote.sourcePaneContentID
+    guard let source = workspaceStore.workspace(containingPaneContentID: paneID),
+      let tabID = source.workspaceTabID,
+      source.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents
+        .first(where: { $0.id == paneID })?.sshTerminalContext?.launchIdentity == remote.launchIdentity,
+      let live = refreshedTerminalLikeContext(paneID: paneID, tabID: tabID)?
+        .resolvedTerminalContext?.contextTarget,
       comment.matchesLiveRemoteTarget(live),
       (try? terminalRuntimeRegistry.captureRemoteResourceSource(target: live, root: remote.rootPath)) != nil
     else { return nil }
