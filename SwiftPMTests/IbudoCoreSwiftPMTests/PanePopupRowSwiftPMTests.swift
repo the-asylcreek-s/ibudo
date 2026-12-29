@@ -4,13 +4,15 @@ import Testing
 
 struct PanePopupRowSwiftPMTests {
   private let screen = TerminalScreen(
-    text: "$ go test ./...\nok  api/internal/users\n\n   \n", isAlternate: false)
+    text: "$ go test ./...\nok  api/internal/users\n\n   \n", isAlternate: false,
+    isAtPrompt: false)
 
   private func row(
-    report: PaneAttentionItem? = nil, screen: TerminalScreen?, outage: String? = nil
+    title: String = "zsh", report: PaneAttentionItem? = nil, screen: TerminalScreen?,
+    outage: String? = nil
   ) -> PanePopupRow {
     PanePopupRow(
-      title: "zsh", outage: outage, report: report, screen: screen, folder: "~/code/api")
+      title: title, outage: outage, report: report, screen: screen, folder: "~/code/api")
   }
 
   @Test
@@ -33,9 +35,13 @@ struct PanePopupRowSwiftPMTests {
   }
 
   @Test
-  func withoutAReportTheLineIsTheLastRowOrAFullScreenProgramsFolder() {
+  func withoutAReportTheLineIsTheLastRowOrTheFolder() {
     #expect(row(screen: screen).line == "ok  api/internal/users")
-    #expect(row(screen: TerminalScreen(text: "q quit", isAlternate: true)).line == "~/code/api")
+    let fullScreen = TerminalScreen(text: "q quit", isAlternate: true, isAtPrompt: false)
+    #expect(row(screen: fullScreen).line == "~/code/api")
+    let idle = TerminalScreen(text: "ok\n└─$", isAlternate: false, isAtPrompt: true)
+    #expect(row(screen: idle).line == "~/code/api")
+    #expect(row(title: "~/code/api", screen: idle).line == "")
     #expect(row(screen: nil).line == "")
   }
 

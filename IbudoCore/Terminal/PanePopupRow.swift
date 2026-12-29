@@ -5,10 +5,13 @@ import Foundation
 public struct TerminalScreen: Sendable, Equatable {
   public let text: String
   public let isAlternate: Bool
+  /// The shell is waiting for a command. Never true for a shell that does not mark its prompt.
+  public let isAtPrompt: Bool
 
-  public init(text: String, isAlternate: Bool) {
+  public init(text: String, isAlternate: Bool, isAtPrompt: Bool) {
     self.text = text
     self.isAlternate = isAlternate
+    self.isAtPrompt = isAtPrompt
   }
 }
 
@@ -31,9 +34,9 @@ public struct PanePopupRow: Equatable, Sendable {
       line = outage
     } else if let message = report?.message, !message.isEmpty {
       line = message
-    } else if screen?.isAlternate == true {
-      // A full-screen program's last line is usually its key hints.
-      line = folder ?? ""
+    } else if let screen, screen.isAlternate || screen.isAtPrompt {
+      // The last line is a full-screen program's key hints or the prompt itself.
+      line = folder == name ? "" : folder ?? ""
     } else {
       line =
         screen?.text.split(whereSeparator: \.isNewline)

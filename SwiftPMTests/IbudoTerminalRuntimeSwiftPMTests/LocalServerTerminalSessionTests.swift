@@ -512,8 +512,11 @@ struct LocalServerTerminalSessionTests {
     session.requestScreen { screens.append($0) }
     #expect(try await readFrame(fd)?.op == "context")
     session.receive(
-      Data(#"{"type":"context","context":{"text":"$ make\nok","screen":"primary"}}"#.utf8))
-    #expect(screens == [TerminalScreen(text: "$ make\nok", isAlternate: false)])
+      Data(
+        #"{"type":"context","context":{"text":"$ make\nok","screen":"primary","atPrompt":true}}"#
+          .utf8))
+    #expect(
+      screens == [TerminalScreen(text: "$ make\nok", isAlternate: false, isAtPrompt: true)])
     #expect(session.acceptsInput)
   }
 

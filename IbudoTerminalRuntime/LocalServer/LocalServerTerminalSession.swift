@@ -359,8 +359,10 @@ final class LocalServerTerminalSession {
   private func deliverScreen(_ event: [String: Any]) {
     guard let context = event["context"] as? [String: Any], let text = context["text"] as? String
     else { return }
-    let isAlternate = context["screen"] as? String == "alternate"
-    screenReply?(TerminalScreen(text: text, isAlternate: isAlternate))
+    screenReply?(
+      TerminalScreen(
+        text: text, isAlternate: context["screen"] as? String == "alternate",
+        isAtPrompt: context["atPrompt"] as? Bool == true))
   }
 
   func detachSurface() {
