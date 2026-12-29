@@ -26,6 +26,14 @@ public enum RemoteServerRoute: String, Sendable {
   case lan
   case vpn
   case ssh
+
+  public var title: String {
+    switch self {
+    case .lan: "Local network"
+    case .vpn: "VPN"
+    case .ssh: "SSH"
+    }
+  }
 }
 
 public struct RemoteServerRow: Decodable, Identifiable, Sendable {

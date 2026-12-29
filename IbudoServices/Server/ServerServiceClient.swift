@@ -13,6 +13,7 @@ public enum ServerChangeDomain: String, Encodable, Sendable {
   case sshProfiles
   case sshConnections
   case servers
+  case network
   case activity
   case github
   case storage
