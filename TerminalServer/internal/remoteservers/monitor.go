@@ -129,8 +129,8 @@ func (r *Registry) look(ctx context.Context, entry *remoteServerEntry, current P
 	secret := r.secret(saved.InstallationID)
 	var tries []attempt
 	for _, candidate := range saved.Network.candidates() {
-		if candidate.Kind == "lan" && !r.avoiding(entry, candidate.Address) {
-			try := expect(saved.InstallationID, r.unlessAvoided(entry, r.over(*saved.Network, secret, candidate.Address)))
+		if candidate.Kind == "lan" && !r.tunnelled(candidate.Address) && !r.avoiding(entry, candidate.Address) {
+			try := expect(saved.InstallationID, r.unlessAvoided(entry, r.over(*saved.Network, secret, candidate.Address, directDialLimit)))
 			tries = append(tries, r.noted(entry, candidate.Address, try))
 		}
 	}

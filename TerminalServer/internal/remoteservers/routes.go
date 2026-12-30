@@ -38,7 +38,8 @@ func routes(entry *remoteServerEntry) []RouteState {
 		case row.Status == "off":
 			status = ""
 		case address == inUse:
-			status = "in_use"
+			// A VPN can carry an address of the local network.
+			kind, status = row.Route, "in_use"
 		case entry.unreachable[address] > 0:
 			status = "unreachable"
 		}

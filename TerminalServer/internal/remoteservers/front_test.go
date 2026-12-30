@@ -381,7 +381,7 @@ func TestFrontCountsWhatTheFirstForwardReceives(t *testing.T) {
 func TestChannelPoolSkipsUnusableReadyChannels(t *testing.T) {
 	t.Parallel()
 	listener, _ := frontTestListener(t)
-	pool := &channelPool{ctx: context.Background(), dial: dialUnix(listener.Addr().String()), fresh: make(chan *forwardChannel, 1)}
+	pool := &channelPool{ctx: context.Background(), dial: dialUnix(listener.Addr().String()), fresh: shelf{ready: make(chan *forwardChannel, 1)}}
 	for _, fixture := range []struct {
 		name   string
 		server func(net.Conn)
@@ -407,7 +407,7 @@ func TestChannelPoolSkipsUnusableReadyChannels(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = server.Close() })
 		fixture.server(server)
-		pool.fresh <- ready
+		pool.fresh.ready <- ready
 		taken, err := pool.take(false)
 		if err != nil {
 			t.Fatal(err)
@@ -428,6 +428,46 @@ func TestChannelPoolSkipsUnusableReadyChannels(t *testing.T) {
 }
 
 // namedForward answers every line of a stream with the forward's name, until the stream ends.
+func TestChannelPoolGrowsWithUse(t *testing.T) {
+	t.Parallel()
+	var open atomic.Int32
+	dial := namedForward(t, "a")
+	ctx, cancel := context.WithCancel(t.Context())
+	var workers sync.WaitGroup
+	// Cleanups run backwards, and a forward waits for its channels to close.
+	t.Cleanup(func() { cancel(); workers.Wait() })
+	pool := newChannelPool(ctx, ctx, &workers, func(ctx context.Context) (channelConn, error) {
+		conn, err := dial(ctx)
+		if err != nil {
+			return nil, err
+		}
+		open.Add(1)
+		return countedChannel{conn, &open}, nil
+	}, fewChannels, manyChannels)
+	eventually(t, func() bool { return open.Load() == 2*fewChannels })
+
+	// Only the kind that ran out holds more.
+	const grown = manyChannels + fewChannels
+	eventually(t, func() bool {
+		var taken []*forwardChannel
+		for range manyChannels {
+			channel, err := pool.take(false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			taken = append(taken, channel)
+		}
+		for _, channel := range taken {
+			_ = channel.Close()
+		}
+		return open.Load() == grown
+	})
+	time.Sleep(20 * time.Millisecond)
+	if now := open.Load(); now != grown {
+		t.Fatalf("%d channels ready, want %d", now, grown)
+	}
+}
+
 func namedForward(t *testing.T, name string) dialFunc {
 	t.Helper()
 	listener, _ := frontTestListener(t)
@@ -478,7 +518,7 @@ func TestFrontMovesNewStreamsToAnotherRoute(t *testing.T) {
 	t.Cleanup(front.stop)
 	old, oldReader := dialTestFront(t, socket, "first\n")
 	expectLine(t, oldReader, "a first\n")
-	eventually(t, func() bool { return open.Load() == 4*readyChannels+1 })
+	eventually(t, func() bool { return open.Load() > 2*fewChannels })
 
 	front.use(testRoute(next))
 	moved, movedReader := dialTestFront(t, socket, "second\n")

@@ -19,6 +19,9 @@ import (
 // of a health check.
 const directDialLimit = 2500 * time.Millisecond
 
+// vpnLimit bounds a dial or a health check over a VPN, which can go through a slow relay.
+const vpnLimit = 10 * time.Second
+
 // linkConn is a network stream that the end of its link cuts at once: a polite close of a
 // silent server holds a pending read for seconds.
 type linkConn struct {
@@ -62,12 +65,12 @@ func dialDirect(ctx context.Context, id, secret, key string, port uint16, host s
 			// Later dials go to the address that answered, so that ready channels do not
 			// resolve a name each time. Nothing else dials yet.
 			reached = conn.RemoteAddr().(*net.TCPAddr)
-			target, limit = reached.String(), remoteProbeDeadline
+			target, limit = reached.String(), max(first, remoteProbeDeadline)
 		}
 		conn.cut = true
 		return conn, nil
 	}
-	info, code := probeRemoteServer(ctx, check)
+	info, code := probeRemoteServer(ctx, max(first, remoteProbeDeadline), check)
 	if code != "" {
 		end()
 		phase := "checkVersion"
@@ -101,18 +104,24 @@ func dialDirect(ctx context.Context, id, secret, key string, port uint16, host s
 		down.Store(false)
 		return conn, nil
 	}}
-	return &Link{
+	var link *Link
+	link = &Link{
 		Info: info, Route: reachedKind(info.Network, reached.AddrPort().Addr()), Suspect: suspect, rt: rt, Close: end,
 		host: host, reached: reached.AddrPort().Addr().Unmap().String(),
 		probe: func(ctx context.Context) (Probe, string) {
-			return probeLink(ctx, check, func() string {
+			limit := remoteProbeDeadline
+			if link.Route == "vpn" {
+				limit = vpnLimit
+			}
+			return probeLink(ctx, limit, check, func() string {
 				if errors.Is(dialErr, network.ErrNotPaired) {
 					return "not_paired"
 				}
 				return ""
 			}, &rt.typing.received, info)
 		},
-	}, Failure{}
+	}
+	return link, Failure{}
 }
 
 // reachedKind is what the other Mac says of the address it answered at: only it can tell that a

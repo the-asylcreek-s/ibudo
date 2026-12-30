@@ -280,7 +280,7 @@ func TestRemoteServersNoticeALostNetworkWhenAStreamOpens(t *testing.T) {
 	registry := directRegistry(t, savedDirect(t, saved, secret), nil)
 	row := waitForRow(t, registry, "connected", "")
 	// With every ready channel up, nothing but the stream finds out.
-	eventually(t, func() bool { return mac.serving.Load() >= 4*readyChannels })
+	eventually(t, func() bool { return mac.serving.Load() >= 2*fewChannels })
 
 	if err := mac.server.SetEnabled(false); err != nil {
 		t.Fatal(err)
@@ -371,7 +371,7 @@ func TestRemoteServersNetworkLinkLeavesNothingBehind(t *testing.T) {
 	app, reader := openRemoteStream(t, row)
 	expectLine(t, reader, "remote\n")
 	// Every ready channel, and the open stream.
-	eventually(t, func() bool { return mac.serving.Load() > 4*readyChannels })
+	eventually(t, func() bool { return mac.serving.Load() > 2*fewChannels })
 	registry.Close()
 	_ = app.Close()
 
@@ -430,7 +430,7 @@ func TestProbeLinkTakesASlowDialWhileDataArrivesAsAlive(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
-	if info, code := probeLink(ctx, dial, func() string { return "" }, &received, pinned); code != "" || info != pinned {
+	if info, code := probeLink(ctx, remoteProbeDeadline, dial, func() string { return "" }, &received, pinned); code != "" || info != pinned {
 		t.Fatalf("probe = %+v %q", info, code)
 	}
 }

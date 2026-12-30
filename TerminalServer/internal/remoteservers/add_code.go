@@ -38,7 +38,11 @@ func (r *Registry) AddByCode(ctx context.Context, address, code, displayName str
 	stop := context.AfterFunc(r.ctx, cancel)
 	defer stop()
 
-	dialCtx, dialled := context.WithTimeout(ctx, directDialLimit)
+	limit := directDialLimit
+	if hostKind(host) == "vpn" || r.tunnelled(host) {
+		limit = vpnLimit
+	}
+	dialCtx, dialled := context.WithTimeout(ctx, limit)
 	conn, err := network.DialTCP(dialCtx, net.JoinHostPort(host, strconv.Itoa(int(port))))
 	dialled()
 	// The errors of network are named by their codes.
@@ -51,9 +55,7 @@ func (r *Registry) AddByCode(ctx context.Context, address, code, displayName str
 	}
 	saved := SavedNetwork{Key: paired.Key, Port: port, Typed: host}
 	// Giving up on this check costs the user the code, so it gets longer than a race allows.
-	link, failure := expect(paired.Server.ID, func(ctx context.Context) (*Link, Failure) {
-		return r.dial(ctx, r.installation, paired.Secret, saved.Key, saved.Port, host, remoteProbeDeadline)
-	})(ctx)
+	link, failure := expect(paired.Server.ID, r.over(saved, paired.Secret, host, max(limit, remoteProbeDeadline)))(ctx)
 	if link != nil {
 		if failure = link.serve(); failure.Code != "" {
 			link = nil

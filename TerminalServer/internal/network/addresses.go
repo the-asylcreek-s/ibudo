@@ -73,14 +73,20 @@ func activeAddress(interfaces []netInterface, active string) string {
 	return listed[0].Address
 }
 
-// defaultInterface is the interface that traffic to other networks leaves by, or "".
-func defaultInterface() string {
+// interfaceTo is the interface that traffic to target leaves by, or "". target is an IP or "default".
+func interfaceTo(target string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	output, _ := exec.CommandContext(ctx, "/sbin/route", "-n", "get", "default").Output()
+	output, _ := exec.CommandContext(ctx, "/sbin/route", "-n", "get", target).Output()
 	_, after, _ := strings.Cut(string(output), "interface: ")
 	name, _, _ := strings.Cut(after, "\n")
 	return name
+}
+
+// Tunnelled reports whether this machine reaches address through a VPN, which can also carry
+// the addresses of a home network.
+func Tunnelled(address netip.Addr) bool {
+	return tunnelName.MatchString(interfaceTo(address.String()))
 }
 
 func addressKind(name string, address netip.Addr) string {

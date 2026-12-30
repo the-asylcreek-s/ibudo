@@ -149,6 +149,7 @@ type Registry struct {
 	dial         networkDial
 	timing       timing
 	networkUp    func() bool
+	tunnelled    func(address string) bool
 	invalidate   func() uint64
 	record       func(activity.Event)
 	ctx          context.Context
@@ -162,7 +163,7 @@ type Registry struct {
 }
 
 func New(dir string, self network.Peer, invalidate func() uint64, record func(activity.Event), loadProfile func(context.Context, string) (sshprofile.Profile, string), connect remoteServerConnect) *Registry {
-	return newRegistry(dir, self.ID, invalidate, record, loadProfile, connect, localNetworkUp, func(r *Registry) { r.self = self })
+	return newRegistry(dir, self.ID, invalidate, record, loadProfile, connect, localNetworkUp, func(r *Registry) { r.self, r.tunnelled = self, tunnelled })
 }
 
 // configure is for tests, and runs before any server starts.
@@ -170,7 +171,7 @@ func newRegistry(dir, installation string, invalidate func() uint64, record func
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Registry{
 		path: filepath.Join(dir, "remote-servers.json"), keysPath: filepath.Join(dir, keysName), installation: installation, invalidate: invalidate, record: record,
-		loadProfile: loadProfile, connect: connect, networkUp: networkUp, ctx: ctx, cancel: cancel, adding: make(map[string]*remoteServerAdd),
+		loadProfile: loadProfile, connect: connect, networkUp: networkUp, tunnelled: func(string) bool { return false }, ctx: ctx, cancel: cancel, adding: make(map[string]*remoteServerAdd),
 		codes: make(chan struct{}, 1), dial: dialDirect, timing: defaultTiming,
 	}
 	for _, change := range configure {

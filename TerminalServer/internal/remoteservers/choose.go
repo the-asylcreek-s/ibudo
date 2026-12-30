@@ -99,10 +99,20 @@ func hostKind(host string) string {
 	return "lan"
 }
 
-func (r *Registry) over(saved SavedNetwork, secret, host string) attempt {
+func (r *Registry) over(saved SavedNetwork, secret, host string, limit time.Duration) attempt {
 	return func(ctx context.Context) (*Link, Failure) {
-		return r.dial(ctx, r.installation, secret, saved.Key, saved.Port, host, directDialLimit)
+		link, failure := r.dial(ctx, r.installation, secret, saved.Key, saved.Port, host, limit)
+		if link != nil && r.tunnelled(link.reached) {
+			link.Route = "vpn"
+		}
+		return link, failure
 	}
+}
+
+// tunnelled reports whether the way from here to an IP address goes through a VPN.
+func tunnelled(address string) bool {
+	ip, err := netip.ParseAddr(address)
+	return err == nil && network.Tunnelled(ip)
 }
 
 // noted keeps for the list whether the try of host worked. A cancelled one says nothing.
@@ -175,10 +185,11 @@ func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row,
 	r.mu.Unlock()
 	var local, vpn, avoided []attempt
 	for _, candidate := range saved.candidates() {
-		try, tries := r.over(*saved, secret, candidate.Address), &local
-		if candidate.Kind == "vpn" {
-			tries = &vpn
+		tries, limit := &local, directDialLimit
+		if candidate.Kind == "vpn" || r.tunnelled(candidate.Address) {
+			tries, limit = &vpn, vpnLimit
 		}
+		try := r.over(*saved, secret, candidate.Address, limit)
 		if r.avoiding(entry, candidate.Address) {
 			tries = &avoided
 		} else {

@@ -129,6 +129,56 @@ func TestRemoteServersTryTheLocalNetworkThenVPN(t *testing.T) {
 	}
 }
 
+func TestRemoteServersTreatAHomeAddressBehindAVPNAsVPN(t *testing.T) {
+	t.Parallel()
+	const home = "10.0.0.1"
+	var mu sync.Mutex
+	limits := map[string]time.Duration{}
+	dials := &fakeDials{answer: func(ctx context.Context, host string) (*Link, Failure) {
+		if host != home {
+			return refuse(ctx, host)
+		}
+		link := fakeNetworkLink("lan", testRemoteInstallation, func() {})
+		link.reached = home
+		return link, Failure{}
+	}}
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, dials.configure, func(r *Registry) {
+			r.tunnelled = func(address string) bool { return address == home }
+			dial := r.dial
+			r.dial = func(ctx context.Context, id, secret, key string, port uint16, host string, limit time.Duration) (*Link, Failure) {
+				mu.Lock()
+				limits[host] = limit
+				mu.Unlock()
+				return dial(ctx, id, secret, key, port, host, limit)
+			}
+		})
+	t.Cleanup(registry.Close)
+
+	row := waitForRow(t, registry, "connected", "")
+	if row.Route != "vpn" || !slices.Contains(row.Routes, RouteState{"vpn", home, "in_use"}) {
+		t.Fatalf("row: %+v", row)
+	}
+	mu.Lock()
+	if limits["mini.local"] != directDialLimit || limits[home] != vpnLimit {
+		t.Errorf("limits: %v", limits)
+	}
+	mu.Unlock()
+	// It looks for the local network, but not at an address the VPN carries.
+	dialled := func(host string) (count int) {
+		for _, seen := range dials.seen() {
+			if seen == host {
+				count++
+			}
+		}
+		return count
+	}
+	kickUntil(t, registry, func() bool { return dialled("mini.local") >= 3 })
+	if count := dialled(home); count != 1 {
+		t.Fatalf("dialled the home address %d times", count)
+	}
+}
+
 func TestRemoteServersTakeTheFirstAddressThatReachesThisMac(t *testing.T) {
 	t.Parallel()
 	var closed atomic.Int32

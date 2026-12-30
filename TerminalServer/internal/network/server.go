@@ -30,7 +30,7 @@ import (
 const Port = 2704
 
 // defaultRequestTimeout is how long a client may take for TLS, and then for its request.
-const defaultRequestTimeout = 5 * time.Second
+const defaultRequestTimeout = 10 * time.Second
 
 // ErrUnavailable means that a change could not be saved.
 var ErrUnavailable = errors.New("network_unavailable")
@@ -134,7 +134,7 @@ func (s *Server) Status() Status {
 
 // ActiveAddress is the address to tell another device, or "" if this Mac has none to list.
 func (s *Server) ActiveAddress() string {
-	return activeAddress(s.interfaces(), defaultInterface())
+	return activeAddress(s.interfaces(), interfaceTo("default"))
 }
 
 // SetEnabled saves the setting. Turning it on again retries a failed listen, and turning it off

@@ -16,7 +16,11 @@ import (
 )
 
 const (
-	readyChannels     = 8
+	readyChannels = 8
+	// A network connection costs about 4 KB and three round trips to open. A slow VPN relay
+	// can take many seconds for a whole stock, so it grows with use.
+	fewChannels, manyChannels = 2, 16
+
 	channelRetryDelay = time.Second
 	helloLine         = `{"op":"hello"}` + "\n"
 )
@@ -61,8 +65,22 @@ type channelPool struct {
 	ctx            context.Context // bounds the dials
 	stock          context.Context // ends the channels held ready
 	dial           dialFunc
-	fresh, greeted chan *forwardChannel
+	fresh, greeted shelf
 	received       atomic.Uint64 // bytes from the other server, for the health check
+}
+
+// shelf holds a few channels ready, and one more each time it runs out.
+type shelf struct {
+	ready  chan *forwardChannel
+	wanted chan struct{} // each value lets one more be held
+}
+
+func newShelf(few, many int) shelf {
+	s := shelf{make(chan *forwardChannel), make(chan struct{}, many)}
+	for range few {
+		s.wanted <- struct{}{}
+	}
+	return s
 }
 
 // countedReader hides the connection's other methods, so no copy can go around Read.
@@ -77,9 +95,9 @@ func (r countedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func newChannelPool(ctx, stock context.Context, workers *sync.WaitGroup, dial dialFunc, ready int) *channelPool {
-	pool := &channelPool{ctx: ctx, stock: stock, dial: dial, fresh: make(chan *forwardChannel), greeted: make(chan *forwardChannel)}
-	for range ready {
+func newChannelPool(ctx, stock context.Context, workers *sync.WaitGroup, dial dialFunc, few, many int) *channelPool {
+	pool := &channelPool{ctx: ctx, stock: stock, dial: dial, fresh: newShelf(few, many), greeted: newShelf(few, many)}
+	for range many {
 		workers.Go(func() { pool.fill(pool.fresh, false) })
 		workers.Go(func() { pool.fill(pool.greeted, true) })
 	}
@@ -107,8 +125,12 @@ func (p *channelPool) open(greet bool) (*forwardChannel, error) {
 	return channel, nil
 }
 
-// fill holds one channel on offer until it is taken.
-func (p *channelPool) fill(ready chan<- *forwardChannel, greet bool) {
+// fill waits until its channel is wanted, then always holds one on offer.
+func (p *channelPool) fill(shelf shelf, greet bool) {
+	select {
+	case <-shelf.wanted:
+	case <-p.stock.Done():
+	}
 	for p.stock.Err() == nil {
 		channel, err := p.open(greet)
 		if err != nil {
@@ -119,7 +141,7 @@ func (p *channelPool) fill(ready chan<- *forwardChannel, greet bool) {
 			continue
 		}
 		select {
-		case ready <- channel:
+		case shelf.ready <- channel:
 		case <-p.stock.Done():
 			_ = channel.Close()
 		}
@@ -127,18 +149,22 @@ func (p *channelPool) fill(ready chan<- *forwardChannel, greet bool) {
 }
 
 func (p *channelPool) take(greet bool) (*forwardChannel, error) {
-	ready := p.fresh
+	shelf := p.fresh
 	if greet {
-		ready = p.greeted
+		shelf = p.greeted
 	}
 	for {
 		select {
-		case channel := <-ready:
+		case channel := <-shelf.ready:
 			if channel.idle() {
 				return channel, nil
 			}
 			_ = channel.Close()
 		default:
+			select {
+			case shelf.wanted <- struct{}{}:
+			default:
+			}
 			return p.open(greet)
 		}
 	}
@@ -166,11 +192,11 @@ type route struct {
 func (rt *route) start(parent context.Context) {
 	rt.ctx, rt.cancel = context.WithCancel(parent)
 	rt.stock, rt.retire = context.WithCancel(rt.ctx)
-	ready := readyChannels
+	few, many := readyChannels, readyChannels
 	if rt.beside == nil {
-		ready *= 2 // one pool does the work of two
+		few, many = fewChannels, manyChannels
 	}
-	rt.typing = newChannelPool(rt.ctx, rt.stock, &rt.workers, rt.dial, ready)
+	rt.typing = newChannelPool(rt.ctx, rt.stock, &rt.workers, rt.dial, few, many)
 	if rt.beside != nil {
 		rt.workers.Go(func() { rt.beside(rt) })
 	}
@@ -187,7 +213,7 @@ func (rt *route) close() {
 func (rt *route) useBulk(dial dialFunc, exited <-chan struct{}) {
 	ctx, cancel := context.WithCancel(rt.ctx)
 	var workers sync.WaitGroup
-	rt.bulk.Store(newChannelPool(ctx, ctx, &workers, dial, readyChannels))
+	rt.bulk.Store(newChannelPool(ctx, ctx, &workers, dial, readyChannels, readyChannels))
 	select {
 	case <-exited:
 	case <-ctx.Done():

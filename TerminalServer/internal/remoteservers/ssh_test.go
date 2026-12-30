@@ -155,7 +155,7 @@ func TestRemoteSSHForwardLifecycle(t *testing.T) {
 	if link.Info.InstallationID != testRemoteInstallation {
 		t.Fatalf("unexpected pin: %+v", link.Info)
 	}
-	if _, code := probeRemoteServer(ctx, dialUnix(link.SocketPath)); code != "" {
+	if _, code := probeRemoteServer(ctx, remoteProbeDeadline, dialUnix(link.SocketPath)); code != "" {
 		t.Fatalf("app socket does not reach the server: %q", code)
 	}
 	for _, fixture := range remoteVersionFixtures {
@@ -408,7 +408,7 @@ func TestProbeLinkTakesArrivingDataAsAlive(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 			defer cancel()
 			explain := func() string { return remoteSSHFailure(stderr.text(), "") }
-			info, code := probeLink(ctx, dialUnix(listener.Addr().String()), explain, &received, pinned)
+			info, code := probeLink(ctx, remoteProbeDeadline, dialUnix(listener.Addr().String()), explain, &received, pinned)
 			if code != fixture.code || code == "" && info != pinned {
 				t.Fatalf("probe = %+v %q, want %q", info, code, fixture.code)
 			}

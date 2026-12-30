@@ -38,8 +38,8 @@ func remoteVersionMismatch(viewer, remote int) string {
 	}
 }
 
-func probeRemoteServer(ctx context.Context, dial dialFunc) (Probe, string) {
-	ctx, cancel := context.WithTimeout(ctx, remoteProbeDeadline)
+func probeRemoteServer(ctx context.Context, limit time.Duration, dial dialFunc) (Probe, string) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 
 	var hello struct {
