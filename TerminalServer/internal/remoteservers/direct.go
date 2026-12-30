@@ -106,23 +106,20 @@ func (r *Registry) dialDirect(ctx context.Context, id, secret, key string, port 
 		Info: info, Route: reachedKind(info.Network, reached.AddrPort().Addr()), Suspect: rt.suspect, rt: rt, Close: end,
 		host: host, reached: reached.AddrPort().Addr().Unmap().String(),
 		probe: func(ctx context.Context) (Probe, string) {
-			// The first of the two connections is one opened ahead. The open ones can all have
-			// died, in a sleep or with a changed address, while new ones work.
-			ahead := rt.typing.spare()
-			dial := func(ctx context.Context) (channelConn, error) {
-				if ahead == nil {
-					return check(ctx)
-				}
-				conn := ahead.channelConn.(linkConn)
-				ahead, conn.cut = nil, true
-				return conn, nil
-			}
-			return probeLink(ctx, limit, dial, func() string {
+			// New connections can work while every open one has died, in a sleep or with a
+			// changed address. The sentinel answers for the open ones.
+			answered := make(chan string, 1)
+			go func() {
+				ctx, cancel := context.WithTimeout(ctx, limit)
+				defer cancel()
+				answered <- rt.ping(ctx)
+			}()
+			return probeLink(ctx, limit, check, func() string {
 				if errors.Is(dialErr, network.ErrNotPaired) {
 					return "not_paired"
 				}
 				return ""
-			}, &rt.typing.received, info)
+			}, &rt.typing.received, info, func() string { return <-answered })
 		},
 	}
 	limit = remoteProbeDeadline
@@ -132,6 +129,7 @@ func (r *Registry) dialDirect(ctx context.Context, id, secret, key string, port 
 	if link.Route == "vpn" {
 		limit = vpnLimit
 	}
+	rt.slow = r.timing.slow(link.Route)
 	return link, Failure{}
 }
 

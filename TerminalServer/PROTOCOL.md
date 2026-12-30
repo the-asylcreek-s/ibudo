@@ -2140,27 +2140,32 @@ passes, the reason is the first of these that applies: `not_paired`, a version
 code, `identity_mismatch`, `network_silent`, `network_refused` and `not_ibudo`;
 then `name_not_found` if every try failed that way; else `network_unreachable`.
 
-A network connection keeps the same local socket and channels opened ahead,
-with one signed-in stream for each and no second forward. It opens few ahead,
-and more once they run out, because each costs a slow VPN relay about 4 KB and
-three round trips. A name is resolved once, when connecting. The link is checked
-at once, instead of at the next check, when a stream cannot be opened, and when
-something sent on an `attach` stream gets nothing at all back for 1 second.
-Nothing is sent again. A row that is `not_paired` stays offline without
-retrying, and `servers.kick` does nothing for it: `servers.retry`, turning it
-off and on, or adding it again tries once more.
+A network connection keeps the same local socket and channels opened ahead, with
+one signed-in stream for each and no second forward. It opens few ahead, and
+more once they run out, because each costs a slow VPN relay about 4 KB and three
+round trips. A name is resolved once, when connecting. One more connection
+carries nothing and stays as old as the way itself. The link is checked at once,
+instead of at the next check, when that connection ends, when a stream cannot be
+opened, and when something sent on an `attach` stream gets nothing at all back
+for 1 second. Nothing is sent again. A row that is `not_paired` stays offline
+without retrying, and `servers.kick` does nothing for it: `servers.retry`,
+turning it off and on, or adding it again tries once more.
 
-When a check has not answered after 1 second, or 2.5 over `vpn`, or ends with
-`connection_lost`, the daemon also connects anew, to every address, while the
-old connections stay. It gives this 5 seconds, or 10 over `vpn`. The link moves
-to what answers if that is the same server run (installation ID and epoch) and
-the check has failed, or is still unanswered with nothing new received on the
-app's streams. The local socket, and so the row's `endpoint`, stays, and `route`
-may change. Streams on the way the link leaves are closed, those still open on
-an earlier way are not touched, and new ones use the new way. Another server run
-ends the link. A `servers.kick` while a check is this late connects anew again.
-If nothing answers, a failed check ends the link and an unanswered one runs to
-its own limit.
+Over the network a check also pings that connection, as new connections can work
+while every open one has died. An ended or unanswered ping fails the check like
+a lost connection. When a check has not answered after 1 second, or 2.5 over
+`vpn`, or ends with `connection_lost`, the daemon also connects anew, to every
+address, while the old connections stay. It gives this 5 seconds, or 10 over
+`vpn`. The link moves to what answers if that is the same server run
+(installation ID and epoch) and the check has failed, or the ping is still
+unanswered: it left first and needs far fewer round trips. The local socket, and
+so the row's `endpoint`, stays, and `route` may change. Streams on the way the
+link leaves are closed, and new ones use the new way. Each check also asks the
+earlier ways that still carry streams: one that neither answers nor delivers
+anything in 1 second, or 2.5 over `vpn`, is closed. Another server run ends the
+link. A `servers.kick` while a check is this late connects anew again. If
+nothing answers, a failed check ends the link, and an unanswered one does so at
+its own limit unless the app's streams still receive data.
 
 While a row is connected over `vpn`, the daemon looks for the Mac on the local
 network every 60 seconds and on `servers.kick`. It tries the `lan` addresses that
@@ -2178,16 +2183,13 @@ A row with an SSH profile is turned off after about 10 minutes of failed
 reconnects, and records `remote_server.reconnect_gave_up`. One with a network
 part is never turned off by itself, as such a Mac comes and goes.
 
-The daemon
-reloads saved rows at startup, leaves disabled rows off without starting
-connection attempts, and retries enabled rows with increasing delays up to 30
-seconds. While connected, it uses fresh Unix connections for `hello` and
-`server.info` every 15 seconds with a single deadline of 5 seconds, or 10 over
-a VPN. Over the network, the `hello` goes over a connection opened ahead if there
-is one, since open connections can die while new ones work. Retry, Remove,
-turning a server off, and graceful shutdown reap the owned SSH children and
-remove their private socket directories. A daemon killed with SIGKILL can leave
-an orphan.
+The daemon reloads saved rows at startup, leaves disabled rows off without
+starting connection attempts, and retries enabled rows with increasing delays up
+to 30 seconds. While connected, it uses fresh connections for `hello` and
+`server.info` every 15 seconds with a single deadline of 5 seconds, or 10 over a
+VPN. Retry, Remove, turning a server off, and graceful shutdown reap the owned
+SSH children and remove their private socket directories. A daemon killed with
+SIGKILL can leave an orphan.
 
 ### Host file uploads
 

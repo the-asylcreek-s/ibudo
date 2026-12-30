@@ -38,6 +38,14 @@ type timing struct {
 	budget time.Duration
 }
 
+// slow is how long a check of a route of this kind may go unanswered.
+func (t timing) slow(route string) time.Duration {
+	if route == "vpn" {
+		return t.slowVPN
+	}
+	return t.slowLAN
+}
+
 var defaultTiming = timing{
 	vpnAfter: 300 * time.Millisecond, firstRetry: time.Second,
 	look: time.Minute, proven: time.Minute, avoid: 5 * time.Minute, budget: 10 * time.Minute,

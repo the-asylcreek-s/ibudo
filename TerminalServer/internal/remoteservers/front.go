@@ -152,19 +152,6 @@ func (p *channelPool) fill(shelf shelf, greet bool) {
 	}
 }
 
-// spare gives a fresh channel that was opened ahead, or nil without one.
-func (p *channelPool) spare() *forwardChannel {
-	select {
-	case channel := <-p.fresh.ready:
-		if channel.idle() {
-			return channel
-		}
-		_ = channel.Close()
-	default:
-	}
-	return nil
-}
-
 func (p *channelPool) take(greet bool) (*forwardChannel, error) {
 	shelf := p.fresh
 	if greet {
@@ -198,10 +185,14 @@ type route struct {
 	dial   dialFunc
 	end    func()       // cuts what carries the route; safe to call twice
 	beside func(*route) // over SSH, runs the second forward while the route lasts
-	// Over the network only: where to ask for a check, and how long input may go unanswered
-	// before it does.
-	suspect chan struct{}
-	quiet   time.Duration
+	// Over the network only: where to ask for a check, how long input may go unanswered before
+	// it does, how long the sentinel may take once the route is replaced, the sentinel, and
+	// whether that has answered the latest check.
+	suspect  chan struct{}
+	quiet    time.Duration
+	slow     time.Duration
+	sentinel atomic.Pointer[sentinel]
+	answered atomic.Bool
 
 	// The front sets the rest when it takes the route on.
 	ctx     context.Context // ends when the route closes
@@ -224,8 +215,79 @@ func (rt *route) doubt() {
 
 // cut ends a replaced route at once: its connections may never answer.
 func (rt *route) cut() {
+	// Ended first: cancelling closes politely what is still being opened, which can then no
+	// longer be cut.
 	rt.end()
 	rt.cancel()
+}
+
+// sentinel is a connection that carries nothing and stands for every connection of its age.
+type sentinel struct {
+	linkConn
+	ended context.Context // done once nothing more is read, so that no answer can come
+}
+
+// keepSentinel opens the sentinel and reads it, which is what hears its answers. It is never
+// opened again: that the connections of its age died is what a check has to see.
+func (rt *route) keepSentinel() {
+	for rt.ctx.Err() == nil {
+		conn, err := rt.dial(rt.ctx)
+		if err != nil {
+			select {
+			case <-rt.ctx.Done():
+			case <-time.After(channelRetryDelay):
+			}
+			continue
+		}
+		ended, end := context.WithCancel(context.Background())
+		opened := &sentinel{conn.(linkConn), ended}
+		rt.sentinel.Store(opened)
+		stop := context.AfterFunc(rt.ctx, opened.Abort)
+		defer stop()
+		_, _ = io.Copy(io.Discard, opened)
+		end()
+		opened.Abort()
+		if rt.ctx.Err() == nil {
+			rt.doubt()
+		}
+		return
+	}
+}
+
+// ping asks the sentinel for a sign of life, and says how that failed. Without a sentinel yet
+// there is nothing to ask.
+func (rt *route) ping(ctx context.Context) string {
+	open := rt.sentinel.Load()
+	if open == nil {
+		rt.answered.Store(true)
+		return ""
+	}
+	// The library keeps a ping waiting after its connection has ended.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(open.ended, cancel)()
+	switch err := open.Ping(ctx); {
+	case err == nil:
+		rt.answered.Store(true)
+		return ""
+	case ctx.Err() != nil && open.ended.Err() == nil:
+		return remoteProbeTimedOut
+	}
+	return remoteProbeUnavailable
+}
+
+// ask cuts a replaced route that no longer answers, as the checks of the link do not cover it.
+func (rt *route) ask() {
+	before := rt.typing.received.Load()
+	ctx, cancel := context.WithTimeout(rt.ctx, rt.slow)
+	defer cancel()
+	if rt.ping(ctx) != "" {
+		// A sentinel that has ended says so at once, while its route may still be delivering.
+		<-ctx.Done()
+		if rt.typing.received.Load() == before {
+			rt.cut()
+		}
+	}
 }
 
 // tap calls seen whenever bytes pass.
@@ -268,6 +330,9 @@ func (rt *route) start(parent context.Context) {
 		few, many = fewChannels, manyChannels
 	}
 	rt.typing = newChannelPool(rt.ctx, rt.stock, &rt.workers, rt.dial, few, many)
+	if rt.suspect != nil {
+		rt.workers.Go(rt.keepSentinel)
+	}
 	if rt.beside != nil {
 		rt.workers.Go(func() { rt.beside(rt) })
 	}
@@ -386,6 +451,17 @@ func (f *front) use(next *route) {
 		defer f.mu.Unlock()
 		delete(f.routes, old)
 	})
+}
+
+// askReplaced has each replaced route answer for itself.
+func (f *front) askReplaced() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for rt := range f.routes {
+		if rt != f.current {
+			f.workers.Go(rt.ask)
+		}
+	}
 }
 
 func (f *front) acquire() *route {

@@ -57,7 +57,14 @@ func (r *testRelay) accept() {
 // it dropped while the other one slept.
 func (r *testRelay) forget() { r.forgot.Add(1) }
 
-// mute drops everything on each connection made so far. New ones work.
+// shut refuses each new connection and keeps those there are.
+func (r *testRelay) shut() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.refusing = true
+}
+
+// mute drops everything on each connection made so far, its end too. New ones work.
 func (r *testRelay) mute() { r.muted.Add(1) }
 
 // keep tracks the two ends of a connection, unless the relay refuses them.
@@ -88,8 +95,12 @@ func startTestRelay(t *testing.T, target string) *testRelay {
 		passing.Wait()
 	})
 	pass := func(to, from net.Conn, made, muted int32) {
-		defer to.Close()
 		defer from.Close()
+		defer func() {
+			if relay.muted.Load() == muted {
+				_ = to.Close()
+			}
+		}()
 		buffer := make([]byte, 32<<10)
 		for {
 			n, err := from.Read(buffer)
@@ -132,6 +143,8 @@ type testMac struct {
 	relay   *testRelay
 	frames  atomic.Pointer[remoteProbeFrames]
 	serving atomic.Int32 // streams it has not finished with
+	// Until it closes, the server reads nothing more on a terminal's stream.
+	deaf atomic.Pointer[chan struct{}]
 }
 
 func newTestMac(t *testing.T) *testMac {
@@ -169,6 +182,9 @@ func (m *testMac) serve(conn net.Conn) {
 	default:
 		// Any other request stays open and is echoed until the other side ends it.
 		_, _ = io.WriteString(conn, "remote\n")
+		if deaf := m.deaf.Load(); deaf != nil && strings.Contains(line, `"attach"`) {
+			<-*deaf
+		}
 		_, _ = io.Copy(conn, reader)
 	}
 }
@@ -301,12 +317,10 @@ func TestRemoteServersNoticeALostNetworkWhenAStreamOpens(t *testing.T) {
 	saved, secret := mac.pair(t)
 	registry := directRegistry(t, savedDirect(t, saved, secret), nil)
 	row := waitForRow(t, registry, "connected", "")
-	// With every ready channel up, nothing but the stream finds out.
-	eventually(t, func() bool { return mac.serving.Load() >= 2*fewChannels })
+	// With the sentinel and every ready channel up, nothing but the stream finds out.
+	eventually(t, func() bool { return mac.serving.Load() >= 2*fewChannels+1 })
 
-	if err := mac.server.SetEnabled(false); err != nil {
-		t.Fatal(err)
-	}
+	mac.relay.shut()
 	reachFor(t, row)
 	// Well before the next health check is due.
 	waitForRow(t, registry, "offline", "connection_lost")
@@ -331,19 +345,45 @@ func openAttachStream(t *testing.T, mac *testMac, row Row) (*net.UnixConn, *bufi
 
 func TestRemoteServersReplaceConnectionsThatDied(t *testing.T) {
 	t.Parallel()
-	for name, die := range map[string]func(*testMac, *Registry, *net.UnixConn){
+	const forgotten = "forgotten, then a kick"
+	type death func(*testing.T, *testMac, *Registry, Row, *net.UnixConn)
+	for name, die := range map[string]death{
 		// As after a sleep: the other Mac ends a connection once something is sent on it.
-		"forgotten, then a kick": func(mac *testMac, registry *Registry, _ *net.UnixConn) {
+		forgotten: func(_ *testing.T, mac *testMac, registry *Registry, _ Row, _ *net.UnixConn) {
 			mac.relay.forget()
 			registry.Kick()
 		},
-		"silent, then a kick": func(mac *testMac, registry *Registry, _ *net.UnixConn) {
+		"silent, then a kick": func(_ *testing.T, mac *testMac, registry *Registry, _ Row, _ *net.UnixConn) {
 			mac.relay.mute()
 			registry.Kick()
 		},
-		"silent, then typing": func(mac *testMac, _ *Registry, app *net.UnixConn) {
+		"silent, then typing": func(_ *testing.T, mac *testMac, _ *Registry, _ Row, app *net.UnixConn) {
 			mac.relay.mute()
 			_, _ = io.WriteString(app, "typed\n")
+		},
+		// The app's requests use up the dead ready channels, and live ones replace them.
+		"silent with new ready channels, then typing": func(t *testing.T, mac *testMac, _ *Registry, row Row, app *net.UnixConn) {
+			mac.relay.mute()
+			serving := mac.serving.Load()
+			for range fewChannels {
+				openRemoteStream(t, row)
+			}
+			eventually(t, func() bool { return mac.serving.Load() >= serving+fewChannels })
+			_, _ = io.WriteString(app, "typed\n")
+		},
+		// What newer connections deliver says nothing of the old ones.
+		"silent with new ready channels, then a request during the check": func(t *testing.T, mac *testMac, registry *Registry, row Row, _ *net.UnixConn) {
+			mac.relay.mute()
+			serving := mac.serving.Load()
+			for range fewChannels {
+				openRemoteStream(t, row)
+			}
+			eventually(t, func() bool { return mac.serving.Load() >= serving+fewChannels })
+			accepted := mac.relay.accepted.Load()
+			registry.Kick()
+			eventually(t, func() bool { return mac.relay.accepted.Load() > accepted })
+			_, reader := openRemoteStream(t, row)
+			expectLine(t, reader, "remote\n")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -351,17 +391,24 @@ func TestRemoteServersReplaceConnectionsThatDied(t *testing.T) {
 			mac := newTestMac(t)
 			saved, secret := mac.pair(t)
 			registry := newRegistry(savedDirect(t, saved, secret), testViewer.ID, func() uint64 { return 0 }, nil,
-				testRemoteProfile, nil, func() bool { return true }, shortRace)
+				testRemoteProfile, nil, func() bool { return true }, shortRace, func(r *Registry) {
+					if name == forgotten {
+						// Only the failed check can then race, so it has to fail at once.
+						r.timing.slowLAN = time.Hour
+					}
+				})
 			t.Cleanup(registry.Close)
 			before := waitForRow(t, registry, "connected", "")
+			// The sentinel and every ready channel. A stream that found none would open its own.
+			eventually(t, func() bool { return mac.serving.Load() >= 2*fewChannels+1 })
 			app, attached := openAttachStream(t, mac, before)
 			// A stream that has only greeted waits for its request.
 			_, greeted := dialTestFront(t, before.Endpoint.SocketPath, helloLine)
 			expectLine(t, greeted, mac.frames.Load().hello)
-			// Both streams, and every ready channel.
-			eventually(t, func() bool { return mac.serving.Load() >= 2*fewChannels+2 })
+			// Both streams, the sentinel and every ready channel.
+			eventually(t, func() bool { return mac.serving.Load() >= 2*fewChannels+3 })
 
-			die(mac, registry, app)
+			die(t, mac, registry, before, app)
 			for stream, reader := range map[string]*bufio.Reader{"attached": attached, "greeted": greeted} {
 				if _, err := reader.ReadByte(); err != io.EOF {
 					t.Fatalf("the %s stream: %v", stream, err)
@@ -377,6 +424,35 @@ func TestRemoteServersReplaceConnectionsThatDied(t *testing.T) {
 			}
 		})
 	}
+}
+
+// As during a large paste. The connection that types is not one to ask whether the link is alive.
+func TestRemoteServersKeepAStreamThatIsNotBeingRead(t *testing.T) {
+	t.Parallel()
+	mac := newTestMac(t)
+	resume := make(chan struct{})
+	read := sync.OnceFunc(func() { close(resume) })
+	t.Cleanup(read)
+	mac.deaf.Store(&resume)
+	saved, secret := mac.pair(t)
+	registry := newRegistry(savedDirect(t, saved, secret), testViewer.ID, func() uint64 { return 0 }, nil,
+		testRemoteProfile, nil, func() bool { return true }, shortRace)
+	t.Cleanup(registry.Close)
+	row := waitForRow(t, registry, "connected", "")
+	eventually(t, func() bool { return mac.serving.Load() >= 2*fewChannels+1 })
+	app, reader := openAttachStream(t, mac, row)
+
+	// The second check can only begin once the first has passed.
+	for range 2 {
+		checked := mac.relay.accepted.Load() + 2
+		if _, err := io.WriteString(app, "typed\n"); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, func() bool { return mac.relay.accepted.Load() >= checked })
+	}
+	read()
+	expectLine(t, reader, "typed\n")
+	expectLine(t, reader, "typed\n")
 }
 
 func TestRemoteServersStartAgainWhenARaceFindsAnotherRun(t *testing.T) {
@@ -408,16 +484,34 @@ func TestRemoteServersStartAgainWhenARaceFindsAnotherRun(t *testing.T) {
 
 func TestRemoteServersStopWhenRemovedFromTheOtherMac(t *testing.T) {
 	t.Parallel()
-	mac := newTestMac(t)
-	saved, secret := mac.pair(t)
-	registry := directRegistry(t, savedDirect(t, saved, secret), nil)
-	row := waitForRow(t, registry, "connected", "")
+	// Nothing is opened or typed. Either the sentinel sees its connection end, or a kick finds out
+	// without waiting for it to answer.
+	for name, silent := range map[string]bool{"seen by the sentinel": false, "with the open connections silent": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mac := newTestMac(t)
+			saved, secret := mac.pair(t)
+			registry := directRegistry(t, savedDirect(t, saved, secret), nil)
+			waitForRow(t, registry, "connected", "")
+			eventually(t, func() bool { return mac.serving.Load() >= 2*fewChannels+1 })
 
-	if err := mac.server.RemoveDevice(testViewer.ID); err != nil {
-		t.Fatal(err)
+			if silent {
+				mac.relay.mute()
+			}
+			started := time.Now()
+			if err := mac.server.RemoveDevice(testViewer.ID); err != nil {
+				t.Fatal(err)
+			}
+			if silent {
+				registry.Kick()
+			}
+			waitForRow(t, registry, "offline", "not_paired")
+			// The limit of a check is 5 s.
+			if elapsed := time.Since(started); elapsed > 4*time.Second {
+				t.Fatalf("took %s", elapsed)
+			}
+		})
 	}
-	reachFor(t, row)
-	waitForRow(t, registry, "offline", "not_paired")
 }
 
 func TestRemoteServersWaitForTheUserWhenNotPaired(t *testing.T) {
@@ -550,7 +644,7 @@ func TestProbeLinkTakesASlowDialWhileDataArrivesAsAlive(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
-	if info, code := probeLink(ctx, remoteProbeDeadline, dial, func() string { return "" }, &received, pinned); code != "" || info != alive {
+	if info, code := probeLink(ctx, remoteProbeDeadline, dial, func() string { return "" }, &received, pinned, nil); code != "" || info != alive {
 		t.Fatalf("probe = %+v %q", info, code)
 	}
 }

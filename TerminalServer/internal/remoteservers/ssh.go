@@ -223,17 +223,22 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile
 			process.stderr.reset()
 			return probeLink(ctx, remoteProbeDeadline, rt.dial, func() string {
 				return remoteSSHFailure(process.stderr.text(), "")
-			}, &rt.typing.received, info)
+			}, &rt.typing.received, info, nil)
 		},
 	}, Failure{}
 }
 
 // probeLink checks a connection. Its answer can wait behind a large transfer
 // past the deadline, so data still arriving there also shows that it is alive.
-// explain names the reason for a failed check, if it is known.
-func probeLink(ctx context.Context, limit time.Duration, dial dialFunc, explain func() string, received *atomic.Uint64, pinned Probe) (Probe, string) {
+// explain names the reason for a failed check, if it is known. A check over new connections also
+// takes old, which says how a connection as old as those in use answered.
+func probeLink(ctx context.Context, limit time.Duration, dial dialFunc, explain func() string, received *atomic.Uint64, pinned Probe, old func() string) (Probe, string) {
 	before := received.Load()
 	info, code := probeRemoteServer(ctx, limit, dial)
+	// A failure that the new connections already explain does not wait for the old one.
+	if old != nil && (code == "" || code == remoteProbeTimedOut) {
+		code = cmp.Or(old(), code)
+	}
 	switch code {
 	case "", remoteViewerVersionLower, remoteServerVersionLower:
 	case remoteProbeUnavailable, remoteProbeTimedOut:

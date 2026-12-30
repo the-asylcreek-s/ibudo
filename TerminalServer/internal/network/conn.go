@@ -82,6 +82,9 @@ func (c *Conn) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// Ping waits for the other side to answer. Only a stream that is being read hears the answer.
+func (c *Conn) Ping(ctx context.Context) error { return c.ws.Ping(ctx) }
+
 // CloseWrite ends this side's input. The other direction stays open.
 func (c *Conn) CloseWrite() error {
 	return c.ws.Write(context.Background(), websocket.MessageBinary, nil)

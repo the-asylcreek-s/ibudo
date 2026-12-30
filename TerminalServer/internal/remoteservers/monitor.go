@@ -20,7 +20,6 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 	again := false // a kick arrived during a look
 	// About the last check of a network link.
 	var slow <-chan time.Time // when to race it, until that has begun
-	var before uint64         // what the app's streams had received when it began
 	failed := ""              // how it ended, while a race decides
 	late := false             // it has been raced
 	cancelProbe := func() {
@@ -51,11 +50,10 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 			return
 		}
 		failed, late = "", false
-		switch link.Route {
-		case "lan":
-			before, slow = link.rt.typing.received.Load(), time.After(r.timing.slowLAN)
-		case "vpn":
-			before, slow = link.rt.typing.received.Load(), time.After(r.timing.slowVPN)
+		if link.Route != "" {
+			slow = time.After(r.timing.slow(link.Route))
+			link.rt.answered.Store(false)
+			link.front.askReplaced()
 		}
 		probeCtx, cancel := context.WithCancel(ctx)
 		stopProbe = cancel
@@ -95,6 +93,11 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 	}
 	// take moves the link to the route of found.
 	take := func(found *Link) {
+		// Stopping ends a look or a race, whose result can still be read before the stop is.
+		if ctx.Err() != nil {
+			found.Close()
+			return
+		}
 		// A late failure of the old route must not end the link.
 		cancelProbe()
 		link.use(found)
@@ -153,8 +156,8 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 			switch {
 			case found == nil:
 				code = failed // "" while the check still runs
-			case failed == "" && link.rt.typing.received.Load() != before:
-				found.Close() // the link is busy, not dead
+			case failed == "" && link.rt.answered.Load():
+				found.Close() // only the new connection of the check is slow
 			case found.Info.Epoch != link.Info.Epoch:
 				found.Close()
 				code = "connection_lost"
@@ -234,10 +237,12 @@ func (r *Registry) look(ctx context.Context, entry *remoteServerEntry, current P
 // use moves a served link to the route of next, a network link that is not. Streams that are
 // open stay on the old route.
 func (l *Link) use(next *Link) {
+	// Every route of the link asks for a check in the same place.
+	next.rt.suspect = l.rt.suspect
 	l.front.use(next.rt)
 	l.rt = next.rt
 	l.Info, l.Route, l.host, l.reached = next.Info, next.Route, next.host, next.reached
-	l.Exited, l.Suspect, l.probe = next.Exited, next.Suspect, next.probe
+	l.Exited, l.probe = next.Exited, next.probe
 }
 
 // avoid leaves alone for a while the network address of a link that failed soon after it was

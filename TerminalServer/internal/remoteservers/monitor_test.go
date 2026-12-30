@@ -22,11 +22,13 @@ func echo(t *testing.T, app *net.UnixConn, reader *bufio.Reader, line string) {
 	expectLine(t, reader, line+"\n")
 }
 
-func TestRemoteServersMoveFromAVPNToTheLocalNetworkAndBack(t *testing.T) {
-	t.Parallel()
-	mac := newTestMac(t)
+// twoWays starts a registry that reaches a Mac on the local network through near, which refuses
+// at first, and over a VPN through far.
+func twoWays(t *testing.T) (mac *testMac, near, far *testRelay, registry *Registry, routeIs func(string) func() bool) {
+	t.Helper()
+	mac = newTestMac(t)
 	saved, secret := mac.pair(t)
-	near, far := mac.relay, startTestRelay(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(mac.server.Status().Port)))
+	near, far = mac.relay, startTestRelay(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(mac.server.Status().Port)))
 	near.refuse()
 	var direct networkDial
 	dials := &fakeDials{answer: func(ctx context.Context, host string) (*Link, Failure) {
@@ -46,16 +48,22 @@ func TestRemoteServersMoveFromAVPNToTheLocalNetworkAndBack(t *testing.T) {
 		}
 		return link, failure
 	}}
-	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
-		func() bool { return true }, func(r *Registry) { direct = r.dial }, dials.configure,
-		func(r *Registry) { r.timing.firstRetry, r.timing.proven = 10*time.Millisecond, 0 })
+	registry = newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, func(r *Registry) { direct = r.dial }, dials.configure, shortRace,
+		func(r *Registry) { r.timing.slowVPN, r.timing.proven = r.timing.slowLAN, 0 })
 	t.Cleanup(registry.Close)
-	routeIs := func(want string) func() bool {
+	routeIs = func(want string) func() bool {
 		return func() bool {
 			rows, _ := registry.List()
 			return rows[0].Status == "connected" && rows[0].Route == want
 		}
 	}
+	return mac, near, far, registry, routeIs
+}
+
+func TestRemoteServersMoveFromAVPNToTheLocalNetworkAndBack(t *testing.T) {
+	t.Parallel()
+	_, near, far, registry, routeIs := twoWays(t)
 
 	eventually(t, routeIs("vpn"))
 	before := waitForRow(t, registry, "connected", "")
@@ -361,7 +369,7 @@ func TestRemoteServersCloseWhatALookFindsTooLate(t *testing.T) {
 	}
 }
 
-func TestRemoteServersKeepALinkThatStillReceives(t *testing.T) {
+func TestRemoteServersKeepALinkWhoseSentinelAnswers(t *testing.T) {
 	t.Parallel()
 	var connected, dropped atomic.Bool
 	release := make(chan struct{})
@@ -376,7 +384,7 @@ func TestRemoteServersKeepALinkThatStillReceives(t *testing.T) {
 		link := fakeNetworkLink("lan", testRemoteInstallation, func() {})
 		info := link.Info
 		link.probe = func(ctx context.Context) (Probe, string) {
-			link.rt.typing.received.Add(1)
+			link.rt.answered.Store(true)
 			select {
 			case <-release:
 				return info, ""
@@ -466,4 +474,24 @@ func TestRemoteServersCloseWhatARaceFindsTooLate(t *testing.T) {
 	if !closed.Load() {
 		t.Fatal("the link a race found was left open")
 	}
+}
+
+func TestRemoteServersCutAnEarlierWayThatDied(t *testing.T) {
+	t.Parallel()
+	mac, near, far, registry, routeIs := twoWays(t)
+	eventually(t, routeIs("vpn"))
+	earlier, earlierReader := openAttachStream(t, mac, waitForRow(t, registry, "connected", ""))
+	near.accept()
+	kickUntil(t, registry, routeIs("lan"))
+	app, reader := openAttachStream(t, mac, waitForRow(t, registry, "connected", ""))
+
+	far.mute()
+	// Typing there asks for a check of the link, which asks the earlier way too.
+	if _, err := io.WriteString(earlier, "typed\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := earlierReader.ReadByte(); err != io.EOF {
+		t.Fatalf("the stream on the earlier way: %v", err)
+	}
+	echo(t, app, reader, "still here")
 }
