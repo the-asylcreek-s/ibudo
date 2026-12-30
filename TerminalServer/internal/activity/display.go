@@ -125,7 +125,7 @@ func hostActivitySummary(event Event) string {
 	case strings.HasPrefix(event.EventType, "ssh.connection."):
 		label = map[string]string{"accepted": "Connect SSH", "connected": "SSH connected", "disconnected": "SSH disconnected", "failed": "Connect SSH", "lost": "SSH connection lost"}[strings.TrimPrefix(event.EventType, "ssh.connection.")]
 	case event.EventType == "remote_server.reconnect_gave_up":
-		label = "Remote server turned off"
+		label = "Linked server turned off"
 	case strings.HasPrefix(event.EventType, "ssh.helper."):
 		label = "Remote helper"
 		if strings.HasSuffix(event.EventType, ".ready") {

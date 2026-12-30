@@ -193,7 +193,7 @@ func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row,
 		}
 		*tries = append(*tries, r.noted(entry, candidate.Address, expect(row.InstallationID, try)))
 	}
-	link, failed := race(ctx, &r.workers, stage{tries: local}, stage{r.timing.vpnAfter, vpn}, stage{r.timing.avoidAfter, avoided})
+	link, failed := race(ctx, &r.workers, stage{tries: local}, stage{r.timing.vpnAfter, vpn}, stage{tries: avoided})
 	if link == nil {
 		return nil, reason(failed)
 	}

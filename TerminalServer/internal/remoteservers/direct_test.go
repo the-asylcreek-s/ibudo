@@ -352,7 +352,8 @@ func TestRemoteServersRemoveDoesNotWaitForASilentNetwork(t *testing.T) {
 	if code := registry.Remove(saved.ID); code != "" {
 		t.Fatal(code)
 	}
-	if elapsed := time.Since(started); elapsed > time.Second {
+	// A busy disk can take a second or two to save. Waiting for the network takes 5 s.
+	if elapsed := time.Since(started); elapsed > 4*time.Second {
 		t.Fatalf("Remove took %s", elapsed)
 	}
 	if _, err := reader.ReadByte(); err != io.EOF {

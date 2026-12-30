@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"ibudo-terminal-server/internal/sshprofile"
 )
@@ -83,6 +84,27 @@ func TestRemoteServersAddByCode(t *testing.T) {
 	}
 	if rows, _ := registry.List(); len(rows) != 1 || loadKeys(keys)[testRemoteInstallation] == secret {
 		t.Fatalf("after adding again: %+v", rows)
+	}
+}
+
+func TestRemoteServersAddByCodeGivesAVPNNameMoreTime(t *testing.T) {
+	t.Parallel()
+	mac := newTestMac(t)
+	var limit time.Duration
+	registry := newRegistry(t.TempDir(), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, func(r *Registry) {
+			r.self = testViewer
+			r.tunnelled = func(address string) bool { return address == "127.0.0.1" }
+			r.dial = func(_ context.Context, _, _, _ string, _ uint16, _ string, given time.Duration) (*Link, Failure) {
+				limit = given
+				return nil, Failure{"network_unreachable", "connect"}
+			}
+		})
+	t.Cleanup(registry.Close)
+	_, port, _ := net.SplitHostPort(mac.relay.address)
+	_, _ = registry.AddByCode(t.Context(), net.JoinHostPort("localhost", port), mac.code(t), "")
+	if limit != vpnLimit {
+		t.Fatalf("checked for up to %v, want %v", limit, vpnLimit)
 	}
 }
 

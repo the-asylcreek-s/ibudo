@@ -26,7 +26,6 @@ const (
 // timing is when the registry tries, retries and looks for better. Tests shorten it.
 type timing struct {
 	vpnAfter   time.Duration // the head start of the local network when connecting
-	avoidAfter time.Duration // the head start of the VPN before addresses left alone
 	firstRetry time.Duration
 	look       time.Duration // between looks for a better route
 	// A network address that fails within proven of being taken is left alone for avoid.
@@ -37,7 +36,7 @@ type timing struct {
 }
 
 var defaultTiming = timing{
-	vpnAfter: 300 * time.Millisecond, avoidAfter: directDialLimit, firstRetry: time.Second,
+	vpnAfter: 300 * time.Millisecond, firstRetry: time.Second,
 	look: time.Minute, proven: time.Minute, avoid: 5 * time.Minute, budget: 10 * time.Minute,
 }
 

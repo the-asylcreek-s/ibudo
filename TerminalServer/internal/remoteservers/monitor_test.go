@@ -155,9 +155,6 @@ func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 		case "100.64.0.1":
 			route, reached, fails, down = "vpn", host, &vpnDown, &vpnDown
 		case "100.64.0.9":
-			if vpnDown.Load() {
-				<-ctx.Done() // nothing answers there
-			}
 			return refuse(ctx, host)
 		}
 		if down.Load() {
@@ -177,9 +174,7 @@ func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 	}
 	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
 		func() bool { return true }, dials.configure,
-		func(r *Registry) {
-			r.timing.firstRetry, r.timing.avoidAfter = 10*time.Millisecond, 500*time.Millisecond
-		})
+		func(r *Registry) { r.timing.firstRetry = 10 * time.Millisecond })
 	t.Cleanup(registry.Close)
 	routeIs := func(want string) func() bool {
 		return func() bool {
@@ -195,7 +190,7 @@ func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 	if got := failures.Load(); got != 1 {
 		t.Fatalf("took the failing address %d times, want 1", got)
 	}
-	// It is tried after all, without waiting for a VPN that never answers.
+	// With nothing else left, it is tried after all.
 	lanFails.Store(false)
 	vpnDown.Store(true)
 	kickUntil(t, registry, routeIs("lan"))

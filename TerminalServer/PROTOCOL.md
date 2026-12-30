@@ -2151,8 +2151,7 @@ no VPN carries at once and takes one that passes the check and reaches the same 
 stay on the old way until they end, which is closed after the last. A link that
 fails still ends as a whole: its streams are cut and the next link has a new
 socket. A network address that fails within a minute of being taken is left
-alone for 5 minutes. Connecting tries it when nothing else works, or 2.5 seconds
-after it began with the `vpn` ones.
+alone for 5 minutes, and connecting tries it only when nothing else works.
 
 A row with an SSH profile is turned off after about 10 minutes of failed
 reconnects, and records `remote_server.reconnect_gave_up`. One with a network
