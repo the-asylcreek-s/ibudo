@@ -7,8 +7,9 @@ public enum RemoteServerStatus: String, Decodable, Sendable {
   case off
 }
 
-public enum RemoteServerPhase: String, CaseIterable, Sendable {
+public enum RemoteServerPhase: String, Sendable {
   case connect
+  case pair
   case findServer
   case checkVersion
 }

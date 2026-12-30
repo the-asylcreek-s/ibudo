@@ -1,11 +1,16 @@
 import IbudoCore
 
 struct RemoteServerExplanation: Error {
+  /// Where the failure is read, for the codes whose text depends on it.
+  enum Context { case general, addByCode, sshRoute }
+
   let message: String
   let fix: String
   let phase: RemoteServerPhase?
 
-  init(error: Error, viewerName: String? = nil, remoteName: String? = nil) {
+  init(
+    error: Error, viewerName: String? = nil, remoteName: String? = nil, context: Context = .general
+  ) {
     let code: String
     let phase: RemoteServerPhase?
 
@@ -23,7 +28,8 @@ struct RemoteServerExplanation: Error {
       code = "local_unavailable"
       phase = nil
     }
-    self.init(code: code, phase: phase, viewerName: viewerName, remoteName: remoteName)
+    self.init(
+      code: code, phase: phase, viewerName: viewerName, remoteName: remoteName, context: context)
   }
 
   static func isVersionMismatch(_ code: String) -> Bool {
@@ -38,9 +44,10 @@ struct RemoteServerExplanation: Error {
 
   init(
     code: String, phase: RemoteServerPhase? = nil, viewerName: String? = nil,
-    remoteName: String? = nil
+    remoteName: String? = nil, context: Context = .general
   ) {
     self.phase = phase
+    let other = remoteName ?? "the other Mac"
     (message, fix) =
       switch code {
       case "profile_missing":
@@ -75,16 +82,41 @@ struct RemoteServerExplanation: Error {
         ("Update ibùdó on \(remoteName ?? "the other Mac").", "Then retry.")
       case "version_mismatch":
         ("The Macs use different protocol versions. Update ibùdó on the older Mac.", "Then retry.")
+      case "identity_mismatch" where context == .sshRoute:
+        ("This profile leads to a different Mac.", "Choose the SSH profile for \(other).")
       case "identity_mismatch":
         (
           "A different ibùdó installation answered.",
           "If you intended to connect to it, remove the server and add it again."
         )
+      case "duplicate_server" where context == .addByCode:
+        ("That address leads to this Mac.", "Use the other Mac's address.")
+      case "duplicate_server" where context == .sshRoute:
+        ("Another server already uses this profile.", "Choose the SSH profile for \(other).")
       case "duplicate_server":
         (
           "The profile leads to this Mac, or to a Mac that is already in the server list.",
           "Use the existing entry or choose the SSH profile for a different Mac."
         )
+      case "network_unreachable":
+        (
+          "The other Mac did not answer at that address.",
+          "Check that both Macs are on the same network or VPN, "
+            + "and that it allows connections over the network."
+        )
+      case "wrong_code":
+        ("That code is not right.", "Check the code on the other Mac.")
+      case "code_expired":
+        (
+          "That code has expired or was already used.",
+          "Choose Pair a Device again on the other Mac."
+        )
+      case "not_paired":
+        ("The other Mac no longer accepts this one.", "Add it again with a new code.")
+      case "public_address":
+        ("ibùdó only connects over private networks.", "Use the Mac's home or VPN address.")
+      case "last_route":
+        ("This is the only route to \(other).", "To forget \(other), choose Remove… in its menu.")
       case "connection_lost":
         ("The connection was lost.", "Make sure the other Mac is reachable, then retry.")
       case "registry_unavailable":

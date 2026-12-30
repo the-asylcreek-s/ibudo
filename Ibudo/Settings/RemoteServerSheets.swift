@@ -3,138 +3,123 @@ import IbudoCore
 import SwiftUI
 
 struct AddRemoteServerSheet: View {
+  private enum Way { case code, profile }
+
   let runtime: RemoteServersRuntime
   @Environment(\.dismiss) private var dismiss
-  @State private var profiles: [SSHProfile]?
-  @State private var profilesFailed = false
+  @State private var way = Way.code
+  @State private var address = ""
+  @State private var code = ""
+  @State private var list = SSHProfileList()
   @State private var selection: UUID?
   @State private var name = ""
   @State private var attempt: UUID?
   @State private var failure: RemoteServerExplanation?
 
+  private var typedAddress: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+  private var isComplete: Bool {
+    switch way {
+    case .code: !typedAddress.isEmpty && PairingCode.isComplete(code)
+    case .profile: selection != nil
+    }
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Text("Add Server…").font(IbudoTheme.swiftUIFont(size: 14, weight: .semibold))
-      if let profiles {
-        if profiles.isEmpty {
-          Text("Create an SSH profile for the other Mac first.").foregroundStyle(IbudoTheme.secondaryText)
-        } else {
-          LabeledContent("SSH profile") {
-            SettingsPopUp(
-              selection: selection,
-              options: [.option(nil as UUID?, title: "Choose a profile")]
-                + profiles.map { .option(Optional($0.id), title: $0.displayName) },
-              label: "SSH profile", identifier: "servers.add.profile"
-            ) { value in
-              selection = value
-              failure = nil
-            }
-          }
+      Text("Add Server").font(IbudoTheme.swiftUIFont(size: 14, weight: .semibold))
+      SettingsSegments(
+        selection: way, segments: [(Way.code, "Code"), (Way.profile, "SSH profile")],
+        label: "Add using", identifier: "servers.add.way"
+      ) { chosen in
+        way = chosen
+        failure = nil
+      }
+      .disabled(attempt != nil)
+      switch way {
+      case .code:
+        Text("On the other Mac, open Settings → Servers and choose Pair a Device.")
+          .foregroundStyle(IbudoTheme.secondaryText)
+          .fixedSize(horizontal: false, vertical: true)
+        RemoteServerCodeFields(address: $address, code: $code, name: $name)
           .disabled(attempt != nil)
+      case .profile:
+        SSHProfileChoice(list: list, selection: selection, identifier: "servers.add.profile") {
+          selection = $0
+          failure = nil
+        }
+        .disabled(attempt != nil)
+        if list.profiles?.isEmpty == false {
           TextField("Name", text: $name, prompt: Text("Hostname of the other Mac"))
             .settingsField()
             .disabled(attempt != nil)
         }
-      } else if profilesFailed {
-        Text("Could not load SSH profiles.").foregroundStyle(IbudoTheme.secondaryText)
-      } else {
-        ProgressView("Loading SSH profiles…")
       }
 
       if attempt != nil || failure != nil {
-        steps
+        RemoteServerSteps(
+          phases: way == .code
+            ? [.connect, .pair, .checkVersion] : [.connect, .findServer, .checkVersion],
+          failed: failure?.phase, progress: attempt == nil ? nil : "Adding server…")
       }
       if let failure {
-        if let profile = profiles?.first(where: { $0.id == selection }) {
-          let user = profile.username.map { "\($0)@" } ?? ""
-          let port = profile.port.map { ":\($0)" } ?? ""
-          LabeledContent("Target", value: "\(user)\(profile.address)\(port)")
+        if way == .profile, let profile = list.profile(selection) {
+          SSHProfileTarget(profile: profile)
         }
         RemoteServerExplanationView(explanation: failure)
       }
 
-      HStack {
-        Spacer()
-        Button(role: .cancel) {
+      RemoteServerSheetButtons(
+        title: failure == nil ? "Add" : "Retry", isEnabled: isComplete && attempt == nil,
+        reload: way == .profile && list.failed ? { Task { await list.load(runtime) } } : nil,
+        cancel: {
           attempt = nil
           dismiss()
-        } label: {
-          Text("Cancel").font(IbudoTheme.swiftUIFont(size: 13))
-        }
-        if profilesFailed {
-          Button {
-            Task { await loadProfiles() }
-          } label: {
-            Text("Retry").font(IbudoTheme.swiftUIFont(size: 13))
-          }
-          .keyboardShortcut(.defaultAction)
-          .buttonStyle(SettingsButtonStyle(tint: IbudoTheme.accent))
-        } else {
-          Button {
-            failure = nil
-            attempt = UUID()
-          } label: {
-            Text(failure == nil ? "Add" : "Retry").font(IbudoTheme.swiftUIFont(size: 13))
-          }
-          .keyboardShortcut(.defaultAction)
-          .buttonStyle(SettingsButtonStyle(tint: IbudoTheme.accent))
-          .disabled(selection == nil || attempt != nil)
-        }
-      }
+        },
+        submit: {
+          failure = nil
+          attempt = UUID()
+        })
     }
     .font(IbudoTheme.swiftUIFont(size: 13))
     .padding(20)
     .frame(width: 440)
     .settingsSheet()
-    .task { await loadProfiles() }
+    .onChange(of: [address, code, name]) { failure = nil }
+    .task { await list.load(runtime) }
     .task(id: attempt) {
-      guard attempt != nil, let selection else { return }
-      let profile = profiles?.first { $0.id == selection }
-      let targetName = profile.map { $0.displayName.isEmpty ? $0.address : $0.displayName }
-      let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-      do {
-        try await runtime.add(
-          profileID: selection, displayName: displayName.isEmpty ? nil : displayName,
-          targetName: targetName)
-        try Task.checkCancellation()
-        dismiss()
-      } catch {
-        guard !Task.isCancelled else { return }
-        failure =
-          error as? RemoteServerExplanation ?? RemoteServerExplanation(error: error, remoteName: targetName)
-        attempt = nil
-      }
+      if attempt != nil { await add() }
     }
   }
 
-  private var steps: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      if attempt != nil { ProgressView("Adding server…").controlSize(.small) }
-      ForEach(Array(RemoteServerPhase.allCases.enumerated()), id: \.element) { index, phase in
-        let failedIndex = failure?.phase.flatMap { RemoteServerPhase.allCases.firstIndex(of: $0) }
-        if failedIndex == index {
-          Label(phase.title, systemImage: "exclamationmark.circle.fill")
-            .foregroundStyle(IbudoTheme.error)
-            .accessibilityValue("Failed")
-        } else if let failedIndex, index < failedIndex {
-          Label(phase.title, systemImage: "checkmark.circle.fill")
-            .accessibilityValue("Complete")
-        } else {
-          Label(phase.title, systemImage: "circle").foregroundStyle(IbudoTheme.secondaryText)
-        }
+  private func add() async {
+    let typedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let displayName = typedName.isEmpty ? nil : typedName
+    let profile = list.profile(selection)
+    let targetName =
+      switch way {
+      case .code: typedName.isEmpty ? typedAddress : typedName
+      case .profile: profile.map { $0.displayName.isEmpty ? $0.address : $0.displayName }
       }
-    }
-  }
-
-  private func loadProfiles() async {
-    profilesFailed = false
     do {
-      let loaded = try await runtime.profiles()
+      switch way {
+      case .code:
+        try await runtime.add(
+          address: typedAddress, code: code, displayName: displayName,
+          targetName: targetName ?? typedAddress)
+      case .profile:
+        guard let selection else { return }
+        try await runtime.add(
+          profileID: selection, displayName: displayName, targetName: targetName)
+      }
       try Task.checkCancellation()
-      profiles = loaded
+      dismiss()
     } catch {
       guard !Task.isCancelled else { return }
-      profilesFailed = true
+      failure =
+        error as? RemoteServerExplanation
+        ?? RemoteServerExplanation(error: error, remoteName: targetName)
+      attempt = nil
     }
   }
 }
@@ -236,27 +221,5 @@ struct RemoteServerDetailsSheet: View {
     .padding(20)
     .frame(width: 440)
     .settingsSheet()
-  }
-}
-
-private struct RemoteServerExplanationView: View {
-  let explanation: RemoteServerExplanation
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(explanation.message)
-      Text(explanation.fix).foregroundStyle(IbudoTheme.secondaryText)
-    }
-    .fixedSize(horizontal: false, vertical: true)
-  }
-}
-
-extension RemoteServerPhase {
-  fileprivate var title: String {
-    switch self {
-    case .connect: "Connect"
-    case .findServer: "Find server"
-    case .checkVersion: "Check version"
-    }
   }
 }
