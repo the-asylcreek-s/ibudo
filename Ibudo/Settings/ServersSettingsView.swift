@@ -9,6 +9,8 @@ struct ServersSettingsView: View {
   @State private var details: RemoteServerRow?
   @State private var renaming: RemoteServerRow?
   @State private var removal: RemoteServerRow?
+  @State private var sshRoute: RemoteServerRow?
+  @State private var openRoutes: Set<UUID> = []
   @State private var pending: Set<UUID> = []
   @State private var failure: RemoteServerExplanation?
   @State private var loginStartup: ServerLoginStartup?
@@ -60,12 +62,15 @@ struct ServersSettingsView: View {
         Text("No remote servers yet.").foregroundStyle(IbudoTheme.secondaryText)
       }
       ForEach(servers) { row in
+        let isOpen = openRoutes.contains(row.id)
         RemoteServerSettingsRow(
           row: row,
           palette: palette,
-          hasDetails: row.isEnabled
-            && (row.status == .offline || runtime.explanation(for: row) != nil),
+          isUnavailable: row.isEnabled && row.status == .connected
+            && runtime.explanation(for: row) != nil,
           isPending: pending.contains(row.id),
+          isOpen: isOpen,
+          toggleRoutes: { openRoutes.formSymmetricDifference([row.id]) },
           rename: { renaming = row },
           saveColor: { color in change(row) { try await runtime.setColor(color, for: row.id) } },
           setEnabled: { enabled in
@@ -75,19 +80,30 @@ struct ServersSettingsView: View {
           showDetails: { details = row },
           remove: { removal = row }
         )
+        if isOpen {
+          RemoteServerRouteRows(
+            row: row, isPending: pending.contains(row.id),
+            chooseProfile: { sshRoute = row },
+            removeRoute: { change(row) { try await runtime.removeProfile(for: row.id) } })
+        }
       }
-      Button {
-        showsAddServer = true
-      } label: {
-        Label("Add Server…", systemImage: "plus")
-          .foregroundStyle(IbudoTheme.accent)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
+      addServerRow
     } header: {
       SettingsSectionHeader("Remote servers")
     }
+  }
+
+  // The sheets and alerts hang on this one row: on the section, every row would present them.
+  private var addServerRow: some View {
+    Button {
+      showsAddServer = true
+    } label: {
+      Label("Add Server…", systemImage: "plus")
+        .foregroundStyle(IbudoTheme.accent)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
     .sheet(item: $details) { row in
       RemoteServerDetailsSheet(runtime: runtime, initialRow: row)
     }
@@ -95,6 +111,9 @@ struct ServersSettingsView: View {
       RenameRemoteServerSheet(currentName: row.displayName) { displayName in
         change(row) { try await runtime.rename(displayName, id: row.id) }
       }
+    }
+    .sheet(item: $sshRoute) { row in
+      RemoteServerSSHRouteSheet(runtime: runtime, row: row)
     }
     .alert(
       "Remove server?", isPresented: presented($removal), presenting: removal
@@ -181,8 +200,10 @@ struct ServersSettingsView: View {
 private struct RemoteServerSettingsRow: View {
   let row: RemoteServerRow
   let palette: [RemoteServerColor]
-  let hasDetails: Bool
+  let isUnavailable: Bool
   let isPending: Bool
+  let isOpen: Bool
+  let toggleRoutes: () -> Void
   let rename: () -> Void
   let saveColor: (RemoteServerColor) -> Void
   let setEnabled: (Bool) -> Void
@@ -193,7 +214,6 @@ private struct RemoteServerSettingsRow: View {
   @State private var draft = Color.clear
 
   private var color: RemoteServerColor? { row.color.flatMap(RemoteServerColor.init(hex:)) }
-  private var isUnavailable: Bool { row.isEnabled && row.status == .connected && hasDetails }
 
   private var statusColor: Color {
     switch row.status {
@@ -204,17 +224,11 @@ private struct RemoteServerSettingsRow: View {
     }
   }
 
-  private var metadata: String {
-    [
-      isUnavailable ? "Unavailable" : row.status.title,
-      row.profileLabel.map { "SSH profile \($0)" },
-      row.serverVersion.map { "Server \($0)" },
-      row.protocolVersion.map { "Protocol \($0)" },
-    ].compactMap { $0 }.joined(separator: " · ")
-  }
-
   var body: some View {
     HStack(spacing: 10) {
+      if !row.routes.isEmpty {
+        RemoteServerRoutesArrow(name: row.displayName, isOpen: isOpen, toggle: toggleRoutes)
+      }
       if palette.isEmpty {
         deviceTile.accessibilityHidden(true)
       } else {
@@ -224,7 +238,9 @@ private struct RemoteServerSettingsRow: View {
           .popover(isPresented: $showsColorPicker) { colorPicker }
           .disabled(isPending)
       }
-      serverSummary(name: row.displayName, metadata: metadata, statusColor: statusColor)
+      serverSummary(
+        name: row.displayName, metadata: row.statusLine(isUnavailable: isUnavailable),
+        statusColor: statusColor)
       if row.isEnabled && (row.status == .offline || isUnavailable) {
         Button(action: retry) {
           Text("Retry").font(IbudoTheme.swiftUIFont(size: 13))
@@ -246,9 +262,7 @@ private struct RemoteServerSettingsRow: View {
             action: showColorPicker
           ),
         ]
-        if hasDetails {
-          items.append(.action(title: "Show Details…", action: showDetails))
-        }
+        items.append(.action(title: "Show Details…", action: showDetails))
         items.append(.separator)
         items.append(
           .action(title: "Remove…", isEnabled: !isPending, action: remove))
@@ -351,6 +365,22 @@ extension RemoteServerStatus {
     case .connected: "Connected"
     case .offline: "Offline"
     case .off: "Off"
+    }
+  }
+}
+
+extension RemoteServerRow {
+  /// The second line of the server's row. `isUnavailable`: connected, but its workspace is not.
+  func statusLine(isUnavailable: Bool) -> String {
+    switch status {
+    case .connected:
+      if isUnavailable { return "Unavailable" }
+      return [status.title, route?.title].compactMap { $0 }.joined(separator: " · ")
+    // The server stops retrying only when the other Mac no longer accepts this one.
+    case .offline:
+      return "\(status.title) · \(reason?.code == "not_paired" ? "Not paired" : "Retrying")"
+    case .connecting, .off:
+      return status.title
     }
   }
 }

@@ -2,7 +2,6 @@ import IbudoAppShell
 import IbudoCore
 import SwiftUI
 
-/// The SSH profiles a sheet offers, read when it opens.
 @MainActor @Observable
 final class SSHProfileList {
   private(set) var profiles: [SSHProfile]?
@@ -23,7 +22,6 @@ final class SSHProfileList {
   func profile(_ id: UUID?) -> SSHProfile? { profiles?.first { $0.id == id } }
 }
 
-/// The SSH profile pop-up, or why there is nothing to choose from.
 struct SSHProfileChoice: View {
   let list: SSHProfileList
   let selection: UUID?
@@ -62,7 +60,6 @@ struct SSHProfileTarget: View {
   }
 }
 
-/// The steps of an attempt, with the one that failed marked.
 struct RemoteServerSteps: View {
   let phases: [RemoteServerPhase]
   let failed: RemoteServerPhase?

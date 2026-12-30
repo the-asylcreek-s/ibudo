@@ -47,7 +47,10 @@ struct RemoteServerExplanation: Error {
     remoteName: String? = nil, context: Context = .general
   ) {
     self.phase = phase
-    let other = remoteName ?? "the other Mac"
+    if let text = Self.networkText(code, context: context, other: remoteName ?? "the other Mac") {
+      (message, fix) = text
+      return
+    }
     (message, fix) =
       switch code {
       case "profile_missing":
@@ -82,41 +85,16 @@ struct RemoteServerExplanation: Error {
         ("Update ibùdó on \(remoteName ?? "the other Mac").", "Then retry.")
       case "version_mismatch":
         ("The Macs use different protocol versions. Update ibùdó on the older Mac.", "Then retry.")
-      case "identity_mismatch" where context == .sshRoute:
-        ("This profile leads to a different Mac.", "Choose the SSH profile for \(other).")
       case "identity_mismatch":
         (
           "A different ibùdó installation answered.",
           "If you intended to connect to it, remove the server and add it again."
         )
-      case "duplicate_server" where context == .addByCode:
-        ("That address leads to this Mac.", "Use the other Mac's address.")
-      case "duplicate_server" where context == .sshRoute:
-        ("Another server already uses this profile.", "Choose the SSH profile for \(other).")
       case "duplicate_server":
         (
           "The profile leads to this Mac, or to a Mac that is already in the server list.",
           "Use the existing entry or choose the SSH profile for a different Mac."
         )
-      case "network_unreachable":
-        (
-          "The other Mac did not answer at that address.",
-          "Check that both Macs are on the same network or VPN, "
-            + "and that it allows connections over the network."
-        )
-      case "wrong_code":
-        ("That code is not right.", "Check the code on the other Mac.")
-      case "code_expired":
-        (
-          "That code has expired or was already used.",
-          "Choose Pair a Device again on the other Mac."
-        )
-      case "not_paired":
-        ("The other Mac no longer accepts this one.", "Add it again with a new code.")
-      case "public_address":
-        ("ibùdó only connects over private networks.", "Use the Mac's home or VPN address.")
-      case "last_route":
-        ("This is the only route to \(other).", "To forget \(other), choose Remove… in its menu.")
       case "connection_lost":
         ("The connection was lost.", "Make sure the other Mac is reachable, then retry.")
       case "registry_unavailable":
@@ -132,5 +110,40 @@ struct RemoteServerExplanation: Error {
       default:
         ("The server request could not be completed.", "Try again from Servers in Settings.")
       }
+  }
+
+  /// The codes of network connections and routes. Nil for the rest.
+  private static func networkText(
+    _ code: String, context: Context, other: String
+  ) -> (String, String)? {
+    switch (code, context) {
+    case ("identity_mismatch", .sshRoute):
+      ("This profile leads to a different Mac.", "Choose the SSH profile for \(other).")
+    case ("duplicate_server", .addByCode):
+      ("That address leads to this Mac.", "Use the other Mac's address.")
+    case ("duplicate_server", .sshRoute):
+      ("Another server already uses this profile.", "Choose the SSH profile for \(other).")
+    case ("network_unreachable", _):
+      (
+        "The other Mac did not answer at that address.",
+        "Check that both Macs are on the same network or VPN, "
+          + "and that it allows connections over the network."
+      )
+    case ("wrong_code", _):
+      ("That code is not right.", "Check the code on the other Mac.")
+    case ("code_expired", _):
+      (
+        "That code has expired or was already used.",
+        "Choose Pair a Device again on the other Mac."
+      )
+    case ("not_paired", _):
+      ("The other Mac no longer accepts this one.", "Add it again with a new code.")
+    case ("public_address", _):
+      ("ibùdó only connects over private networks.", "Use the Mac's home or VPN address.")
+    case ("last_route", _):
+      ("This is the only route to \(other).", "To forget \(other), choose Remove… in its menu.")
+    default:
+      nil
+    }
   }
 }

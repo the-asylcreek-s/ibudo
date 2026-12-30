@@ -2,7 +2,6 @@ import IbudoAppShell
 import IbudoCore
 import SwiftUI
 
-/// Address, code and name of a Mac that is added with a code.
 struct RemoteServerCodeFields: View {
   @Binding var address: String
   @Binding var code: String
@@ -25,8 +24,11 @@ struct RemoteServerCodeFields: View {
           .accessibilityIdentifier("servers.add.code")
       }
       row("Name") {
-        TextField("Name", text: $name, prompt: Text("Hostname of the other Mac"))
-          .accessibilityIdentifier("servers.add.name")
+        TextField(
+          "Name", text: $name,
+          prompt: Text("Hostname of the other Mac").foregroundStyle(IbudoTheme.tertiaryText)
+        )
+        .accessibilityIdentifier("servers.add.name")
       }
     }
     .onChange(of: address) { _, typed in fill(from: typed) }

@@ -16,6 +16,12 @@ struct AddRemoteServerSheet: View {
   @State private var attempt: UUID?
   @State private var failure: RemoteServerExplanation?
 
+  /// `chosenProfile` is for tests, which cannot open the profile menu.
+  init(runtime: RemoteServersRuntime, chosenProfile: UUID? = nil) {
+    self.runtime = runtime
+    _selection = State(initialValue: chosenProfile)
+  }
+
   private var typedAddress: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   private var isComplete: Bool {
@@ -50,9 +56,12 @@ struct AddRemoteServerSheet: View {
         }
         .disabled(attempt != nil)
         if list.profiles?.isEmpty == false {
-          TextField("Name", text: $name, prompt: Text("Hostname of the other Mac"))
-            .settingsField()
-            .disabled(attempt != nil)
+          TextField(
+            "Name", text: $name,
+            prompt: Text("Hostname of the other Mac").foregroundStyle(IbudoTheme.tertiaryText)
+          )
+          .settingsField()
+          .disabled(attempt != nil)
         }
       }
 
@@ -104,9 +113,7 @@ struct AddRemoteServerSheet: View {
     do {
       switch way {
       case .code:
-        try await runtime.add(
-          address: typedAddress, code: code, displayName: displayName,
-          targetName: targetName ?? typedAddress)
+        try await runtime.add(address: typedAddress, code: code, displayName: displayName)
       case .profile:
         guard let selection else { return }
         try await runtime.add(
@@ -118,7 +125,9 @@ struct AddRemoteServerSheet: View {
       guard !Task.isCancelled else { return }
       failure =
         error as? RemoteServerExplanation
-        ?? RemoteServerExplanation(error: error, remoteName: targetName)
+        ?? RemoteServerExplanation(
+          error: error, viewerName: runtime.snapshot?.local.hostname, remoteName: targetName,
+          context: way == .code ? .addByCode : .general)
       attempt = nil
     }
   }
@@ -176,14 +185,26 @@ struct RemoteServerDetailsSheet: View {
 
   var body: some View {
     let row = runtime.snapshot?.servers.first(where: { $0.id == initialRow.id })
+    // Retry on a healthy link would drop it, and Return presses this button.
+    let isHealthy = row.map { $0.status == .connected && runtime.explanation(for: $0) == nil }
     VStack(alignment: .leading, spacing: 16) {
       Text("Connection details").font(IbudoTheme.swiftUIFont(size: 14, weight: .semibold))
       LabeledContent("Server", value: row?.displayName ?? initialRow.displayName)
-      LabeledContent("Target", value: row?.target ?? initialRow.target ?? "Unavailable")
+      // A Mac added with a code has no SSH target.
+      if let target = row?.target ?? initialRow.target {
+        LabeledContent("Target", value: target)
+      }
       if let row {
         let explanation = runtime.explanation(for: row)
         LabeledContent(
-          "Status", value: row.status == .connected && explanation != nil ? "Unavailable" : row.status.title)
+          "Status",
+          value: row.status == .connected && explanation != nil ? "Unavailable" : row.status.title)
+        if let version = row.serverVersion {
+          LabeledContent("Server version", value: version)
+        }
+        if let version = row.protocolVersion {
+          LabeledContent("Protocol", value: "\(version)")
+        }
         if let explanation {
           RemoteServerExplanationView(explanation: explanation)
         }
@@ -214,7 +235,8 @@ struct RemoteServerDetailsSheet: View {
         }
         .keyboardShortcut(.defaultAction)
         .buttonStyle(SettingsButtonStyle(tint: IbudoTheme.accent))
-        .disabled(retrying || row == nil || row?.status == .connecting || row?.status == .off)
+        .disabled(
+          retrying || isHealthy != false || row?.status == .connecting || row?.status == .off)
       }
     }
     .font(IbudoTheme.swiftUIFont(size: 13))

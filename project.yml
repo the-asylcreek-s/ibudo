@@ -835,6 +835,7 @@ targets:
           - SettingsPageRowsTests.swift
           - SettingsViewTestCase.swift
           - NetworkAccessTests.swift
+          - RemoteServerSettingsTests.swift
           - ConfigurationReloadPassTests.swift
           - SettingsSidebarSelectionTests.swift
           - ThemePickerModelTests.swift
@@ -1276,6 +1277,7 @@ targets:
       - IbudoTests/SettingsPageRowsTests.swift
       - IbudoTests/SettingsViewTestCase.swift
       - IbudoTests/NetworkAccessTests.swift
+      - IbudoTests/RemoteServerSettingsTests.swift
       - IbudoTests/ConfigurationReloadPassTests.swift
       - IbudoTests/SettingsSidebarSelectionTests.swift
       - IbudoTests/ThemePickerModelTests.swift

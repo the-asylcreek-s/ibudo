@@ -364,20 +364,6 @@ final class NetworkAccessTests: SettingsViewTestCase {
     }
   }
 
-  private typealias Page = (window: NSWindow, view: NSView)
-
-  private func host(_ view: some View, width: CGFloat) -> Page {
-    let hosting = NSHostingView(rootView: view)
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: width, height: 1200), styleMask: [.titled],
-      backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = hosting
-    window.layoutIfNeeded()
-    addTeardownBlock { @MainActor in window.close() }
-    return (window, hosting)
-  }
-
   /// The real Servers page, which reads and watches the server by itself.
   private func serversPage(_ stub: NetworkStub, width: CGFloat = 700) async throws -> Page {
     let servers = servers(stub)
@@ -407,43 +393,6 @@ final class NetworkAccessTests: SettingsViewTestCase {
 
   private func code(of runtime: NetworkAccessRuntime) -> NetworkPairingCode? {
     if case .code(let code) = runtime.pairing?.step { code } else { nil }
-  }
-
-  private func waitFor(
-    file: StaticString = #filePath, line: UInt = #line, _ condition: () async -> Bool
-  ) async throws {
-    for _ in 0..<1500 {
-      if await condition() { return }
-      try await Task.sleep(for: .milliseconds(2))
-    }
-    XCTFail("Timed out", file: file, line: line)
-  }
-
-  private func element(in view: NSView, _ identifier: String) -> AnyObject? {
-    accessibilityTree(view).first { $0.accessibilityIdentifier?() == identifier }
-  }
-
-  private func element(_ page: Page, _ identifier: String) -> AnyObject? {
-    element(in: page.view, identifier)
-  }
-
-  private func texts(in view: NSView) -> [String] {
-    accessibilityTree(view).flatMap { element in
-      [(element as? NSObject).flatMap(accessibilityText), element.accessibilityLabel?()]
-        .compactMap { $0 }
-    }
-  }
-
-  private func texts(_ page: Page) -> [String] { texts(in: page.view) }
-
-  private func press(_ element: AnyObject?) {
-    // A settings switch is represented by a system one, which only takes a click.
-    if let toggle = element as? NSSwitch { return toggle.performClick(nil) }
-    XCTAssertEqual(element?.accessibilityPerformPress?(), true)
-  }
-
-  private func text(_ element: AnyObject?) -> String? {
-    (element as? NSObject).flatMap(accessibilityText)
   }
 
   private func isOn(_ element: AnyObject?) -> Bool? {
