@@ -154,13 +154,13 @@ func TestRemoteServersSaveTheReportedAddresses(t *testing.T) {
 	saved, secret := mac.pair(t)
 	port := saved.Network.Port
 	saved.Network.Typed = "127.0.0.1"
-	mac.report(t, saved.Network.Key, port, address("127.0.0.1", "lan"), address("10.255.0.1", "vpn"))
+	mac.report(t, saved.Network.Key, port, address("127.0.0.1", "lan"), address("::1", "vpn"))
 	dir := savedDirect(t, saved, secret)
 	registry := directRegistry(t, dir, nil)
 	waitForRow(t, registry, "connected", "")
 	savedNetwork := func() SavedNetwork { return *savedIn(t, dir)[0].Network }
 	eventually(t, func() bool {
-		return slices.Equal(savedNetwork().Addresses, []hostapi.NetworkAddress{address("127.0.0.1", "lan"), address("10.255.0.1", "vpn")})
+		return slices.Equal(savedNetwork().Addresses, []hostapi.NetworkAddress{address("127.0.0.1", "lan"), address("::1", "vpn")})
 	})
 
 	// A later check finds an address that is gone, and another port.
