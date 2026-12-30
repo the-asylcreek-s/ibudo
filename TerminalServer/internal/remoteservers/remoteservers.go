@@ -26,6 +26,7 @@ const (
 // timing is when the registry tries, retries and looks for better. Tests shorten it.
 type timing struct {
 	vpnAfter   time.Duration // the head start of the local network when connecting
+	avoidAfter time.Duration // the head start of the VPN before addresses left alone
 	firstRetry time.Duration
 	look       time.Duration // between looks for a better route
 	// A network address that fails within proven of being taken is left alone for avoid.
@@ -36,7 +37,7 @@ type timing struct {
 }
 
 var defaultTiming = timing{
-	vpnAfter: 300 * time.Millisecond, firstRetry: time.Second,
+	vpnAfter: 300 * time.Millisecond, avoidAfter: directDialLimit, firstRetry: time.Second,
 	look: time.Minute, proven: time.Minute, avoid: 5 * time.Minute, budget: 10 * time.Minute,
 }
 
@@ -172,8 +173,9 @@ func newRegistry(dir, installation string, invalidate func() uint64, record func
 	r := &Registry{
 		path: filepath.Join(dir, "remote-servers.json"), keysPath: filepath.Join(dir, keysName), installation: installation, invalidate: invalidate, record: record,
 		loadProfile: loadProfile, connect: connect, networkUp: networkUp, tunnelled: func(string) bool { return false }, ctx: ctx, cancel: cancel, adding: make(map[string]*remoteServerAdd),
-		codes: make(chan struct{}, 1), dial: dialDirect, timing: defaultTiming,
+		codes: make(chan struct{}, 1), timing: defaultTiming,
 	}
+	r.dial = r.dialDirect
 	for _, change := range configure {
 		change(r)
 	}

@@ -138,7 +138,7 @@ func TestRemoteServersTreatAHomeAddressBehindAVPNAsVPN(t *testing.T) {
 		if host != home {
 			return refuse(ctx, host)
 		}
-		link := fakeNetworkLink("lan", testRemoteInstallation, func() {})
+		link := fakeNetworkLink("vpn", testRemoteInstallation, func() {})
 		link.reached = home
 		return link, Failure{}
 	}}

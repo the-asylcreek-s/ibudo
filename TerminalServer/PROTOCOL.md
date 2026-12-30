@@ -2144,14 +2144,15 @@ nothing for it: `servers.retry`, turning it off and on, or adding it again tries
 once more.
 
 While a row is connected over `vpn`, the daemon looks for the Mac on the local
-network every 60 seconds and on `servers.kick`. It tries the `lan` addresses at
-once and takes one that passes the check and reaches the same server run
+network every 60 seconds and on `servers.kick`. It tries the `lan` addresses that
+no VPN carries at once and takes one that passes the check and reaches the same server run
 (installation ID and epoch). The local socket, and so the row's
 `endpoint`, stays, and `route` changes. New streams use the new way. Open ones
 stay on the old way until they end, which is closed after the last. A link that
 fails still ends as a whole: its streams are cut and the next link has a new
 socket. A network address that fails within a minute of being taken is left
-alone for 5 minutes, and connecting tries it only when nothing else works.
+alone for 5 minutes. Connecting tries it when nothing else works, or 2.5 seconds
+after it began with the `vpn` ones.
 
 A row with an SSH profile is turned off after about 10 minutes of failed
 reconnects, and records `remote_server.reconnect_gave_up`. One with a network
@@ -2161,7 +2162,8 @@ The daemon
 reloads saved rows at startup, leaves disabled rows off without starting
 connection attempts, and retries enabled rows with increasing delays up to 30
 seconds. While connected, it uses fresh Unix connections for `hello` and
-`server.info` every 15 seconds with a single 5-second deadline. Retry, Remove,
+`server.info` every 15 seconds with a single deadline of 5 seconds, or 10 over
+a VPN. Retry, Remove,
 turning a server off, and graceful shutdown reap the owned SSH children and
 remove their private socket directories. A daemon killed with SIGKILL can leave
 an orphan.

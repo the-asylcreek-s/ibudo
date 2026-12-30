@@ -41,7 +41,7 @@ func (c linkConn) Close() error {
 
 // dialDirect reaches the other Mac's server at one address. The link is checked but not yet
 // served, so that one that loses a race costs no socket and no ready channels.
-func dialDirect(ctx context.Context, id, secret, key string, port uint16, host string, first time.Duration) (*Link, Failure) {
+func (r *Registry) dialDirect(ctx context.Context, id, secret, key string, port uint16, host string, first time.Duration) (*Link, Failure) {
 	ended, end := context.WithCancel(context.Background())
 	target, limit := net.JoinHostPort(host, strconv.Itoa(int(port))), first
 	dial := func(ctx context.Context) (linkConn, error) {
@@ -104,15 +104,10 @@ func dialDirect(ctx context.Context, id, secret, key string, port uint16, host s
 		down.Store(false)
 		return conn, nil
 	}}
-	var link *Link
-	link = &Link{
+	link := &Link{
 		Info: info, Route: reachedKind(info.Network, reached.AddrPort().Addr()), Suspect: suspect, rt: rt, Close: end,
 		host: host, reached: reached.AddrPort().Addr().Unmap().String(),
 		probe: func(ctx context.Context) (Probe, string) {
-			limit := remoteProbeDeadline
-			if link.Route == "vpn" {
-				limit = vpnLimit
-			}
 			return probeLink(ctx, limit, check, func() string {
 				if errors.Is(dialErr, network.ErrNotPaired) {
 					return "not_paired"
@@ -120,6 +115,13 @@ func dialDirect(ctx context.Context, id, secret, key string, port uint16, host s
 				return ""
 			}, &rt.typing.received, info)
 		},
+	}
+	limit = remoteProbeDeadline
+	if r.tunnelled(link.reached) {
+		link.Route = "vpn"
+	}
+	if link.Route == "vpn" {
+		limit = vpnLimit
 	}
 	return link, Failure{}
 }

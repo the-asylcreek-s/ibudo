@@ -101,11 +101,7 @@ func hostKind(host string) string {
 
 func (r *Registry) over(saved SavedNetwork, secret, host string, limit time.Duration) attempt {
 	return func(ctx context.Context) (*Link, Failure) {
-		link, failure := r.dial(ctx, r.installation, secret, saved.Key, saved.Port, host, limit)
-		if link != nil && r.tunnelled(link.reached) {
-			link.Route = "vpn"
-		}
-		return link, failure
+		return r.dial(ctx, r.installation, secret, saved.Key, saved.Port, host, limit)
 	}
 }
 
@@ -197,7 +193,7 @@ func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row,
 		}
 		*tries = append(*tries, r.noted(entry, candidate.Address, expect(row.InstallationID, try)))
 	}
-	link, failed := race(ctx, &r.workers, stage{tries: local}, stage{r.timing.vpnAfter, vpn}, stage{tries: avoided})
+	link, failed := race(ctx, &r.workers, stage{tries: local}, stage{r.timing.vpnAfter, vpn}, stage{r.timing.avoidAfter, avoided})
 	if link == nil {
 		return nil, reason(failed)
 	}

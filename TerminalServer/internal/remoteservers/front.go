@@ -161,11 +161,15 @@ func (p *channelPool) take(greet bool) (*forwardChannel, error) {
 			}
 			_ = channel.Close()
 		default:
-			select {
-			case shelf.wanted <- struct{}{}:
-			default:
+			channel, err := p.open(greet)
+			if err == nil {
+				// Not before, or the two would share a slow link.
+				select {
+				case shelf.wanted <- struct{}{}:
+				default:
+				}
 			}
-			return p.open(greet)
+			return channel, err
 		}
 	}
 }

@@ -86,6 +86,14 @@ func TestActiveAddress(t *testing.T) {
 	}
 }
 
+func TestInterfaceTo(t *testing.T) {
+	for _, target := range []string{"127.0.0.1", "::1"} {
+		if got := interfaceTo(target); got != "lo0" {
+			t.Errorf("%s leaves by %q", target, got)
+		}
+	}
+}
+
 func TestRoute(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {

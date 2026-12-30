@@ -82,7 +82,7 @@ func TestRemoteServersListTheRoutes(t *testing.T) {
 		address("100.64.0.3", "vpn"), address("192.168.1.4", "lan"), address("mini.local", "lan"),
 	}}
 	saved := SavedServer{Network: network}
-	failed := map[string]int{"100.64.0.3": 1}
+	failed := map[string]int{"100.64.0.3": 0} // since it was added with a code
 	for name, fixture := range map[string]struct {
 		row  Row
 		want []RouteState

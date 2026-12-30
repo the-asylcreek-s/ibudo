@@ -427,7 +427,6 @@ func TestChannelPoolSkipsUnusableReadyChannels(t *testing.T) {
 	}
 }
 
-// namedForward answers every line of a stream with the forward's name, until the stream ends.
 func TestChannelPoolGrowsWithUse(t *testing.T) {
 	t.Parallel()
 	var open atomic.Int32
@@ -468,6 +467,7 @@ func TestChannelPoolGrowsWithUse(t *testing.T) {
 	}
 }
 
+// namedForward answers every line of a stream with the forward's name, until the stream ends.
 func namedForward(t *testing.T, name string) dialFunc {
 	t.Helper()
 	listener, _ := frontTestListener(t)

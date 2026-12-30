@@ -28,6 +28,7 @@ func TestRemoteServersMoveFromAVPNToTheLocalNetworkAndBack(t *testing.T) {
 	saved, secret := mac.pair(t)
 	near, far := mac.relay, startTestRelay(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(mac.server.Status().Port)))
 	near.refuse()
+	var direct networkDial
 	dials := &fakeDials{answer: func(ctx context.Context, host string) (*Link, Failure) {
 		relay, route := near, "lan"
 		switch host {
@@ -39,14 +40,14 @@ func TestRemoteServersMoveFromAVPNToTheLocalNetworkAndBack(t *testing.T) {
 		}
 		_, text, _ := net.SplitHostPort(relay.address)
 		port, _ := strconv.ParseUint(text, 10, 16)
-		link, failure := dialDirect(ctx, testViewer.ID, secret, saved.Network.Key, uint16(port), "127.0.0.1", directDialLimit)
+		link, failure := direct(ctx, testViewer.ID, secret, saved.Network.Key, uint16(port), "127.0.0.1", directDialLimit)
 		if link != nil {
 			link.Route, link.host, link.reached = route, host, host
 		}
 		return link, failure
 	}}
 	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
-		func() bool { return true }, dials.configure,
+		func() bool { return true }, func(r *Registry) { direct = r.dial }, dials.configure,
 		func(r *Registry) { r.timing.firstRetry, r.timing.proven = 10*time.Millisecond, 0 })
 	t.Cleanup(registry.Close)
 	routeIs := func(want string) func() bool {
@@ -154,6 +155,9 @@ func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 		case "100.64.0.1":
 			route, reached, fails, down = "vpn", host, &vpnDown, &vpnDown
 		case "100.64.0.9":
+			if vpnDown.Load() {
+				<-ctx.Done() // nothing answers there
+			}
 			return refuse(ctx, host)
 		}
 		if down.Load() {
@@ -173,7 +177,9 @@ func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 	}
 	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
 		func() bool { return true }, dials.configure,
-		func(r *Registry) { r.timing.firstRetry = 10 * time.Millisecond })
+		func(r *Registry) {
+			r.timing.firstRetry, r.timing.avoidAfter = 10*time.Millisecond, 500*time.Millisecond
+		})
 	t.Cleanup(registry.Close)
 	routeIs := func(want string) func() bool {
 		return func() bool {
@@ -189,7 +195,7 @@ func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 	if got := failures.Load(); got != 1 {
 		t.Fatalf("took the failing address %d times, want 1", got)
 	}
-	// With nothing else left, it is tried after all.
+	// It is tried after all, without waiting for a VPN that never answers.
 	lanFails.Store(false)
 	vpnDown.Store(true)
 	kickUntil(t, registry, routeIs("lan"))

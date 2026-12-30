@@ -6,6 +6,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/network"
@@ -38,24 +39,27 @@ func (r *Registry) AddByCode(ctx context.Context, address, code, displayName str
 	stop := context.AfterFunc(r.ctx, cancel)
 	defer stop()
 
-	limit := directDialLimit
-	if hostKind(host) == "vpn" || r.tunnelled(host) {
-		limit = vpnLimit
+	limit := func(host string, lan time.Duration) time.Duration {
+		if hostKind(host) == "vpn" || r.tunnelled(host) {
+			return vpnLimit
+		}
+		return lan
 	}
-	dialCtx, dialled := context.WithTimeout(ctx, limit)
+	dialCtx, dialled := context.WithTimeout(ctx, limit(host, directDialLimit))
 	conn, err := network.DialTCP(dialCtx, net.JoinHostPort(host, strconv.Itoa(int(port))))
 	dialled()
 	// The errors of network are named by their codes.
 	if err != nil {
 		return Row{}, Failure{err.Error(), "connect"}
 	}
+	reached, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
 	paired, err := network.Pair(ctx, conn, code, r.self)
 	if err != nil {
 		return Row{}, Failure{err.Error(), "pair"}
 	}
 	saved := SavedNetwork{Key: paired.Key, Port: port, Typed: host}
 	// Giving up on this check costs the user the code, so it gets longer than a race allows.
-	link, failure := expect(paired.Server.ID, r.over(saved, paired.Secret, host, max(limit, remoteProbeDeadline)))(ctx)
+	link, failure := expect(paired.Server.ID, r.over(saved, paired.Secret, host, limit(reached, remoteProbeDeadline)))(ctx)
 	if link != nil {
 		if failure = link.serve(); failure.Code != "" {
 			link = nil

@@ -273,6 +273,18 @@ func TestRemoteServersConnectOverTheNetwork(t *testing.T) {
 	}
 }
 
+func TestRemoteServersLabelAnAddressBehindAVPN(t *testing.T) {
+	t.Parallel()
+	mac := newTestMac(t)
+	saved, secret := mac.pair(t)
+	registry := newRegistry(savedDirect(t, saved, secret), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, func(r *Registry) { r.tunnelled = func(address string) bool { return address == "127.0.0.1" } })
+	t.Cleanup(registry.Close)
+	if row := waitForRow(t, registry, "connected", ""); row.Route != "vpn" {
+		t.Fatalf("row: %+v", row)
+	}
+}
+
 func TestRemoteServersNoticeALostNetworkWhenAStreamOpens(t *testing.T) {
 	t.Parallel()
 	mac := newTestMac(t)

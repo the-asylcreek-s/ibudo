@@ -34,13 +34,14 @@ func routes(entry *remoteServerEntry) []RouteState {
 	var listed []RouteState
 	add := func(kind, address string) {
 		status := "ready"
+		_, failed := entry.unreachable[address]
 		switch {
 		case row.Status == "off":
 			status = ""
 		case address == inUse:
 			// A VPN can carry an address of the local network.
 			kind, status = row.Route, "in_use"
-		case entry.unreachable[address] > 0:
+		case failed:
 			status = "unreachable"
 		}
 		listed = append(listed, RouteState{kind, address, status})

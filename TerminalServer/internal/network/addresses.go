@@ -77,7 +77,11 @@ func activeAddress(interfaces []netInterface, active string) string {
 func interfaceTo(target string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	output, _ := exec.CommandContext(ctx, "/sbin/route", "-n", "get", target).Output()
+	arguments := []string{"-n", "get", target}
+	if strings.Contains(target, ":") {
+		arguments = []string{"-n", "get", "-inet6", target}
+	}
+	output, _ := exec.CommandContext(ctx, "/sbin/route", arguments...).Output()
 	_, after, _ := strings.Cut(string(output), "interface: ")
 	name, _, _ := strings.Cut(after, "\n")
 	return name
