@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -182,21 +183,22 @@ func TestCodeExpiresByTheWallClock(t *testing.T) {
 	t.Parallel()
 	server, changes := openTest(t, t.TempDir())
 	var passed atomic.Int64
-	start := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	start := time.Now()
 	server.now = func() time.Time { return start.Add(time.Duration(passed.Load())) }
 	if err := server.SetEnabled(true); err != nil {
 		t.Fatal(err)
 	}
 	code, expiresAt, err := server.StartPairing()
-	if err != nil || expiresAt != start.Add(10*time.Minute) {
+	// Not Equal: a monotonic reading left in expiresAt would stand still while the Mac sleeps.
+	if err != nil || expiresAt != start.UTC().Truncate(time.Second).Add(5*time.Minute) {
 		t.Fatal(expiresAt, err)
 	}
-	passed.Store(int64(10*time.Minute - time.Second))
+	passed.Store(int64(5*time.Minute - time.Second))
 	expectPair(t, server, code, testBook, nil)
 
 	code = startPairing(t, server)
-	// The timer has ten minutes left, as after a sleep.
-	passed.Add(int64(10 * time.Minute))
+	// The timer has five minutes left, as after a sleep.
+	passed.Add(int64(5 * time.Minute))
 	if status(t, server).Pairing != nil {
 		t.Fatal("an expired code is shown")
 	}
@@ -307,12 +309,39 @@ func TestSomeoneInTheMiddle(t *testing.T) {
 
 func TestServerThatDoesNotKnowTheCode(t *testing.T) {
 	t.Parallel()
-	fake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode(pairReply{testServerPeer.ID, "mini", "desktop", "made up", make([]byte, 32)})
-	}))
-	t.Cleanup(fake.Close)
-	paired, err := pairAt(t, fake.Listener.Addr().String(), "K7QF-3MXD-9HTR", testBook)
-	if !errors.Is(err, ErrWrongCode) || paired != (Paired{}) {
+	for name, answer := range map[string]func(pairRequest) pairReply{
+		"makes up a proof": func(pairRequest) pairReply {
+			return pairReply{testServerPeer.ID, "mini", "desktop", "made up", make([]byte, 32)}
+		},
+		"returns the client's proof": func(request pairRequest) pairReply {
+			return pairReply{InstallationID: request.ID, Proof: request.Proof}
+		},
+	} {
+		fake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var request pairRequest
+			json.NewDecoder(r.Body).Decode(&request)
+			json.NewEncoder(w).Encode(answer(request))
+		}))
+		t.Cleanup(fake.Close)
+		paired, err := pairAt(t, fake.Listener.Addr().String(), "K7QF-3MXD-9HTR", testBook)
+		if !errors.Is(err, ErrWrongCode) || paired != (Paired{}) {
+			t.Error(name, err)
+		}
+	}
+}
+
+func TestServerThatKeepsPairingWaiting(t *testing.T) {
+	t.Parallel()
+	identity, err := loadIdentity(filepath.Join(t.TempDir(), "key"), true)
+	if err != nil {
 		t.Fatal(err)
 	}
+	synctest.Test(t, func(t *testing.T) {
+		client, rogue := net.Pipe()
+		go io.Copy(io.Discard, tls.Server(rogue, &tls.Config{Certificates: []tls.Certificate{identity.certificate}}))
+		start := time.Now()
+		if _, err := Pair(t.Context(), client, "K7QF-3MXD-9HTR", testBook); !errors.Is(err, ErrUnreachable) || time.Since(start) != pairLimit {
+			t.Fatal(err, time.Since(start))
+		}
+	})
 }

@@ -23,11 +23,15 @@ import (
 const (
 	codeAlphabet    = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ" // no 0, 1, I or O
 	codeLength      = 12
-	pairingLifetime = 10 * time.Minute
+	pairingLifetime = 5 * time.Minute
 	pairingTries    = 5
 	requestLimit    = 4 << 10
 	replyLimit      = 64 << 10
 	exporterLabel   = "EXPORTER-ibudo-pair-v1"
+
+	// A server that does not know the code can search for it with the proof it was sent. It
+	// gets this long.
+	pairLimit = 10 * time.Second
 )
 
 // Why pairing did not happen. The texts are the codes that replies and callers use.
@@ -233,6 +237,8 @@ func Pair(ctx context.Context, conn net.Conn, code string, self Peer) (Paired, e
 	if !ok {
 		return Paired{}, ErrWrongCode
 	}
+	ctx, cancel := context.WithTimeout(ctx, pairLimit)
+	defer cancel()
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	// The other Mac's key is not known yet. The proofs say who it is, not the certificate.
 	secured := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS13})
