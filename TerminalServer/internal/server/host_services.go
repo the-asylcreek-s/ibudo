@@ -333,7 +333,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		var failure remoteservers.Failure
 		result, failure = h.executeRemoteServers(ctx, req.Method, req.Payload)
 		if failure.Code != "" {
-			response = fail(failure.Code, "Remote servers: "+failure.Code)
+			response = fail(failure.Code, "Linked servers: "+failure.Code)
 			response.Error.Phase = failure.Phase
 			return response
 		}

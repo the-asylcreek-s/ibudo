@@ -1711,7 +1711,7 @@ def build_parser() -> argparse.ArgumentParser:
         target.add_argument(
             "--server",
             default=d,
-            help="Target a connected remote Ibudo server by name (daemon commands)",
+            help="Target a connected linked server by name (daemon commands)",
         )
         target.add_argument(
             "--timeout",
@@ -1740,7 +1740,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("hello", parents=[common], help="Ping IbudoServer (terminal protocol v3)")
     p.set_defaults(func=cmd_hello)
 
-    p = sub.add_parser("servers", parents=[common], help="List local host and saved remote Ibudo servers")
+    p = sub.add_parser("servers", parents=[common], help="List this Mac and its linked servers")
     p.set_defaults(func=cmd_servers)
 
     p = sub.add_parser("session", parents=[common], help="Read saved session snapshot via session.exchange")
