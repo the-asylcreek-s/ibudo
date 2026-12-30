@@ -30,8 +30,8 @@ const (
 	replyLimit      = 64 << 10
 	exporterLabel   = "EXPORTER-ibudo-pair-v1"
 
-	// A server that does not know the code can search for it with the proof it was sent. It
-	// gets this long.
+	// A server that does not know the code can search for it with the proof it was sent. It has
+	// this long to pass for the right one, and pairingLifetime to use the code there itself.
 	pairLimit = 10 * time.Second
 )
 
@@ -275,9 +275,6 @@ func Pair(ctx context.Context, conn net.Conn, code string, self Peer) (Paired, e
 			if reply.Code == known.Error() {
 				return Paired{}, known
 			}
-		}
-		if reply.Code == ErrOff.Error() {
-			return Paired{}, ErrRefused
 		}
 		return Paired{}, ErrNotIbudo
 	}

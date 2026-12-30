@@ -261,7 +261,7 @@ The owner approved these on a mockup. They follow the look of the Settings resty
 
 - `error`, `key`, `pairing`, `lastSeenAt` and `route` are left out when there is nothing to say. `addresses` and `devices` are always lists. `kind` and `route` are `lan` or `vpn`. Times are RFC 3339 in UTC.
 - `error` is `port_in_use`, or `listen_failed` for anything else.
-- The `network` change domain fires when any of it changes, except `addresses`, which are read when asked for.
+- The `network` change domain fires when any of it changes, except `addresses`, which are read when asked for. `PROTOCOL.md` lists the other exceptions.
 - `server.info` carries `"network":{"port","key","addresses"}` only while the server is listening. Every peer may read it.
 - `network.startPairing` returns `{"code":"K7QF3MXD9HTR","address":"10.0.10.10","expiresAt":"…"}`. The address is the listed one on the interface of the default route, else the first listed. With none, it is macOS's local host name (`scutil --get LocalHostName`) with `.local`: the Unix host name can differ and may not resolve on the other Mac.
 

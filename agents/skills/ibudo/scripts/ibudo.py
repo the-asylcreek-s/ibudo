@@ -1711,7 +1711,7 @@ def build_parser() -> argparse.ArgumentParser:
         target.add_argument(
             "--server",
             default=d,
-            help="Target a connected linked server by name (daemon commands)",
+            help="Target a linked server by name (daemon commands)",
         )
         target.add_argument(
             "--timeout",

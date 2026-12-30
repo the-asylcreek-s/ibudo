@@ -42,8 +42,9 @@ final class NetworkAccessTests: SettingsViewTestCase {
     let controller = SettingsWindowController(configuration: owner, remoteServers: servers(stub))
     controller.present(showsServers: true)
     try await waitFor { await stub.calls.contains("network.read") }
+    try await waitFor { await stub.waits == 1 }
     controller.close()
-    try await Task.sleep(for: .milliseconds(50))
+    try await waitFor { await stub.waits == 0 }
     let reads = await stub.calls.count
     await stub.change { _ in }
     try await Task.sleep(for: .milliseconds(50))
@@ -488,6 +489,8 @@ private actor NetworkStub: ServerServiceTransport {
   private var hasMoved = false
   private(set) var handshakes = 0
   private(set) var calls: [String] = []
+  /// How many `changes.wait` are waiting.
+  private(set) var waits = 0
 
   init(_ world: World) { self.world = world }
 
@@ -514,6 +517,8 @@ private actor NetworkStub: ServerServiceTransport {
     case "changes.wait":
       XCTAssertEqual(payload["domains"] as? [String], ["network"])
       let after = try XCTUnwrap(payload["after"] as? NSNumber).intValue
+      waits += 1
+      defer { waits -= 1 }
       while revision <= after, !hasMoved { try await Task.sleep(for: .milliseconds(2)) }
     case "network.setEnabled": calls.append("\(method) \(payload["enabled"] as? Bool == true)")
     case "network.removeDevice": calls.append("\(method) \(payload["id"] as? String ?? "")")

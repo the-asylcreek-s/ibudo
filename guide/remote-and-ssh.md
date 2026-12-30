@@ -44,7 +44,7 @@ A remote Mac is reached the way you linked it. Each server in **Settings → Ser
 | **An SSH profile** | **SSH** | Through your SSH profile. |
 
 - **With a code, ibùdó moves between your local network and VPN by itself.** It prefers the local network. New terminals use the new route. Open ones stay on theirs until it drops, and then reconnect by themselves. The arrow beside the server lists the addresses it can use.
-- **To change from one to the other,** choose **Remove…** in the server's menu and link it again. You then choose its name and color again. If the remote Mac's firewall blocks port 2704, use an SSH profile.
+- **To change from one to the other,** choose **Remove…** in the server's menu and link it again. You then choose its name and color again. Linking the same Mac again with a new code, without removing it, keeps both. If the remote Mac's firewall blocks port 2704, use an SSH profile.
 - **Private networks only.** Over the network, ibùdó never connects to a public address or accepts a connection from one. It listens on port 2704, and only while **Allow connections over the network** is on.
 - **A linked device can use that Mac's terminals as you**, just as with an SSH login. To take that away, choose **Remove…** next to it under **Linked devices** on the remote Mac. This also works while connections are off. Its open connections end at once, and it needs a new code to come back. If it can log in over SSH, it still can, until you take its key out of `~/.ssh/authorized_keys`.
 

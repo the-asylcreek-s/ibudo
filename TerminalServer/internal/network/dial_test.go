@@ -252,7 +252,7 @@ func TestDialAndPairSayWhyNothingAnswered(t *testing.T) {
 		{"another protocol", otherProtocol, "", ErrNotIbudo, ErrNotIbudo},
 		{"plain HTTP", plain, "", ErrNotIbudo, ErrNotIbudo},
 		{"another website", otherSite, "", ErrWrongKey, ErrNotIbudo},
-		{"turning off", off, offKey, ErrRefused, ErrRefused},
+		{"turning off", off, offKey, ErrRefused, ErrNotIbudo},
 		{"hangs up", hangsUp, "", ErrUnreachable, ErrUnreachable},
 	} {
 		limit := 10 * time.Second
