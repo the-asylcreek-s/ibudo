@@ -2156,16 +2156,18 @@ while every open one has died. An ended or unanswered ping fails the check like
 a lost connection. When a check has not answered after 1 second, or 2.5 over
 `vpn`, or ends with `connection_lost`, the daemon also connects anew, to every
 address, while the old connections stay. It gives this 5 seconds, or 10 over
-`vpn`. The link moves to what answers if that is the same server run
-(installation ID and epoch) and the check has failed, or the ping is still
-unanswered: it left first and needs far fewer round trips. The local socket, and
-so the row's `endpoint`, stays, and `route` may change. Streams on the way the
-link leaves are closed, and new ones use the new way. Each check also asks the
+`vpn`. If what answers is another server run (installation ID or epoch), the
+link ends. If the ping has been answered by then, only the new connection of the
+check was bad: the link stays as it is and the check has passed. Otherwise the
+link moves to what answered. The ping left first and needs fewer round trips, so
+without packet loss its answer would have come first. The local socket, and so
+the row's `endpoint`, stays, and `route` may change. Streams on the way the link
+leaves are closed, and new ones use the new way. Each check also asks the
 earlier ways that still carry streams: one that neither answers nor delivers
-anything in 1 second, or 2.5 over `vpn`, is closed. Another server run ends the
-link. A `servers.kick` while a check is this late connects anew again. If
-nothing answers, a failed check ends the link, and an unanswered one does so at
-its own limit unless the app's streams still receive data.
+anything in 1 second, or 2.5 over `vpn`, is closed. A `servers.kick` while a
+check is this late connects anew again. If nothing answers, a failed check ends
+the link, and an unanswered one does so at its own limit unless the app's
+streams still receive data.
 
 While a row is connected over `vpn`, the daemon looks for the Mac on the local
 network every 60 seconds and on `servers.kick`. It tries the `lan` addresses that

@@ -156,11 +156,13 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 			switch {
 			case found == nil:
 				code = failed // "" while the check still runs
-			case failed == "" && link.rt.answered.Load():
-				found.Close() // only the new connection of the check is slow
 			case found.Info.Epoch != link.Info.Epoch:
 				found.Close()
 				code = "connection_lost"
+			case link.rt.answered.Load():
+				// Only the new connection of the check was bad.
+				found.Close()
+				cancelProbe()
 			default:
 				// An address the race has just reached is not to blame.
 				if time.Since(since) < r.timing.proven && found.reached != link.reached {

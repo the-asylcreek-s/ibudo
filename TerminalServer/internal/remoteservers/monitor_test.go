@@ -369,44 +369,6 @@ func TestRemoteServersCloseWhatALookFindsTooLate(t *testing.T) {
 	}
 }
 
-func TestRemoteServersKeepALinkWhoseSentinelAnswers(t *testing.T) {
-	t.Parallel()
-	var connected, dropped atomic.Bool
-	release := make(chan struct{})
-	dials := &fakeDials{}
-	dials.answer = func(ctx context.Context, host string) (*Link, Failure) {
-		if host != "10.0.0.1" {
-			return refuse(ctx, host)
-		}
-		if connected.Load() {
-			return fakeNetworkLink("lan", testRemoteInstallation, func() { dropped.Store(true) }), Failure{}
-		}
-		link := fakeNetworkLink("lan", testRemoteInstallation, func() {})
-		info := link.Info
-		link.probe = func(ctx context.Context) (Probe, string) {
-			link.rt.answered.Store(true)
-			select {
-			case <-release:
-				return info, ""
-			case <-ctx.Done():
-				return Probe{}, "connection_lost"
-			}
-		}
-		return link, Failure{}
-	}
-	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
-		func() bool { return true }, dials.configure, func(r *Registry) { r.timing.slowLAN = time.Millisecond })
-	t.Cleanup(registry.Close)
-	waitForRow(t, registry, "connected", "")
-	connected.Store(true)
-
-	registry.Kick()
-	// The link the race made is closed, not taken.
-	eventually(t, dropped.Load)
-	close(release)
-	waitForRow(t, registry, "connected", "")
-}
-
 // A wake kicks before the network is back, and the new address kicks again.
 func TestRemoteServersRaceAgainAfterAKickOnALateCheck(t *testing.T) {
 	t.Parallel()

@@ -31,10 +31,18 @@ type testRelay struct {
 	forgot   atomic.Int32 // how often forget was called
 	muted    atomic.Int32 // how often mute was called
 	accepted atomic.Int32
+	open     atomic.Int32 // connections the client has not ended
+	delay    atomic.Int64 // before passing on what arrives, in nanoseconds
+	spoil    atomic.Int32 // what becomes of the next connection
 	mu       sync.Mutex
 	refusing bool
 	conns    []net.Conn
 }
+
+const (
+	spoilClosed = iota + 1
+	spoilStalled
+)
 
 // refuse ends every connection and each new one, until accept.
 func (r *testRelay) refuse() {
@@ -107,6 +115,7 @@ func startTestRelay(t *testing.T, target string) *testRelay {
 			if err != nil || relay.forgot.Load() != made {
 				return
 			}
+			time.Sleep(time.Duration(relay.delay.Load()))
 			if !relay.silent.Load() && relay.muted.Load() == muted {
 				if _, err := to.Write(buffer[:n]); err != nil {
 					return
@@ -120,17 +129,33 @@ func startTestRelay(t *testing.T, target string) *testRelay {
 			if err != nil {
 				return
 			}
+			relay.open.Add(1)
 			relay.accepted.Add(1)
 			server, err := net.Dial("tcp", target)
 			if err != nil {
 				_ = client.Close()
+				relay.open.Add(-1)
 				continue
 			}
 			if !relay.keep(client, server) {
+				relay.open.Add(-1)
+				continue
+			}
+			switch relay.spoil.Swap(0) {
+			case spoilClosed:
+				_ = client.Close()
+			case spoilStalled:
+				passing.Go(func() {
+					_, _ = io.Copy(io.Discard, client)
+					relay.open.Add(-1)
+				})
 				continue
 			}
 			made, muted := relay.forgot.Load(), relay.muted.Load()
-			passing.Go(func() { pass(server, client, made, muted) })
+			passing.Go(func() {
+				pass(server, client, made, muted)
+				relay.open.Add(-1)
+			})
 			passing.Go(func() { pass(client, server, made, muted) })
 		}
 	})
@@ -422,6 +447,37 @@ func TestRemoteServersReplaceConnectionsThatDied(t *testing.T) {
 			if registry.avoiding(registry.entries[0], "127.0.0.1") {
 				t.Fatal("avoided the address that works")
 			}
+		})
+	}
+}
+
+// The sentinel answers, so the open connections are fine, whatever became of the new one.
+func TestRemoteServersKeepALinkWhenOnlyTheCheckFails(t *testing.T) {
+	t.Parallel()
+	for name, spoil := range map[string]int32{"closed": spoilClosed, "stalled": spoilStalled} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mac := newTestMac(t)
+			saved, secret := mac.pair(t)
+			registry := newRegistry(savedDirect(t, saved, secret), testViewer.ID, func() uint64 { return 0 }, nil,
+				testRemoteProfile, nil, func() bool { return true }, shortRace)
+			t.Cleanup(registry.Close)
+			row := waitForRow(t, registry, "connected", "")
+			eventually(t, func() bool { return mac.serving.Load() >= 2*fewChannels+1 })
+			app, reader := openAttachStream(t, mac, row)
+			eventually(t, func() bool { return mac.serving.Load() >= 2*fewChannels+2 })
+
+			accepted, open := mac.relay.accepted.Load(), mac.relay.open.Load()
+			// The answer comes after a closed connection has already failed the check.
+			mac.relay.delay.Store(int64(20 * time.Millisecond))
+			mac.relay.spoil.Store(spoil)
+			registry.Kick()
+			// Those of the check and of the race come and go.
+			eventually(t, func() bool {
+				return mac.relay.accepted.Load() >= accepted+2 && mac.relay.open.Load() == open
+			})
+			echo(t, app, reader, "typed")
+			waitForRow(t, registry, "connected", "")
 		})
 	}
 }

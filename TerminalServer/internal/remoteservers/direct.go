@@ -110,7 +110,8 @@ func (r *Registry) dialDirect(ctx context.Context, id, secret, key string, port 
 			// changed address. The sentinel answers for the open ones.
 			answered := make(chan string, 1)
 			go func() {
-				ctx, cancel := context.WithTimeout(ctx, limit)
+				// Its answer still counts in a race, after the check has failed.
+				ctx, cancel := context.WithTimeout(rt.ctx, limit)
 				defer cancel()
 				answered <- rt.ping(ctx)
 			}()
@@ -119,7 +120,14 @@ func (r *Registry) dialDirect(ctx context.Context, id, secret, key string, port 
 					return "not_paired"
 				}
 				return ""
-			}, &rt.typing.received, info, func() string { return <-answered })
+			}, &rt.typing.received, info, func() string {
+				select {
+				case code := <-answered:
+					return code
+				case <-ctx.Done():
+					return remoteProbeTimedOut
+				}
+			})
 		},
 	}
 	limit = remoteProbeDeadline
