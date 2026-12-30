@@ -529,11 +529,15 @@ func TestFrontSwapsRoutesWhileStreamsOpen(t *testing.T) {
 	front.use(testRoute(dial))
 	var streams sync.WaitGroup
 	defer streams.Wait()
+	// More at once would overflow the listener's backlog.
+	open := make(chan struct{}, 40)
 	for i := range 200 {
-		if i%40 == 0 {
+		if i%40 == 20 {
 			front.use(testRoute(dial))
 		}
+		open <- struct{}{}
 		streams.Go(func() {
+			defer func() { <-open }()
 			conn, err := net.Dial("unix", socket)
 			if err != nil {
 				t.Error(err)
