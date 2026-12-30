@@ -135,7 +135,9 @@ final class NetworkAccessTests: SettingsViewTestCase {
       let alert = try XCTUnwrap(page.window.attachedSheet?.contentView)
       let shown = texts(in: alert)
       XCTAssertTrue(shown.contains("Remove book?"), "\(shown)")
-      let question = "It will be disconnected and needs a new code to connect again."
+      let question =
+        "It will be cut off from the network and needs a new code to come back. "
+        + "If it can log in over SSH, it still can."
       XCTAssertTrue(shown.contains(question), "\(shown)")
       let asked = await stub.calls
       XCTAssertFalse(asked.contains("network.removeDevice 1"))
@@ -162,14 +164,13 @@ final class NetworkAccessTests: SettingsViewTestCase {
     XCTAssertEqual(runtime.removalFailure, "ibùdó could not remove book. Try again.")
   }
 
-  func testADeviceHasPairedOnlyOnceTheCodeIsGoneAndItIsNewOrPairedAgain() {
+  func testADeviceHasPairedWhenItIsNewOrPairedAgain() {
     let known = ["1": "2026-12-29T10:00:00Z"]
-    func paired(_ devices: [String: String], codeActive: Bool = false) -> Bool {
-      NetworkAccessRuntime.hasPaired(codeActive: codeActive, known: known, devices: devices)
+    func paired(_ devices: [String: String]) -> Bool {
+      NetworkAccessRuntime.hasPaired(known: known, devices: devices)
     }
     XCTAssertTrue(paired(["1": "2026-12-29T10:00:00Z", "2": "2026-12-30T01:00:00Z"]))
     XCTAssertTrue(paired(["1": "2026-12-30T01:00:00Z"]))
-    XCTAssertFalse(paired(["1": "2026-12-30T01:00:00Z"], codeActive: true))
     XCTAssertFalse(paired(known))
     XCTAssertFalse(paired([:]))
   }
@@ -282,6 +283,20 @@ final class NetworkAccessTests: SettingsViewTestCase {
     XCTAssertNil(runtime.pairing)
     let calls = await stub.calls
     XCTAssertFalse(calls.contains("network.cancelPairing"))
+  }
+
+  func testADeviceAddedOverSSHDoesNotCountAsPairedWithTheCode() async throws {
+    let stub = NetworkStub(.sharing)
+    let runtime = try await runtime(stub)
+    runtime.openPairing()
+    try await waitFor { code(of: runtime) != nil }
+
+    await stub.change { $0.devices = [.init(id: "2", name: "book")] }
+    try await waitFor { runtime.state?.devices.count == 1 }
+    XCTAssertNotNil(code(of: runtime))
+    await stub.change { $0.pairingExpiresAt = nil }
+    try await waitFor { code(of: runtime) == nil }
+    guard case .used = runtime.pairing?.step else { return XCTFail("\(runtime.pairing as Any)") }
   }
 
   func testDoneCancelsACodeThatWasNotUsed() async throws {

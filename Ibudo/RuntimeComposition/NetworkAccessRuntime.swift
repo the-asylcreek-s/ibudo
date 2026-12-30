@@ -17,8 +17,9 @@ final class NetworkAccessRuntime {
     }
 
     let id = UUID()
-    /// Each device's `addedAt` when the sheet opened.
-    let known: [String: String]
+    /// Each device's `addedAt` when the code was last seen unused. A Mac that connects over SSH
+    /// is added without the code.
+    var known: [String: String] = [:]
     var step = Step.starting
     var pickedAddress: String?
     /// Reads started up to this one may have been answered before the code existed.
@@ -88,21 +89,24 @@ final class NetworkAccessRuntime {
     guard let pairing, case .code(let code) = pairing.step, read > pairing.readsAtCode else {
       return
     }
-    let codeActive = state.pairing != nil
-    let devices = Dictionary(uniqueKeysWithValues: state.devices.map { ($0.id, $0.addedAt) })
-    if Self.hasPaired(codeActive: codeActive, known: pairing.known, devices: devices) {
+    let devices = Self.addedAt(state.devices)
+    if state.pairing != nil {
+      self.pairing?.known = devices
+    } else if Self.hasPaired(known: pairing.known, devices: devices) {
       self.pairing = nil
-    } else if !codeActive, secondsLeft(for: code) != nil {
+    } else if secondsLeft(for: code) != nil {
       // An expired code is gone too; the sheet tells that from the clock.
       self.pairing?.step = .used
     }
   }
 
   /// A code that is gone paired a device if one is new, or has paired again.
-  nonisolated static func hasPaired(
-    codeActive: Bool, known: [String: String], devices: [String: String]
-  ) -> Bool {
-    !codeActive && devices.contains { known[$0.key] != $0.value }
+  nonisolated static func hasPaired(known: [String: String], devices: [String: String]) -> Bool {
+    devices.contains { known[$0.key] != $0.value }
+  }
+
+  private static func addedAt(_ devices: [PairedDevice]) -> [String: String] {
+    Dictionary(uniqueKeysWithValues: devices.map { ($0.id, $0.addedAt) })
   }
 
   func setEnabled(_ enabled: Bool) {
@@ -127,15 +131,15 @@ final class NetworkAccessRuntime {
   }
 
   func openPairing() {
-    guard let state else { return }
-    pairing = Pairing(
-      known: Dictionary(uniqueKeysWithValues: state.devices.map { ($0.id, $0.addedAt) }))
+    guard state != nil else { return }
+    pairing = Pairing()
     requestCode()
   }
 
   func requestCode() {
-    guard let identity, let id = pairing?.id else { return }
+    guard let identity, let state, let id = pairing?.id else { return }
     pairing?.step = .starting
+    pairing?.known = Self.addedAt(state.devices)
     Task {
       do {
         let code = try await service.startPairing(identity: identity)

@@ -43,8 +43,8 @@ Each server in **Settings → Servers** shows the route in use, and the arrow be
 
 - **ibùdó picks the route.** It uses the best one that works, in the order above, and moves to a better one when it finds it. New terminals use the new route. Open ones stay on theirs until it drops, and then reconnect by themselves.
 - **Have both.** A Mac you added over SSH gets the network routes by itself once it allows connections over the network. For one you added with a code, choose **Add SSH Route…** under it.
-- **Private networks only.** ibùdó never connects to a public address or accepts a connection from one. It listens on port 2704, and only while **Allow connections over the network** is on.
-- **A paired device can use that Mac's terminals as you**, just as with an SSH login. To take that away, choose **Remove…** next to it under **Paired devices** on the remote Mac. It is cut off at once and needs a new code to come back.
+- **Private networks only.** Over the network, ibùdó never connects to a public address or accepts a connection from one. It listens on port 2704, and only while **Allow connections over the network** is on.
+- **A paired device can use that Mac's terminals as you**, just as with an SSH login. To take that away, choose **Remove…** next to it under **Paired devices** on the remote Mac. It is cut off from the network at once and needs a new code to come back. If it can log in over SSH, it still can, until you take its key out of `~/.ssh/authorized_keys`.
 
 ### Working with remote servers
 

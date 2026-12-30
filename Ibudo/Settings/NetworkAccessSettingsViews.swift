@@ -92,7 +92,9 @@ struct PairedDevicesSection: View {
       Button("Remove", role: .destructive) { runtime.remove(device) }
       Button("Cancel", role: .cancel) {}
     } message: { _ in
-      Text("It will be disconnected and needs a new code to connect again.")
+      Text(
+        "It will be cut off from the network and needs a new code to come back. "
+          + "If it can log in over SSH, it still can.")
     }
     .alert(
       runtime.removalFailure ?? "",
