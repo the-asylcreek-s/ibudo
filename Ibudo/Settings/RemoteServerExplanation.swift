@@ -166,12 +166,17 @@ struct RemoteServerExplanation: Error {
         "Open ibùdó on the other Mac and check that it allows connections over the network. "
           + "Away from home, check the VPN on both Macs."
       )
-    case ("network_silent", _):
+    case ("network_silent", .addByCode):
       (
-        context == .addByCode
-          ? "That address accepted the connection, then did not answer."
-          : "The other Mac accepted the connection, then did not answer.",
+        "That address accepted the connection, then did not answer.",
         "A firewall on the other Mac, such as Little Snitch, "
+          + "may be waiting for you to answer its prompt."
+      )
+    case ("network_silent", _):
+      // Also what a VPN looks like for some seconds after a change of network.
+      (
+        "The connection opened, then no answer came.",
+        "If this stays, a firewall on the other Mac, such as Little Snitch, "
           + "may be waiting for you to answer its prompt."
       )
     case ("name_not_found", .addByCode):
