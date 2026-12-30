@@ -325,6 +325,7 @@ struct PerServerConnectionTests {
     #expect(attach.op == "attach")
     #expect(attach.terminalID == paneID.rawValue)
     #expect(attach.hostDefaults == true)
+    #expect(attach.catchUp == true)
     #expect(attach.cwd == remoteCWD)
     #expect(attach.environment == nil)
     #expect(attach.command == nil)
@@ -907,6 +908,7 @@ struct Frame: Decodable, Sendable {
   let terminalID: String?
   let service: Service?
   let hostDefaults: Bool?
+  let catchUp: Bool?
   let recreate: Bool?
   let cwd: String?
   let environment: [String: String]?

@@ -55,6 +55,7 @@ type Peer struct {
 // Paired is what the typing side saves.
 type Paired struct {
 	InstallationID string // of the other Mac
+	Name           string // "" if it gave none that can be used
 	Secret         string
 	Key            string // as in Status
 }
@@ -66,6 +67,7 @@ type pairRequest struct {
 
 type pairReply struct {
 	InstallationID string `json:"installationID"`
+	Name           string `json:"name"`
 	Secret         string `json:"secret"`
 	Proof          []byte `json:"proof"`
 }
@@ -204,7 +206,7 @@ func (s *Server) redeemLocked(request pairRequest, exported []byte) (pairReply, 
 		return pairReply{}, nil, ErrUnavailable
 	}
 	s.endPairingLocked()
-	return pairReply{s.self.ID, secret, proof(p.code, "server", exported, s.self.ID, secret)}, replaced, nil
+	return pairReply{s.self.ID, s.self.Name, secret, proof(p.code, "server", exported, s.self.ID, secret)}, replaced, nil
 }
 
 // addDeviceLocked saves device with a new secret, in place of an entry with the same ID. The
@@ -287,8 +289,13 @@ func Pair(ctx context.Context, conn net.Conn, code string, self Peer) (Paired, e
 	if !ValidDeviceID(reply.InstallationID) || err != nil || len(reply.Secret) != base64.RawURLEncoding.EncodedLen(secretBytes) {
 		return Paired{}, ErrUnreachable
 	}
+	other := Peer{ID: reply.InstallationID, Name: reply.Name}
+	if !other.tidy() {
+		other.Name = ""
+	}
 	return Paired{
 		InstallationID: reply.InstallationID,
+		Name:           other.Name,
 		Secret:         reply.Secret,
 		Key:            keyFingerprint(state.PeerCertificates[0].RawSubjectPublicKeyInfo),
 	}, nil

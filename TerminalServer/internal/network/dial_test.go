@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -38,6 +39,55 @@ func TestDialOpensASignedInStream(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("a cut stream stayed idle")
 		}
+	}
+}
+
+func TestSmallUpdatesCrossTheNetworkCompressed(t *testing.T) {
+	t.Parallel()
+	const line, lines = "\x1b[32mCompiling\x1b[0m Sources/IbudoCore/WorkspaceTabLayout.swift with -O for arm64-apple-macosx15\r\n", 2000
+	dir := t.TempDir()
+	writeAccess(t, dir, true)
+	server := Open(dir, "127.0.0.1:0", testServerPeer, func(conn net.Conn) {
+		for range lines {
+			io.WriteString(conn, line+line)
+		}
+		conn.Close()
+	}, func() {})
+	t.Cleanup(server.Close)
+	server.Start()
+	between, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer between.Close()
+	crossed := make(chan int64, 1)
+	go func() {
+		client, err := between.Accept()
+		if err != nil {
+			return
+		}
+		defer client.Close()
+		backend, err := net.Dial("tcp", address(t, server))
+		if err != nil {
+			return
+		}
+		defer backend.Close()
+		go io.Copy(backend, client)
+		n, _ := io.Copy(client, backend)
+		crossed <- n
+	}()
+	conn, err := Dial(t.Context(), between.Addr().String(), server.Status().Key, testDevice, testSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(conn.Abort)
+	got := await(t, "the output", readAll(conn))
+	if got.err != nil || string(got.data) != strings.Repeat(line, 2*lines) {
+		t.Fatalf("read %d bytes, %v", len(got.data), got.err)
+	}
+	conn.Close()
+	if n := await(t, "the stream to end", crossed); n > int64(len(got.data))/3 {
+		t.Fatalf("%d bytes crossed the network for %d bytes of output", n, len(got.data))
 	}
 }
 

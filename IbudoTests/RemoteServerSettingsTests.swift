@@ -106,21 +106,6 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
         RemoteServerExplanation(code: code, context: context).message,
         RemoteServerExplanation(code: code).message, code)
     }
-    // Neither the address nor the code was wrong when the check after them fails.
-    for code in [
-      "network_unreachable", "network_refused", "network_silent", "name_not_found", "not_ibudo",
-    ] {
-      XCTAssertEqual(
-        RemoteServerExplanation(code: code, phase: .checkVersion, context: .addByCode).message,
-        "The other Mac accepted the code, then stopped answering.", code)
-    }
-    // Trying the same code again cannot work once the versions have been compared.
-    for code in ["viewer_version_lower", "remote_version_lower", "version_mismatch"] {
-      XCTAssertEqual(
-        RemoteServerExplanation(code: code, context: .addByCode).fix,
-        "Then link it again with a new code.", code)
-      XCTAssertEqual(RemoteServerExplanation(code: code).fix, "Then retry.", code)
-    }
   }
 
   func testTheSecondLineNamesTheRouteInUseOrWhetherItRetries() throws {

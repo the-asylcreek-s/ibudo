@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
+	"time"
 
 	"ibudo-terminal-server/internal/vt"
 )
@@ -69,6 +71,23 @@ func snapshotError(err error, code string) event {
 		code = "snapshot_too_large"
 	}
 	return event{Type: "error", Code: code, Message: err.Error()}
+}
+
+// pacedWriter cuts a peer that does not take the next 32 KB within the limit. A limit on a whole
+// history or reply would also cut a peer that is only slow.
+type pacedWriter struct {
+	net.Conn
+	limit time.Duration
+}
+
+func (w pacedWriter) Write(p []byte) (written int, err error) {
+	for err == nil && written < len(p) {
+		w.SetWriteDeadline(time.Now().Add(w.limit))
+		var n int
+		n, err = w.Conn.Write(p[written:min(len(p), written+32<<10)])
+		written += n
+	}
+	return written, err
 }
 
 func writeEvent(w io.Writer, e event) error {

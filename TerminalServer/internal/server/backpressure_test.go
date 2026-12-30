@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -188,6 +190,80 @@ func TestViewerWritesHeldEventBeforeResyncAndDeferredEvents(t *testing.T) {
 	}
 }
 
+func TestViewerThatIsBehindGetsTheScreenInsteadOfOldOutput(t *testing.T) {
+	t.Parallel()
+	const updates = 50
+	for _, test := range []struct {
+		name          string
+		age           time.Duration
+		history, room int
+		last          string
+		asked         bool
+		want          []string
+	}{
+		{"behind", 2 * maxOutputDelay, 0, 100, "status", true, []string{"context", "status", "snapshot"}},
+		{"behind with a full queue", 2 * maxOutputDelay, 0, 40, "status", true, []string{"context", "snapshot", "status"}},
+		{"in time", 0, 0, 100, "status", true, []string{"output", "context", "output", "status"}},
+		{"behind by less than the history", 2 * maxOutputDelay, 1000, 100, "status", true, []string{"output", "context", "output", "status"}},
+		{"behind when the program ends", 2 * maxOutputDelay, 0, 100, "exited", true, []string{"output", "context", "output", "exited"}},
+		{"behind without having asked", 2 * maxOutputDelay, 0, 100, "status", false, []string{"output", "context", "output", "status"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			term := &terminal{id: "a", sequence: updates, cols: 100, rows: 30, emu: measurementEmulator(t, vt.DefaultScrollbackLimit)}
+			for i := range test.history {
+				term.emu.Write(fmt.Appendf(nil, "line %d\r\n", i))
+			}
+			v := &viewer{out: make(chan *event, test.room), term: term, catchesUp: test.asked}
+			for i := 1; i <= updates; i++ {
+				data := fmt.Appendf(nil, "\rstep %d", i)
+				term.emu.Write(data)
+				v.send(event{Type: "output", TerminalID: "a", Sequence: uint64(i), Data: data})
+				if i == updates/2 {
+					v.send(event{Type: "context"})
+				}
+			}
+			term.exited = test.last == "exited"
+			v.send(event{Type: test.last})
+			for range len(v.out) {
+				e := <-v.out
+				e.queued = e.queued.Add(-test.age)
+				v.out <- e
+			}
+			var got []string
+			for _, e := range writtenViewerEvents(t, v) {
+				got = append(got, e.Type)
+				if e.Type == "snapshot" && (e.Sequence != updates || !bytes.Contains(e.Data, fmt.Appendf(nil, "step %d", updates))) {
+					t.Fatalf("the screen is not the latest one: %d %q", e.Sequence, e.Data)
+				}
+			}
+			if !slices.Equal(got, test.want) || v.waiting != 0 {
+				t.Fatalf("got %v with %d bytes left, want %v", got, v.waiting, test.want)
+			}
+		})
+	}
+}
+
+func TestAttachAsksToCatchUp(t *testing.T) {
+	t.Parallel()
+	s := testServer(t)
+	env := map[string]string{"HOME": s.dir, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color"}
+	for id, asked := range map[string]bool{"app": true, "script": false} {
+		c := connectTest(t, s)
+		c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: id, Cols: 80, Rows: 24, Environment: env, CatchUp: asked})
+		c.kind(t, "status")
+		s.mu.Lock()
+		term := s.terminals[id]
+		s.mu.Unlock()
+		term.mu.Lock()
+		for v := range term.viewers {
+			if v.catchesUp != asked {
+				t.Errorf("%s: catches up %v", id, v.catchesUp)
+			}
+		}
+		term.mu.Unlock()
+	}
+}
+
 func measurementEmulator(t *testing.T, limit uint64) *vt.Emulator {
 	t.Helper()
 	emu, err := vt.NewWithScrollback(100, 30, -1, limit, nil)
@@ -196,4 +272,39 @@ func measurementEmulator(t *testing.T, limit uint64) *vt.Emulator {
 	}
 	t.Cleanup(emu.Close)
 	return emu
+}
+
+func TestSlowViewerGetsALongHistoryButASilentOneIsCut(t *testing.T) {
+	t.Parallel()
+	const limit = 500 * time.Millisecond
+	conn, peer := net.Pipe()
+	defer conn.Close()
+	defer peer.Close()
+	history := bytes.Repeat([]byte("history "), 64<<10)
+	written := make(chan error, 1)
+	send := func() { written <- writeEvent(pacedWriter{conn, limit}, event{Type: "snapshot", Data: history}) }
+
+	go send()
+	began := time.Now()
+	for piece := make([]byte, 32<<10); ; {
+		time.Sleep(limit / 8)
+		n, err := peer.Read(piece)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.HasSuffix(piece[:n], []byte("\n")) {
+			break
+		}
+	}
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took < 2*limit {
+		t.Fatalf("the history arrived in %s, too fast to prove anything", took)
+	}
+
+	go send()
+	if err := <-written; !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a viewer that reads nothing: %v", err)
+	}
 }

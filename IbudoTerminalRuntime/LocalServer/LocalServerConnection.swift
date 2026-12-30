@@ -18,6 +18,10 @@ final class LocalServerConnection: @unchecked Sendable {
   private let lock = NSLock()
   private var stopped = false
   private var queuedBytes = 0
+  private var partialFrameTime: ContinuousClock.Instant?
+
+  /// When bytes of a frame last came without its end.
+  var lastPartialFrame: ContinuousClock.Instant? { lock.withLock { partialFrameTime } }
 
   init(path: String, nonblockingConnect: Bool = false) throws {
     let descriptor = try NativeDescriptorInheritance.withCreationOrFork {
@@ -178,6 +182,7 @@ final class LocalServerConnection: @unchecked Sendable {
           autoreleasepool { receive(line) }
         }
         if offset > 0 { pending.removeSubrange(0..<offset) }
+        if !pending.isEmpty { lock.withLock { partialFrameTime = .now } }
       }
       stop()
       ended()

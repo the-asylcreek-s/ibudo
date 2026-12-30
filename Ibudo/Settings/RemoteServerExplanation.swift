@@ -47,13 +47,10 @@ struct RemoteServerExplanation: Error {
     remoteName: String? = nil, context: Context = .general
   ) {
     self.phase = phase
-    if let text = Self.networkText(code, phase: phase, context: context) {
+    if let text = Self.networkText(code, context: context) {
       (message, fix) = text
       return
     }
-    // The versions are compared after the code has been used up.
-    let afterUpdate =
-      context == .addByCode ? "Then link it again with a new code." : "Then retry."
     (message, fix) =
       switch code {
       case "profile_missing":
@@ -82,12 +79,12 @@ struct RemoteServerExplanation: Error {
       case ServerWireVersionMismatch.viewerLower.rawValue:
         (
           viewerName.map { "Update ibùdó on \($0) (this Mac)." } ?? "Update ibùdó on this Mac.",
-          afterUpdate
+          "Then retry."
         )
       case ServerWireVersionMismatch.remoteLower.rawValue:
-        ("Update ibùdó on \(remoteName ?? "the other Mac").", afterUpdate)
+        ("Update ibùdó on \(remoteName ?? "the other Mac").", "Then retry.")
       case "version_mismatch":
-        ("The Macs use different protocol versions. Update ibùdó on the older Mac.", afterUpdate)
+        ("The Macs use different protocol versions. Update ibùdó on the older Mac.", "Then retry.")
       case "identity_mismatch":
         (
           "Something other than the linked ibùdó answered.",
@@ -119,9 +116,7 @@ struct RemoteServerExplanation: Error {
   }
 
   /// The codes of network connections. Nil for the rest.
-  private static func networkText(
-    _ code: String, phase: RemoteServerPhase?, context: Context
-  ) -> (String, String)? {
+  private static func networkText(_ code: String, context: Context) -> (String, String)? {
     switch (code, context) {
     case ("identity_mismatch", .addByCode):
       (
@@ -136,16 +131,6 @@ struct RemoteServerExplanation: Error {
       (
         "That Mac is already in the server list, over SSH.",
         "Remove it from the list, then link it again with a new code."
-      )
-    case (_, .addByCode)
-    where phase == .checkVersion
-      && [
-        "network_unreachable", "network_refused", "network_silent", "name_not_found", "not_ibudo",
-      ]
-      .contains(code):
-      (
-        "The other Mac accepted the code, then stopped answering.",
-        "Link it again with a new code."
       )
     case ("network_unreachable", _):
       (

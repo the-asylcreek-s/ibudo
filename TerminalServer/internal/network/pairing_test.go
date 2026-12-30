@@ -312,7 +312,7 @@ func TestServerThatDoesNotKnowTheCode(t *testing.T) {
 	t.Parallel()
 	for name, answer := range map[string]func(pairRequest) pairReply{
 		"makes up a proof": func(pairRequest) pairReply {
-			return pairReply{testServerPeer.ID, "made up", make([]byte, 32)}
+			return pairReply{testServerPeer.ID, "mini", "made up", make([]byte, 32)}
 		},
 		"returns the client's proof": func(request pairRequest) pairReply {
 			return pairReply{InstallationID: request.ID, Proof: request.Proof}
@@ -342,7 +342,7 @@ func TestPairRefusesASecretOfAnotherForm(t *testing.T) {
 	} {
 		fake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			exported, _ := r.TLS.ExportKeyingMaterial(exporterLabel, nil, sha256.Size)
-			json.NewEncoder(w).Encode(pairReply{testServerPeer.ID, secret, proof(code, "server", exported, testServerPeer.ID, secret)})
+			json.NewEncoder(w).Encode(pairReply{testServerPeer.ID, "mini", secret, proof(code, "server", exported, testServerPeer.ID, secret)})
 		}))
 		t.Cleanup(fake.Close)
 		if _, err := pairAt(t, fake.Listener.Addr().String(), code, testBook); !errors.Is(err, want) {

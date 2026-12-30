@@ -341,7 +341,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnauthorized, "not_paired")
 		return
 	}
-	ws, err := websocket.Accept(w, r, nil)
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: compression})
 	if err != nil {
 		return
 	}
