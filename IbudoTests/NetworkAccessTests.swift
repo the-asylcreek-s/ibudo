@@ -260,6 +260,10 @@ final class NetworkAccessTests: SettingsViewTestCase {
     // The server drops an expired code too; that is not the same as a code used up.
     await stub.change { $0.pairingExpiresAt = nil }
     try await waitFor { runtime.state?.pairing == nil }
+    // Nor is a Mac that is added over SSH later.
+    await stub.change { $0.devices = [.init(id: "2", name: "book")] }
+    try await waitFor { runtime.state?.devices.count == 1 }
+    XCTAssertNotNil(runtime.pairing)
     XCTAssertTrue(texts(sheet).contains("This code has expired."))
 
     runtime.now = { Self.date("2026-12-30T01:00:00Z") }

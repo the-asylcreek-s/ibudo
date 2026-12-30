@@ -32,8 +32,10 @@ struct PairDeviceSheet: View {
           button("Copy Link", identifier: "servers.pair.copy") { runtime.copyLink() }
         }
       } else {
-        ended("This code has expired.")
+        expired
       }
+    case .expired:
+      expired
     case .used:
       ended("This code no longer works.")
     case .failed(let reason):
@@ -43,6 +45,8 @@ struct PairDeviceSheet: View {
       buttons {}
     }
   }
+
+  private var expired: some View { ended("This code has expired.") }
 
   @ViewBuilder private func ended(_ reason: String, color: Color? = nil) -> some View {
     Text(reason).foregroundStyle(color ?? IbudoTheme.primaryText)

@@ -13,6 +13,7 @@ final class NetworkAccessRuntime {
       case code(NetworkPairingCode)
       /// Cancelled, or used up by wrong tries.
       case used
+      case expired
       case failed(String)
     }
 
@@ -94,9 +95,8 @@ final class NetworkAccessRuntime {
       self.pairing?.known = devices
     } else if Self.hasPaired(known: pairing.known, devices: devices) {
       self.pairing = nil
-    } else if secondsLeft(for: code) != nil {
-      // An expired code is gone too; the sheet tells that from the clock.
-      self.pairing?.step = .used
+    } else {
+      self.pairing?.step = secondsLeft(for: code) == nil ? .expired : .used
     }
   }
 
@@ -161,7 +161,7 @@ final class NetworkAccessRuntime {
     pairing = nil
     switch step {
     case .starting, .code: cancelCode()
-    case .used, .failed: break
+    case .used, .expired, .failed: break
     }
   }
 
