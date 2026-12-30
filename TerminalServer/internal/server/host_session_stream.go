@@ -409,7 +409,7 @@ func (s *server) serveSessionStream(conn net.Conn, scan *bufio.Scanner, first *h
 			failedResponse(hostapi.Response{Version: hostapi.Version}, id, "unavailable", "Host services are unavailable.", "")})
 		return
 	}
-	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), hostPeerKey{}, authenticateHostPeer(conn)))
+	ctx, cancel := context.WithCancel(withHostPeer(context.Background(), conn))
 	st := &sessionStream{h: s.host, conn: conn, replies: make(chan hostapi.Response, sessionStreamReplyQueue)}
 	rev, changed, _ := s.host.changeWaitState(0, nil) // before any read, so no change is missed
 	writerDone := make(chan struct{})

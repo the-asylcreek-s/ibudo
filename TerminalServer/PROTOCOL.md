@@ -392,19 +392,21 @@ pings. A network peer is never the owner, so owner-only methods answer
 `local_owner_required`.
 
 `network-access.json` in the state directory holds `{"version":1,"enabled",
-"devices":[...]}`. A device has `id` (its installation ID, 32 lowercase hex),
-`name`, `deviceKind`, `secretHash` (lowercase hex SHA-256 of the secret exactly
-as sent), `addedAt` and `lastSeenAt`. Both files are private to the owner. A
+"devices":[...],"removed":[...]}`. `removed` lists the IDs of removed devices and
+is left out when there are none. A device has `id` (its installation ID, 32
+lowercase hex), `name`, `deviceKind`, `secretHash` (lowercase hex SHA-256 of the
+secret exactly as sent), `addedAt` and `lastSeenAt`. Both files are private to the owner. A
 broken or unreadable access file leaves the feature off and is never
 overwritten. A broken key is never replaced, and listening fails.
 
-`server.info.methods` advertises these. All need the direct signed owner GUI.
+`server.info.methods` advertises these, and `network.provision` below, to every
+peer. These need the direct signed owner GUI.
 
 | Method | Payload | Result |
 | --- | --- | --- |
 | `network.read` | `{}` | `{"enabled","listening","port","error","key","addresses","pairing","devices"}` |
 | `network.setEnabled` | `{"enabled":true}` | `{}`. Turning it off closes every network connection at once. |
-| `network.removeDevice` | `{"id"}` | `{}`. Forgets the device and closes its connections. An unknown ID succeeds. |
+| `network.removeDevice` | `{"id"}` | `{}`. Forgets the device, closes its connections and adds it to `removed`. An unknown ID succeeds and adds nothing. |
 | `network.startPairing` | `{}` | `{"code","address","expiresAt"}`. `code` has no dashes. `address` is the one to type on the other device. |
 | `network.cancelPairing` | `{}` | `{}`. Succeeds when there is no code. Turning the setting off cancels it too. |
 
@@ -446,13 +448,37 @@ While the server is listening, `server.info` also carries
 values as `network.read`. Every peer may read it, over either kind of
 connection. It is left out otherwise.
 
+### Over SSH
+
+A device that can already reach the Unix socket, through an SSH forward, gets its
+secret without a code: SSH gives the full use of the account, so a code would add
+nothing. `network.provision` is allowed on any Unix socket connection, the
+owner's or not.
+
+| Method | Payload | Result |
+| --- | --- | --- |
+| `network.provision` | `{"id","name","deviceKind"}` | `{"secret","key","port","addresses"}`. `id`, `name`, `deviceKind` and `secret` are as in pairing; `key`, `port` and `addresses` as in `network.read`. |
+
+A device that is already paired gets a new secret, and its connections are
+closed. The first of these that applies is the error:
+
+| Code | When |
+| --- | --- |
+| `unix_socket_required` | The request came over the network. |
+| `invalid_request` | The payload is not such a description. |
+| `network_unavailable` | The access file is broken, or the change cannot be saved. |
+| `network_off` | The setting is off. |
+| `port_in_use`, `listen_failed` | The setting is on, but the server is not listening. |
+| `duplicate_server` | `id` is this server's own. |
+| `device_removed` | The device is in `removed`. Only pairing with a code takes it off. |
+
 ### Pairing
 
-A device gets its secret with a code that the server's owner shows. A code is 12
-characters from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`, shown in groups of four.
-Typed lower case, spaces and dashes are accepted. It works once, expires after
-5 minutes by the wall clock, is cancelled by the fifth wrong try and is kept in
-memory only. There is one at a time, and starting again replaces it.
+A device without SSH gets its secret with a code that the server's owner shows.
+A code is 12 characters from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`, shown in groups
+of four. Typed lower case, spaces and dashes are accepted. It works once, expires
+after 5 minutes by the wall clock, is cancelled by the fifth wrong try and is
+kept in memory only. There is one at a time, and starting again replaces it.
 
 The device does not know the server's key yet, so it connects with TLS 1.3
 without checking the certificate. Both sides then take `exported`, 32 bytes of

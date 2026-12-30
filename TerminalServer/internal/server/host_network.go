@@ -15,7 +15,7 @@ import (
 )
 
 // startNetwork serves paired devices on address while the saved setting is on. A network
-// connection is never a Unix socket, so it is never the owner.
+// connection is never a Unix socket, so it is never the owner and cannot provision.
 func (h *hostServices) startNetwork(dir, address string) {
 	hostname, _ := os.Hostname()
 	self := network.Peer{ID: h.identity.ServerID, Name: hostname, DeviceKind: h.deviceKind}
@@ -24,7 +24,13 @@ func (h *hostServices) startNetwork(dir, address string) {
 }
 
 func (h *hostServices) executeNetwork(ctx context.Context, method string, payload json.RawMessage) (any, string) {
-	if !directOwnerGUI(ctx) {
+	// network.provision is how another Mac asks over SSH, so it is not for the owner alone. A
+	// device on a network stream has its secret already.
+	if method == "network.provision" {
+		if !unixSocketPeer(ctx) {
+			return nil, "unix_socket_required"
+		}
+	} else if !directOwnerGUI(ctx) {
 		return nil, "local_owner_required"
 	}
 	if h.network == nil {
@@ -81,6 +87,15 @@ func (h *hostServices) executeNetwork(ctx context.Context, method string, payloa
 			return nil, "invalid_request"
 		}
 		err = h.network.CancelPairing()
+	case "network.provision":
+		var request network.Peer
+		if hostapi.Decode(payload, &request) != nil {
+			return nil, "invalid_request"
+		}
+		var reply network.Provisioned
+		if reply, err = h.network.Provision(request); err == nil {
+			return reply, ""
+		}
 	default:
 		var request struct {
 			ID string `json:"id"`

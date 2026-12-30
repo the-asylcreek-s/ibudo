@@ -302,7 +302,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick")
 		}
 		if h.network != nil {
-			info.Methods = append(info.Methods, "network.read", "network.setEnabled", "network.removeDevice", "network.startPairing", "network.cancelPairing")
+			info.Methods = append(info.Methods, "network.read", "network.setEnabled", "network.removeDevice", "network.startPairing", "network.cancelPairing", "network.provision")
 			if status, err := h.network.Status(); err == nil && status.Listening {
 				info.Network = &hostapi.NetworkInfo{Port: status.Port, Key: status.Key, Addresses: status.Addresses}
 			}
@@ -335,7 +335,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		if req.Method != "servers.list" {
 			response.Revision = h.currentRevision()
 		}
-	case "network.read", "network.setEnabled", "network.removeDevice", "network.startPairing", "network.cancelPairing":
+	case "network.read", "network.setEnabled", "network.removeDevice", "network.startPairing", "network.cancelPairing", "network.provision":
 		var code string
 		result, code = h.executeNetwork(ctx, req.Method, req.Payload)
 		if code != "" {
