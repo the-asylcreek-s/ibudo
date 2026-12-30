@@ -244,7 +244,6 @@ type front struct {
 	routes   map[*route]bool // every route not closed yet
 }
 
-// startFront serves socket over first.
 func startFront(socket string, first *route) (*front, error) {
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
@@ -290,7 +289,6 @@ func (f *front) use(next *route) {
 	})
 }
 
-// acquire returns the route in use, counting a stream on it.
 func (f *front) acquire() *route {
 	f.mu.Lock()
 	defer f.mu.Unlock()

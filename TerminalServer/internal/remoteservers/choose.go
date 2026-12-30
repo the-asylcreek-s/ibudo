@@ -17,7 +17,6 @@ import (
 // networkDial is dialDirect, which tests replace.
 type networkDial func(ctx context.Context, id, secret, key string, port uint16, host string, limit time.Duration) (*Link, Failure)
 
-// attempt tries one way to a server.
 type attempt func(context.Context) (*Link, Failure)
 
 type stage struct {
@@ -101,7 +100,6 @@ func hostKind(host string) string {
 	return "lan"
 }
 
-// over tries one network address.
 func (r *Registry) over(saved SavedNetwork, secret, host string) attempt {
 	return func(ctx context.Context) (*Link, Failure) {
 		return r.dial(ctx, r.installation, secret, saved.Key, saved.Port, host, directDialLimit)
@@ -130,7 +128,6 @@ func (r *Registry) noted(entry *remoteServerEntry, key string, try attempt) atte
 	}
 }
 
-// expect lets only the Mac with this installation ID pass.
 func expect(installation string, try attempt) attempt {
 	return func(ctx context.Context) (*Link, Failure) {
 		link, failure := try(ctx)
