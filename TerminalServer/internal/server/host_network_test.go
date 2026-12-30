@@ -251,7 +251,7 @@ func TestNetworkMethods(t *testing.T) {
 	}
 }
 
-func TestNetworkMethodsWithABrokenAccessFile(t *testing.T) {
+func TestNetworkSettingThatCannotBeSaved(t *testing.T) {
 	t.Parallel()
 	s := testServer(t)
 	h, err := newHostServices(s.dir, "network-epoch")
@@ -259,15 +259,17 @@ func TestNetworkMethodsWithABrokenAccessFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.host, h.owner = h, s
-	if err := os.WriteFile(filepath.Join(s.dir, "network-access.json"), []byte("{"), 0600); err != nil {
+	// Neither a file to read nor one to replace.
+	if err := os.Mkdir(filepath.Join(s.dir, "network-access.json"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	h.startNetwork(s.dir, "127.0.0.1:0")
-	h.localHostNameForTesting = "mini"
-	for method, payload := range map[string]string{"network.read": `{}`, "network.setEnabled": `{"enabled":true}`, "network.removeDevice": `{"id":"` + networkLaptop + `"}`, "network.startPairing": `{}`, "network.cancelPairing": `{}`} {
-		if got := networkCall(s, true, method, payload); got.Error == nil || got.Error.Code != "network_unavailable" {
-			t.Fatal(method, got.Error)
-		}
+	if got := networkCall(s, true, "network.setEnabled", `{"enabled":true}`); got.Error == nil || got.Error.Code != "network_unavailable" {
+		t.Fatal(got.Error)
+	}
+	var status network.Status
+	if got := networkCall(s, true, "network.read", `{}`); got.Error != nil || json.Unmarshal(got.Result, &status) != nil || status.Enabled {
+		t.Fatal(got.Error, status)
 	}
 }
 

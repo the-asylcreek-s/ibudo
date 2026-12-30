@@ -396,9 +396,9 @@ pings. A network peer is never the owner, so owner-only methods answer
 "devices":[...],"removed":[...]}`. `removed` lists the IDs of removed devices and
 is left out when there are none. A device has `id` (its installation ID, 32
 lowercase hex), `name`, `deviceKind`, `secretHash` (lowercase hex SHA-256 of the
-secret exactly as sent), `addedAt` and `lastSeenAt`. Both files are private to the owner. A
-broken or unreadable access file leaves the feature off and is never
-overwritten. A broken key is never replaced, and listening fails.
+secret exactly as sent), `addedAt` and `lastSeenAt`. Both files are private to the owner. With a
+broken or unreadable access file the feature starts off, with no devices, and the
+next change is saved over the file. A broken key is never replaced, and listening fails.
 
 `server.info.methods` advertises these, and `network.provision` below, to every
 peer. These need the direct signed owner GUI.
@@ -436,9 +436,8 @@ and when that address is loopback or no longer on any interface. Times are RFC
 
 `network.startPairing` fails with `network_off` while the setting is off, with
 the `error` above while the server is not listening, and with
-`network_unavailable` when it has no address to give. A broken access file fails
-every `network.*` method with `network_unavailable`, as does a change that cannot
-be saved.
+`network_unavailable` when it has no address to give. A change that cannot be saved
+fails with `network_unavailable` too.
 
 The `network` change domain fires when anything in the `network.read` reply
 changes, with three exceptions: `addresses`, a `route` whose interface went away,
@@ -469,7 +468,7 @@ closed. The first of these that applies is the error:
 | --- | --- |
 | `unix_socket_required` | The request came over the network. |
 | `invalid_request` | The payload is not such a description. |
-| `network_unavailable` | The access file is broken, or the change cannot be saved. |
+| `network_unavailable` | The change cannot be saved. |
 | `network_off` | The setting is off. |
 | `port_in_use`, `listen_failed` | The setting is on, but the server is not listening. |
 | `duplicate_server` | `id` is this server's own. |

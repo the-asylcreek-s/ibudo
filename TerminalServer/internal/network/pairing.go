@@ -105,7 +105,7 @@ func (s *Server) StartPairing() (code string, expiresAt time.Time, err error) {
 // admittingLocked says why no device can be added now.
 func (s *Server) admittingLocked() error {
 	switch {
-	case s.broken || s.closed:
+	case s.closed:
 		return ErrUnavailable
 	case !s.access.Enabled:
 		return ErrOff
@@ -118,7 +118,7 @@ func (s *Server) admittingLocked() error {
 // CancelPairing ends the active code, if there is one.
 func (s *Server) CancelPairing() error {
 	s.mu.Lock()
-	if s.broken || s.closed {
+	if s.closed {
 		s.mu.Unlock()
 		return ErrUnavailable
 	}

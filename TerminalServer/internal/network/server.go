@@ -32,7 +32,7 @@ const Port = 2704
 // defaultRequestTimeout is how long a client may take for TLS, and then for its request.
 const defaultRequestTimeout = 5 * time.Second
 
-// ErrUnavailable means that the saved access could not be read or written.
+// ErrUnavailable means that a change could not be saved.
 var ErrUnavailable = errors.New("network_unavailable")
 
 // ErrDeviceRemoved means that the owner removed the device, so only a code lets it back in.
@@ -68,7 +68,6 @@ type Server struct {
 	// mu guards everything below. Nothing that can block on a peer or call back runs under it.
 	mu       sync.Mutex
 	access   accessFile
-	broken   bool // the access file is unusable, so it is never written
 	closed   bool
 	identity *identity
 	listener net.Listener
@@ -84,7 +83,11 @@ type Server struct {
 func Open(dir, address string, self Peer, serve func(net.Conn), changed func()) *Server {
 	s := &Server{dir: dir, address: address, self: self, serve: serve, changed: changed, now: time.Now, interfaces: systemInterfaces, requestTimeout: defaultRequestTimeout, streams: map[string]map[*Conn]struct{}{}}
 	access, err := loadAccess(filepath.Join(dir, accessName))
-	s.access, s.broken = access, err != nil
+	s.access = access
+	if err != nil {
+		// The next change is saved over it. Until then nobody is let in.
+		log.Printf("network access starts off: %v", err)
+	}
 	// A missing or broken key is dealt with when listening.
 	s.identity, _ = loadIdentity(filepath.Join(dir, keyName), false)
 	return s
@@ -106,9 +109,6 @@ func (s *Server) Start() {
 func (s *Server) Status() (Status, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.broken {
-		return Status{}, ErrUnavailable
-	}
 	status := Status{Enabled: s.access.Enabled, Listening: s.listener != nil, Error: s.problem, Addresses: []hostapi.NetworkAddress{}, Devices: []Device{}}
 	var interfaces []netInterface
 	if s.listener != nil {
@@ -144,7 +144,7 @@ func (s *Server) ActiveAddress() string {
 // cancels the code and cuts every stream. A listen failure shows in Status.
 func (s *Server) SetEnabled(enabled bool) error {
 	s.mu.Lock()
-	if s.broken || s.closed {
+	if s.closed {
 		s.mu.Unlock()
 		return ErrUnavailable
 	}
@@ -183,7 +183,7 @@ func (s *Server) SetEnabled(enabled bool) error {
 // unknown ID succeeds.
 func (s *Server) RemoveDevice(id string) error {
 	s.mu.Lock()
-	if s.broken || s.closed {
+	if s.closed {
 		s.mu.Unlock()
 		return ErrUnavailable
 	}

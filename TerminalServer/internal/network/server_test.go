@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -326,28 +325,27 @@ func TestTakenPortKeepsTheSetting(t *testing.T) {
 	}
 }
 
-func TestBrokenAccessFileIsLeftAlone(t *testing.T) {
+func TestADamagedAccessFileLetsNobodyInAndIsReplaced(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	path := filepath.Join(dir, accessName)
-	broken := []byte(`{"version":1,"enabled":true,"devices":[{"id":"short"}]}`)
-	if err := os.WriteFile(path, broken, 0600); err != nil {
+	damaged := `{"version":1,"enabled":true,"devices":[{"id":"short"}]}`
+	if err := os.WriteFile(filepath.Join(dir, accessName), []byte(damaged), 0600); err != nil {
 		t.Fatal(err)
 	}
 	server, _ := openTest(t, dir)
 	server.Start()
-	_, readErr := server.Status()
-	for _, err := range []error{readErr, server.SetEnabled(true), server.SetEnabled(false), server.RemoveDevice(testDevice)} {
-		if !errors.Is(err, ErrUnavailable) {
-			t.Fatal(err)
-		}
+	if got := status(t, server); got.Enabled || got.Listening || got.Devices == nil || len(got.Devices) != 0 {
+		t.Fatalf("%+v", got)
+	}
+	if err := server.SetEnabled(true); err != nil {
+		t.Fatal(err)
 	}
 	server.Close()
-	if data, err := os.ReadFile(path); err != nil || string(data) != string(broken) {
-		t.Fatal(string(data), err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, keyName)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
+
+	server, _ = openTest(t, dir)
+	server.Start()
+	if got := status(t, server); !got.Listening {
+		t.Fatalf("%+v", got)
 	}
 }
 

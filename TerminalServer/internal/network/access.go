@@ -60,23 +60,26 @@ func ValidDeviceID(id string) bool {
 	return err == nil && len(decoded) == 16 && id == strings.ToLower(id)
 }
 
+// loadAccess gives the setting off and no devices for a missing file, and with an error for one
+// that cannot be used.
 func loadAccess(path string) (accessFile, error) {
+	fresh := accessFile{Version: 1, Devices: []savedDevice{}}
 	data, err := readRegular(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return accessFile{Version: 1, Devices: []savedDevice{}}, nil
+		return fresh, nil
 	}
 	if err != nil {
-		return accessFile{}, err
+		return fresh, err
 	}
 	invalid := errors.New("invalid network access file")
 	var saved accessFile
 	if json.Unmarshal(data, &saved) != nil || saved.Version != 1 || saved.Devices == nil {
-		return accessFile{}, invalid
+		return fresh, invalid
 	}
 	ids := map[string]bool{}
 	for _, device := range saved.Devices {
 		if !ValidDeviceID(device.ID) || ids[device.ID] {
-			return accessFile{}, invalid
+			return fresh, invalid
 		}
 		ids[device.ID] = true
 	}
