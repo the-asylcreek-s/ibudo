@@ -43,12 +43,19 @@ type Status struct {
 	Error     string                   `json:"error,omitempty"` // port_in_use or listen_failed
 	Key       string                   `json:"key,omitempty"`
 	Addresses []hostapi.NetworkAddress `json:"addresses"` // empty unless listening
+	Pairing   *PairingStatus           `json:"pairing,omitempty"`
 	Devices   []Device                 `json:"devices"`
+}
+
+// PairingStatus is what Status says about an active code.
+type PairingStatus struct {
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 // Server lets paired devices open streams while the setting is on.
 type Server struct {
 	dir, address   string
+	self           Peer
 	serve          func(net.Conn)
 	changed        func()
 	now            func() time.Time
@@ -65,13 +72,14 @@ type Server struct {
 	server   *http.Server
 	problem  string
 	streams  map[string]map[*Conn]struct{} // by device ID; no empty sets
+	pairing  *pairing                      // nil when there is no code
 }
 
-// Open loads the saved state from dir. serve gets each signed-in stream, and changed runs
-// whenever Status would answer differently, except for addresses, which it reads when asked.
-// Start begins listening.
-func Open(dir, address string, serve func(net.Conn), changed func()) *Server {
-	s := &Server{dir: dir, address: address, serve: serve, changed: changed, now: time.Now, interfaces: systemInterfaces, requestTimeout: defaultRequestTimeout, streams: map[string]map[*Conn]struct{}{}}
+// Open loads the saved state from dir. self is what a pairing device is told about this server.
+// serve gets each signed-in stream, and changed runs whenever Status would answer differently,
+// except for addresses, which it reads when asked. Start begins listening.
+func Open(dir, address string, self Peer, serve func(net.Conn), changed func()) *Server {
+	s := &Server{dir: dir, address: address, self: self, serve: serve, changed: changed, now: time.Now, interfaces: systemInterfaces, requestTimeout: defaultRequestTimeout, streams: map[string]map[*Conn]struct{}{}}
 	access, err := loadAccess(filepath.Join(dir, accessName))
 	s.access, s.broken = access, err != nil
 	// A missing or broken key is dealt with when listening.
@@ -111,6 +119,9 @@ func (s *Server) Status() (Status, error) {
 	if s.identity != nil {
 		status.Key = s.identity.fingerprint
 	}
+	if s.pairingActiveLocked() {
+		status.Pairing = &PairingStatus{s.pairing.expiresAt}
+	}
 	for _, device := range s.access.Devices {
 		var locals []netip.Addr
 		for conn := range s.streams[device.ID] {
@@ -122,7 +133,7 @@ func (s *Server) Status() (Status, error) {
 }
 
 // SetEnabled saves the setting. Turning it on again retries a failed listen, and turning it off
-// cuts every stream. A listen failure shows in Status.
+// cancels the code and cuts every stream. A listen failure shows in Status.
 func (s *Server) SetEnabled(enabled bool) error {
 	s.mu.Lock()
 	if s.broken || s.closed {
@@ -145,6 +156,7 @@ func (s *Server) SetEnabled(enabled bool) error {
 		s.listenLocked()
 	} else {
 		s.seenLocked(s.connectedLocked)
+		s.endPairingLocked()
 		server, s.problem = s.stopLocked(), ""
 		cut, s.streams = s.streams, map[string]map[*Conn]struct{}{}
 	}
@@ -185,12 +197,13 @@ func (s *Server) RemoveDevice(id string) error {
 	return nil
 }
 
-// Close stops listening. It leaves open streams to the caller, which closes every connection.
-// Nothing is written after it returns.
+// Close stops listening and cancels the code. It leaves open streams to the caller, which closes
+// every connection. Nothing is written after it returns.
 func (s *Server) Close() {
 	s.mu.Lock()
 	s.seenLocked(s.connectedLocked)
 	s.closed, s.streams = true, nil
+	s.endPairingLocked()
 	server := s.stopLocked()
 	s.mu.Unlock()
 	if server != nil {
@@ -277,6 +290,7 @@ type socketKey struct{}
 func (s *Server) httpServer(limited *listener) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/stream", s.stream)
+	mux.HandleFunc("POST /v1/pair", s.pair)
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	server := &http.Server{
@@ -313,9 +327,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	paired := bearer && s.pairedLocked(id, secret)
 	s.mu.Unlock()
 	if !paired {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusUnauthorized)
-		io.WriteString(w, `{"code":"not_paired"}`)
+		refuse(w, http.StatusUnauthorized, "not_paired")
 		return
 	}
 	ws, err := websocket.Accept(w, r, nil)
@@ -333,9 +345,19 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	s.serve(conn)
 }
 
-func (s *Server) pairedLocked(id, secret string) bool {
+func refuse(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	io.WriteString(w, `{"code":"`+code+`"}`)
+}
+
+func secretHash(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
-	hash := []byte(hex.EncodeToString(sum[:]))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Server) pairedLocked(id, secret string) bool {
+	hash := []byte(secretHash(secret))
 	return s.access.Enabled && !s.closed && slices.ContainsFunc(s.access.Devices, func(device savedDevice) bool {
 		return device.ID == id && subtle.ConstantTimeCompare([]byte(device.SecretHash), hash) == 1
 	})

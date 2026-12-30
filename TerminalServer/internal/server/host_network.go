@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/network"
@@ -12,7 +13,9 @@ import (
 // startNetwork serves paired devices on address while the saved setting is on. A network
 // connection is never a Unix socket, so it is never the owner.
 func (h *hostServices) startNetwork(dir, address string) {
-	h.network = network.Open(dir, address, h.owner.handle, func() { h.invalidate(hostapi.DomainNetwork) })
+	hostname, _ := os.Hostname()
+	self := network.Peer{ID: h.identity.ServerID, Name: hostname, DeviceKind: h.deviceKind}
+	h.network = network.Open(dir, address, self, h.owner.handle, func() { h.invalidate(hostapi.DomainNetwork) })
 	h.network.Start()
 }
 

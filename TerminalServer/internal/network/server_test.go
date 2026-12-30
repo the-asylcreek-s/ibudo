@@ -48,7 +48,7 @@ func writeAccess(t *testing.T, dir string, enabled bool) {
 func openTest(t *testing.T, dir string) (*Server, <-chan struct{}) {
 	t.Helper()
 	changes := make(chan struct{}, 100)
-	server := Open(dir, "127.0.0.1:0", func(conn net.Conn) {
+	server := Open(dir, "127.0.0.1:0", testServerPeer, func(conn net.Conn) {
 		conn.Write([]byte("hello"))
 		io.Copy(io.Discard, conn)
 	}, func() { changes <- struct{}{} })
@@ -201,7 +201,7 @@ func TestRefusedBeforeUpgrade(t *testing.T) {
 	dir := t.TempDir()
 	writeAccess(t, dir, true)
 	var served atomic.Bool
-	server := Open(dir, "127.0.0.1:0", func(net.Conn) { served.Store(true) }, func() {})
+	server := Open(dir, "127.0.0.1:0", testServerPeer, func(net.Conn) { served.Store(true) }, func() {})
 	t.Cleanup(server.Close)
 	server.Start()
 	withOrigin := bearer(testDevice + "." + testSecret)
@@ -306,13 +306,16 @@ func TestTakenPortKeepsTheSetting(t *testing.T) {
 	}
 	defer other.Close()
 	dir := t.TempDir()
-	server := Open(dir, other.Addr().String(), func(net.Conn) {}, func() {})
+	server := Open(dir, other.Addr().String(), testServerPeer, func(net.Conn) {}, func() {})
 	t.Cleanup(server.Close)
 	if err := server.SetEnabled(true); err != nil {
 		t.Fatal(err)
 	}
 	if got := status(t, server); !got.Enabled || got.Listening || got.Error != "port_in_use" {
 		t.Fatalf("%+v", got)
+	}
+	if _, _, err := server.StartPairing(); err == nil || err.Error() != "port_in_use" {
+		t.Fatal(err)
 	}
 	other.Close()
 	if err := server.SetEnabled(true); err != nil {
