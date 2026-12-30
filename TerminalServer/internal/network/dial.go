@@ -94,7 +94,8 @@ func Dial(ctx context.Context, address, key, id, secret string) (*Conn, error) {
 			Transport:     transport,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + id + "." + secret}},
+		HTTPHeader:      http.Header{"Authorization": {"Bearer " + id + "." + secret}},
+		CompressionMode: compression,
 	})
 	if err == nil {
 		return newConn(ws, socket), nil

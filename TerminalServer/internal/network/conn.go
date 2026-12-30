@@ -16,6 +16,10 @@ import (
 // closeLimit is how long a closing stream may wait for the other side.
 const closeLimit = 10 * time.Second
 
+// compression keeps its window between messages, as most screen updates are too small to shrink
+// by themselves. It takes about 0.8 MB for each stream that sends more than keystrokes.
+const compression = websocket.CompressionContextTakeover
+
 type socket = net.Conn
 
 // Conn is one WebSocket used like a Unix socket connection. An empty binary message means that

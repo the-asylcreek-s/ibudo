@@ -389,9 +389,11 @@ One WebSocket is one connection, carrying exactly what a Unix socket connection
 carries, in binary messages whose boundaries mean nothing. The exception is an
 empty binary message, which means "no more input from me": the receiver reads
 end of file and can still write. A normal close (status 1000 or 1001) ends input
-too. There is no compression and no other framing. The connecting side may send
-pings, which the other has to answer (see Saved remote servers). A network peer
-is never the owner, so owner-only methods answer `local_owner_required`.
+too. There is no other framing. Both sides offer `permessage-deflate` with its
+window kept between messages, and talk uncompressed to a peer that does not. The
+connecting side may send pings, which the other has to answer (see Saved remote
+servers). A network peer is never the owner, so owner-only methods answer
+`local_owner_required`.
 
 `network-access.json` in the state directory holds `{"version":1,"enabled",
 "devices":[...]}`. A device has `id` (its installation ID, 32 lowercase hex),

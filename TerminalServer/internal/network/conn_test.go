@@ -3,6 +3,7 @@ package network
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"io"
@@ -23,7 +24,7 @@ func streams(t *testing.T) func() (server, client *Conn) {
 	t.Helper()
 	accepted := make(chan *Conn, 1)
 	listener := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws, err := websocket.Accept(w, r, nil)
+		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: compression})
 		if err != nil {
 			t.Error(err)
 			return
@@ -63,7 +64,7 @@ func dialTest(url string, header http.Header) (*Conn, *http.Response, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	ws, response, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport}, HTTPHeader: header})
+	ws, response, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport}, HTTPHeader: header, CompressionMode: compression})
 	if err != nil {
 		return nil, response, err
 	}
@@ -133,7 +134,8 @@ func TestReplySurvivesImmediateClose(t *testing.T) {
 func TestLargeReplySurvivesClose(t *testing.T) {
 	t.Parallel()
 	server, client := streams(t)()
-	reply := bytes.Repeat([]byte("0123456789abcdef"), 5<<20/16)
+	reply := make([]byte, 5<<20)
+	rand.Read(reply) // or it would be compressed to very little
 	result := readAll(client)
 	go client.CloseWrite()
 	if _, err := server.Write(reply); err != nil {
@@ -152,6 +154,7 @@ func TestCloseDoesNotWaitForAStuckPeer(t *testing.T) {
 	wrote := make(chan error, 1)
 	go func() {
 		chunk := make([]byte, 1<<20)
+		rand.Read(chunk) // or it would be compressed to very little
 		for {
 			if _, err := server.Write(chunk); err != nil {
 				wrote <- err
