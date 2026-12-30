@@ -197,12 +197,14 @@ func TestViewerThatIsBehindGetsTheScreenInsteadOfOldOutput(t *testing.T) {
 		name          string
 		age           time.Duration
 		history, room int
+		last          string
 		want          []string
 	}{
-		{"behind", 2 * maxOutputDelay, 0, 100, []string{"context", "status", "snapshot"}},
-		{"behind with a full queue", 2 * maxOutputDelay, 0, 40, []string{"context", "snapshot", "status"}},
-		{"in time", 0, 0, 100, []string{"output", "context", "output", "status"}},
-		{"behind by less than the history", 2 * maxOutputDelay, 1000, 100, []string{"output", "context", "output", "status"}},
+		{"behind", 2 * maxOutputDelay, 0, 100, "status", []string{"context", "status", "snapshot"}},
+		{"behind with a full queue", 2 * maxOutputDelay, 0, 40, "status", []string{"context", "snapshot", "status"}},
+		{"in time", 0, 0, 100, "status", []string{"output", "context", "output", "status"}},
+		{"behind by less than the history", 2 * maxOutputDelay, 1000, 100, "status", []string{"output", "context", "output", "status"}},
+		{"behind when the program ends", 2 * maxOutputDelay, 0, 100, "exited", []string{"output", "context", "output", "exited"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			term := &terminal{id: "a", sequence: updates, cols: 100, rows: 30, emu: measurementEmulator(t, vt.DefaultScrollbackLimit)}
@@ -218,7 +220,8 @@ func TestViewerThatIsBehindGetsTheScreenInsteadOfOldOutput(t *testing.T) {
 					v.send(event{Type: "context"})
 				}
 			}
-			v.send(event{Type: "status"})
+			term.exited = test.last == "exited"
+			v.send(event{Type: test.last})
 			for range len(v.out) {
 				e := <-v.out
 				e.queued = e.queued.Add(-test.age)

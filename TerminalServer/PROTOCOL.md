@@ -313,7 +313,8 @@ reattach and receive a snapshot.
 A viewer that is not the app on the same Mac catches up sooner: once queued
 output is more than a second old, and a snapshot is less to send than all of it,
 the snapshot replaces the output. Other queued events come before the snapshot,
-in order.
+in order. After a terminal has exited its queued output is sent as it is, so
+`exited` still comes last.
 
 In `server.log`, successful snapshot writes log their cause and payload size in
 bytes before JSON encoding. The process-wide `resync_count` counts snapshots

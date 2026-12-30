@@ -256,7 +256,7 @@ func (v *viewer) catchUp(e event, pending *event) []event {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.emu == nil {
+	if t.emu == nil || t.exited { // exited must stay behind the last output
 		return nil
 	}
 	snapshot, err := t.snapshotEvent("lagging_viewer", t.sizeOwner == v, "")
