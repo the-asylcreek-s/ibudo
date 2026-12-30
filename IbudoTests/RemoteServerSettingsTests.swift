@@ -87,7 +87,8 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
     let unknown = RemoteServerExplanation(code: "something_new").message
     for code in [
       "network_unreachable", "wrong_code", "code_expired", "not_paired", "public_address",
-      "saved_over_ssh", "network_unavailable", "name_too_long",
+      "saved_over_ssh", "network_unavailable", "name_too_long", "network_refused",
+      "network_silent", "name_not_found", "not_ibudo",
     ] {
       XCTAssertNotEqual(RemoteServerExplanation(code: code).message, unknown, code)
     }
@@ -96,16 +97,23 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
       ("duplicate_server", .addByCode),
       ("invalid_request", .addByCode),
       ("network_unreachable", .addByCode),
+      ("network_refused", .addByCode),
+      ("network_silent", .addByCode),
+      ("name_not_found", .addByCode),
+      ("not_ibudo", .addByCode),
     ] {
       XCTAssertNotEqual(
         RemoteServerExplanation(code: code, context: context).message,
         RemoteServerExplanation(code: code).message, code)
     }
     // Neither the address nor the code was wrong when the check after them fails.
-    XCTAssertEqual(
-      RemoteServerExplanation(
-        code: "network_unreachable", phase: .checkVersion, context: .addByCode
-      ).fix, "Link it again with a new code.")
+    for code in [
+      "network_unreachable", "network_refused", "network_silent", "name_not_found", "not_ibudo",
+    ] {
+      XCTAssertEqual(
+        RemoteServerExplanation(code: code, phase: .checkVersion, context: .addByCode).message,
+        "The other Mac accepted the code, then stopped answering.", code)
+    }
     // Trying the same code again cannot work once the versions have been compared.
     for code in ["viewer_version_lower", "remote_version_lower", "version_mismatch"] {
       XCTAssertEqual(

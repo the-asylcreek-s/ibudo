@@ -137,7 +137,12 @@ struct RemoteServerExplanation: Error {
         "That Mac is already in the server list, over SSH.",
         "Remove it from the list, then link it again with a new code."
       )
-    case ("network_unreachable", .addByCode) where phase == .checkVersion:
+    case (_, .addByCode)
+    where phase == .checkVersion
+      && [
+        "network_unreachable", "network_refused", "network_silent", "name_not_found", "not_ibudo",
+      ]
+      .contains(code):
       (
         "The other Mac accepted the code, then stopped answering.",
         "Link it again with a new code."
@@ -149,6 +154,46 @@ struct RemoteServerExplanation: Error {
           : "The other Mac did not answer over the network.",
         "Check that both Macs are on the same network or VPN, "
           + "and that it allows connections over the network."
+      )
+    case ("network_refused", .addByCode):
+      (
+        "Nothing accepts connections at that address.",
+        "Open ibùdó on the other Mac and turn on Allow connections over the network."
+      )
+    case ("network_refused", _):
+      (
+        "The connection was refused.",
+        "Open ibùdó on the other Mac and check that it allows connections over the network. "
+          + "Away from home, check the VPN on both Macs."
+      )
+    case ("network_silent", _):
+      (
+        context == .addByCode
+          ? "That address accepted the connection, then did not answer."
+          : "The other Mac accepted the connection, then did not answer.",
+        "A firewall on the other Mac, such as Little Snitch, "
+          + "may be waiting for you to answer its prompt."
+      )
+    case ("name_not_found", .addByCode):
+      (
+        "No Mac with that name was found.",
+        "Check the name, or use the address the other Mac shows."
+      )
+    case ("name_not_found", _):
+      (
+        "The other Mac's name was not found.",
+        "Check that it is awake and on the same network or VPN."
+      )
+    case ("not_ibudo", .addByCode):
+      (
+        "Something other than ibùdó answered at that address.",
+        "Check the address the other Mac shows."
+      )
+    case ("not_ibudo", _):
+      (
+        "Something other than ibùdó answered.",
+        "Another program may be using port 2704 on the other Mac. Its Servers page says so. "
+          + "Away from home, check the VPN on both Macs."
       )
     case ("wrong_code", _):
       ("That code is not right.", "Check the code on the other Mac.")

@@ -88,7 +88,8 @@ import Testing
   @Test func theCallsAndCodesOfNetworkConnectionsAreRecordedByName() {
     for code in [
       "network_unreachable", "wrong_code", "code_expired", "not_paired", "public_address",
-      "saved_over_ssh", "name_too_long",
+      "saved_over_ssh", "name_too_long", "network_refused", "network_silent", "name_not_found",
+      "not_ibudo",
     ] {
       for method in ["network.startPairing", "network.removeDevice"] {
         let failure = ServerServiceFailure(
