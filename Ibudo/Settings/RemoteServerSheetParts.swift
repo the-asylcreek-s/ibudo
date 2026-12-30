@@ -62,12 +62,11 @@ struct SSHProfileTarget: View {
 struct RemoteServerSteps: View {
   let phases: [RemoteServerPhase]
   let failed: RemoteServerPhase?
-  /// Set while the attempt runs.
-  let progress: String?
+  let isRunning: Bool
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if let progress { ProgressView(progress).controlSize(.small) }
+      if isRunning { ProgressView("Adding server…").controlSize(.small) }
       ForEach(Array(phases.enumerated()), id: \.element) { index, phase in
         let failedIndex = failed.flatMap(phases.firstIndex(of:))
         if failedIndex == index {

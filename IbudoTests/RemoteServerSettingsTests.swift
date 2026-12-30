@@ -363,16 +363,11 @@ private actor ServersStub: ServerServiceTransport {
     var failures: [String: Failure] = [:]
   }
 
-  private var world: World
-  private var revision = 1
+  private let world: World
+  private let revision = 1
   private(set) var calls: [Call] = []
 
   init(_ world: World) { self.world = world }
-
-  func change(_ edit: @Sendable (inout World) -> Void) {
-    edit(&world)
-    revision += 1
-  }
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     let outer = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])

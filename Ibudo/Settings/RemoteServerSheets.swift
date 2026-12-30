@@ -73,7 +73,7 @@ struct AddRemoteServerSheet: View {
         RemoteServerSteps(
           phases: way == .code
             ? [.connect, .pair, .checkVersion] : [.connect, .findServer, .checkVersion],
-          failed: failure?.phase, progress: attempt == nil ? nil : "Adding server…")
+          failed: failure?.phase, isRunning: attempt != nil)
       }
       if let failure {
         if way == .profile, let profile = list.profile(selection) {

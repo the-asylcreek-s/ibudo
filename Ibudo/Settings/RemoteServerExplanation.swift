@@ -93,7 +93,8 @@ struct RemoteServerExplanation: Error {
       case "duplicate_server":
         (
           "The profile leads to this Mac, or to a Mac that is already in the server list.",
-          "Use the existing entry or choose the SSH profile for a different Mac."
+          "Use the existing entry, or remove it first and add the Mac again. "
+            + "If this is the wrong Mac, choose another SSH profile."
         )
       case "name_too_long":
         ("That name is too long.", "Choose a shorter one.")
@@ -120,7 +121,7 @@ struct RemoteServerExplanation: Error {
     case ("identity_mismatch", .addByCode):
       (
         "This Mac says it is one that is already in the server list, but its key is different.",
-        "If it is the same Mac, remove it from the list and add it again."
+        "If it is the same Mac, remove it from the list, then add it again with a new code."
       )
     case ("invalid_request", .addByCode):
       ("That address is not valid.", "Enter the address the other Mac shows, such as 10.0.10.10.")
