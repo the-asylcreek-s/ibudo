@@ -381,7 +381,8 @@ waits. Any request with an `Origin` header gets 403.
 
 `GET /v1/stream` upgrades to a WebSocket. It signs in with
 `Authorization: Bearer <device id>.<secret>`. A missing or wrong one gets 401
-with `{"code":"not_paired"}`, before the upgrade.
+with `{"code":"not_paired"}`, before the upgrade. A server that is just turning
+off answers 503 with `{"code":"network_off"}` instead, as 401 means removed.
 
 One WebSocket is one connection, carrying exactly what a Unix socket connection
 carries, in binary messages whose boundaries mean nothing. The exception is an
@@ -435,9 +436,9 @@ and when that address is loopback or no longer on any interface. Times are RFC
 
 `network.startPairing` fails with `network_off` while the setting is off, with
 the `error` above while the server is not listening, and with
-`network_unavailable` when it has no address to give. A broken access
-file fails all five with `network_unavailable`, as does a change that cannot be
-saved.
+`network_unavailable` when it has no address to give. A broken access file fails
+every `network.*` method with `network_unavailable`, as does a change that cannot
+be saved.
 
 The `network` change domain fires when anything in the `network.read` reply
 changes, with three exceptions: `addresses`, a `route` whose interface went away,

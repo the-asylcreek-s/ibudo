@@ -66,6 +66,35 @@ func TestDialSendsNothingToAnotherKey(t *testing.T) {
 	}
 }
 
+func TestDialToAServerThatIsTurningOff(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeAccess(t, dir, true)
+	server, _ := openTest(t, dir)
+	server.Start()
+	refusal := func() int {
+		// The listener is gone by now, so this stands for a request that had already come in.
+		request := httptest.NewRequest(http.MethodGet, "/v1/stream", nil)
+		request.Header = bearer(testDevice + "." + testSecret)
+		response := httptest.NewRecorder()
+		server.stream(response, request)
+		return response.Code
+	}
+	if err := server.SetEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if got := refusal(); got != http.StatusServiceUnavailable {
+		t.Fatal("turned off:", got)
+	}
+	if err := server.SetEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	server.Close()
+	if got := refusal(); got != http.StatusServiceUnavailable {
+		t.Fatal("closed:", got)
+	}
+}
+
 func TestDialGivesUpOnASilentServer(t *testing.T) {
 	t.Parallel()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -73,17 +102,18 @@ func TestDialGivesUpOnASilentServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { listener.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	closed := make(chan error, 1)
 	go func() {
 		conn, err := listener.Accept()
+		cancel()
 		if err == nil {
 			defer conn.Close()
 			_, err = io.Copy(io.Discard, conn)
 		}
 		closed <- err
 	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
 	if _, err := Dial(ctx, listener.Addr().String(), "key", testDevice, testSecret); !errors.Is(err, ErrUnreachable) {
 		t.Fatal(err)
 	}

@@ -377,8 +377,14 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	id, secret, _ := strings.Cut(token, ".")
 	s.mu.Lock()
+	off := s.closed || !s.access.Enabled
 	paired := bearer && s.pairedLocked(id, secret)
 	s.mu.Unlock()
+	// A device takes 401 to mean that it was removed, and stops trying.
+	if off {
+		refuse(w, http.StatusServiceUnavailable, "network_off")
+		return
+	}
 	if !paired {
 		refuse(w, http.StatusUnauthorized, "not_paired")
 		return
