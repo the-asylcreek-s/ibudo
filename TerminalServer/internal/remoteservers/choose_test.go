@@ -3,6 +3,7 @@ package remoteservers
 import (
 	"context"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -83,12 +84,28 @@ func (d *fakeDials) seen() []string {
 	return slices.Clone(d.dialed)
 }
 
+// fakeSentinel always answers.
+type fakeSentinel struct{ aborted chan struct{} }
+
+func (s fakeSentinel) Read([]byte) (int, error) {
+	<-s.aborted
+	return 0, io.EOF
+}
+func (s fakeSentinel) Ping(context.Context) error { return nil }
+func (s fakeSentinel) Abort() {
+	select {
+	case s.aborted <- struct{}{}:
+	default:
+	}
+}
+
 // fakeNetworkLink stands for a network link that works but carries no streams.
 func fakeNetworkLink(route, installation string, closed func()) *Link {
 	info := Probe{InstallationID: installation, Epoch: testRemoteEpoch}
+	rt := testRoute(func(context.Context) (channelConn, error) { return nil, errors.New("no streams") })
+	rt.sentinel = newSentinel(fakeSentinel{make(chan struct{}, 1)})
 	return &Link{
-		Info: info, Route: route,
-		rt:    testRoute(func(context.Context) (channelConn, error) { return nil, errors.New("no streams") }),
+		Info: info, Route: route, rt: rt,
 		probe: func(context.Context) (Probe, string) { return info, "" }, Close: closed,
 	}
 }
@@ -278,4 +295,51 @@ func TestRemoteServersStopInTheMiddleOfADial(t *testing.T) {
 			}
 		})
 	}
+}
+
+// As when an attempt began before the network was back: it could run for 25 seconds.
+func TestRemoteServersBeginAnAttemptAgainWhenKicked(t *testing.T) {
+	t.Parallel()
+	var back atomic.Bool
+	hanging := make(chan struct{}, 8)
+	dials := &fakeDials{}
+	dials.answer = func(ctx context.Context, host string) (*Link, Failure) {
+		if back.Load() {
+			return fakeNetworkLink("lan", testRemoteInstallation, func() {}), Failure{}
+		}
+		hanging <- struct{}{}
+		<-ctx.Done()
+		return nil, Failure{"network_unreachable", "connect"}
+	}
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, dials.configure,
+		// Nothing new is tried while these hang.
+		func(r *Registry) { r.timing.vpnAfter = time.Hour })
+	t.Cleanup(registry.Close)
+	<-hanging
+	<-hanging // both local addresses
+	back.Store(true)
+	registry.Kick()
+	waitForRow(t, registry, "connected", "")
+}
+
+// As with an interface that comes and goes, or while a VPN settles.
+func TestRemoteServersConnectWhileTheNetworkKeepsChanging(t *testing.T) {
+	t.Parallel()
+	dials := &fakeDials{}
+	dials.answer = func(ctx context.Context, host string) (*Link, Failure) {
+		select {
+		case <-time.After(100 * time.Millisecond):
+			return fakeNetworkLink("lan", testRemoteInstallation, func() {}), Failure{}
+		case <-ctx.Done():
+			return nil, Failure{"network_unreachable", "connect"}
+		}
+	}
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, dials.configure)
+	t.Cleanup(registry.Close)
+	kickUntil(t, registry, func() bool {
+		rows, _ := registry.List()
+		return rows[0].Status == "connected"
+	})
 }

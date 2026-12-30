@@ -113,6 +113,9 @@ func tunnelled(address string) bool {
 
 // noted keeps for the list whether the try of host worked. A cancelled one says nothing.
 func (r *Registry) noted(entry *remoteServerEntry, host string, try attempt) attempt {
+	r.mu.Lock()
+	number := entry.attempts
+	r.mu.Unlock()
 	return func(ctx context.Context) (*Link, Failure) {
 		link, failure := try(ctx)
 		if errors.Is(ctx.Err(), context.Canceled) {
@@ -122,7 +125,7 @@ func (r *Registry) noted(entry *remoteServerEntry, host string, try attempt) att
 		defer r.mu.Unlock()
 		before := len(entry.unreachable)
 		if link == nil {
-			entry.unreachable[host] = entry.attempts
+			entry.unreachable[host] = number
 		} else {
 			delete(entry.unreachable, host)
 			delete(entry.unreachable, link.reached)
@@ -158,7 +161,7 @@ func expect(installation string, try attempt) attempt {
 }
 
 // open connects the way the server was added, and names the reason if that does not work.
-func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row, remoteSocket string) (*Link, string) {
+func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, kick chan struct{}, row *Row, remoteSocket string) (*Link, string) {
 	if row.Network == nil {
 		profile, code := r.loadProfile(ctx, row.ProfileID)
 		row.setProfile(profile)
@@ -173,7 +176,7 @@ func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row,
 	if r.secret(row.InstallationID) == "" {
 		return nil, "not_paired"
 	}
-	link, failed := r.reach(ctx, entry, row.SavedServer)
+	link, failed := r.reach(ctx, entry, kick)
 	if link == nil {
 		return nil, reason(failed)
 	}
@@ -183,9 +186,70 @@ func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row,
 	return link, ""
 }
 
-// reach returns a checked link that is not served, or why each try failed. It tries every
-// address, the local network first, then VPN, then those being avoided.
-func (r *Registry) reach(ctx context.Context, entry *remoteServerEntry, saved SavedServer) (*Link, []string) {
+// reach returns a checked link that is not served, or why each try failed. A kick says that the
+// network has changed, so it tries again, beside what is under way: on a network that keeps
+// changing, starting over would never leave the time to connect.
+func (r *Registry) reach(ctx context.Context, entry *remoteServerEntry, kick chan struct{}) (*Link, []string) {
+	trying, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		link   *Link
+		failed []string
+	}
+	results := make(chan result)
+	running := 0
+	start := func() {
+		running++
+		go func() {
+			link, failed := r.reachOnce(trying, entry)
+			results <- result{link, failed}
+		}()
+	}
+	kicked := false
+	select {
+	case <-kick: // from before this, so no second try
+		kicked = true
+	default:
+	}
+	start()
+	var got result
+	for running > 0 && got.link == nil {
+		kicks := kick
+		if running == 3 {
+			kicks = nil // it waits, as each holds connections to the other Mac
+		}
+		select {
+		case <-kicks:
+			kicked = true
+			start()
+		case got = <-results:
+			running--
+		}
+	}
+	cancel()
+	for range running {
+		if lost := <-results; lost.link != nil {
+			lost.link.Close()
+		}
+	}
+	if kicked && (got.link != nil || errors.Is(ctx.Err(), context.Canceled)) {
+		// What was found or heard before the kick has to be checked again.
+		signal(kick)
+	}
+	return got.link, got.failed
+}
+
+// signal leaves one kick waiting.
+func signal(kick chan<- struct{}) {
+	select {
+	case kick <- struct{}{}:
+	default:
+	}
+}
+
+// reachOnce tries every address, the local network first, then VPN, then those being avoided.
+func (r *Registry) reachOnce(ctx context.Context, entry *remoteServerEntry) (*Link, []string) {
+	saved := r.saved(entry)
 	secret := r.secret(saved.InstallationID)
 	r.mu.Lock()
 	entry.attempts++

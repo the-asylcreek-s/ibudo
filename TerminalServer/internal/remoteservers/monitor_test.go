@@ -69,7 +69,7 @@ func twoWaysFrom(t *testing.T, begin func(near *testRelay)) (mac *testMac, near,
 	return mac, near, far, registry, routeIs
 }
 
-// The local network goes before the sentinel is open, so nothing answers for what is open on it.
+// The local network goes as soon as it has been taken.
 func TestRemoteServersLeaveAWayThatGoesAtOnce(t *testing.T) {
 	t.Parallel()
 	mac, _, _, registry, routeIs := twoWaysFrom(t, func(near *testRelay) { near.brief.Store(true) })
@@ -438,6 +438,63 @@ func TestRemoteServersCheckAnewAfterAKickOnALateCheck(t *testing.T) {
 	registry.Kick()
 	eventually(t, ended.Load)
 	waitForRow(t, registry, "connected", "")
+}
+
+// A slow VPN whose sentinel is still answering when the local network comes back.
+func TestRemoteServersKeepOpenStreamsWhenANearerAddressWins(t *testing.T) {
+	t.Parallel()
+	mac, near, far, registry, routeIs := twoWays(t)
+	eventually(t, routeIs("vpn"))
+	app, reader := openAttachStream(t, mac, waitForRow(t, registry, "connected", ""))
+	far.settle(t, 2*fewChannels+2, 2*manyChannels)
+	far.delay.Store(int64(60 * time.Millisecond))
+
+	accepted := near.accepted.Load()
+	registry.Kick()
+	// The kick looks for the local network once, and then the late check is raced.
+	eventually(t, func() bool { return near.accepted.Load() >= accepted+2 })
+	near.accept()
+	registry.Kick()
+	eventually(t, routeIs("lan"))
+	echo(t, app, reader, "still open")
+}
+
+// An interface that comes and goes must not keep a dead link connected.
+func TestRemoteServersDoNotBeginAnUnansweredCheckAgain(t *testing.T) {
+	t.Parallel()
+	var connected atomic.Bool
+	var probes atomic.Int32
+	release := make(chan struct{})
+	dials := &fakeDials{}
+	dials.answer = func(ctx context.Context, host string) (*Link, Failure) {
+		if host != "10.0.0.1" || connected.Load() {
+			return refuse(ctx, host)
+		}
+		link := fakeNetworkLink("lan", testRemoteInstallation, func() {})
+		link.probe = func(ctx context.Context) (Probe, string) {
+			probes.Add(1)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return Probe{}, "connection_lost"
+		}
+		return link, Failure{}
+	}
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, dials.configure, func(r *Registry) { r.timing.slowLAN = time.Millisecond })
+	t.Cleanup(registry.Close)
+	waitForRow(t, registry, "connected", "")
+	connected.Store(true)
+
+	// Every kick on the late check dials again.
+	dialed := len(dials.seen())
+	kickUntil(t, registry, func() bool { return len(dials.seen()) > dialed+20 })
+	if probes.Load() != 1 {
+		t.Fatalf("%d checks", probes.Load())
+	}
+	close(release)
+	waitForRow(t, registry, "offline", "connection_lost")
 }
 
 func TestRemoteServersCloseWhatARaceFindsTooLate(t *testing.T) {

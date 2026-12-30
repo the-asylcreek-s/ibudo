@@ -191,7 +191,7 @@ type route struct {
 	suspect  chan struct{}
 	quiet    time.Duration
 	slow     time.Duration
-	sentinel atomic.Pointer[sentinel]
+	sentinel *sentinel
 	answered atomic.Bool
 
 	// The front sets the rest when it takes the route on.
@@ -221,55 +221,48 @@ func (rt *route) cut() {
 	rt.cancel()
 }
 
-// sentinel is a connection that carries nothing and stands for every connection of its age.
+// sentinel is a connection that carries nothing. It is opened before every other connection of its
+// route and never again, so it stands for all of them: that they died is what a check has to see.
 type sentinel struct {
-	linkConn
+	conn  sentinelConn
 	ended context.Context // done once nothing more is read, so that no answer can come
+	end   context.CancelFunc
 }
 
-// keepSentinel opens the sentinel and reads it, which is what hears its answers. It is never
-// opened again: that the connections of its age died is what a check has to see.
-func (rt *route) keepSentinel() {
-	for rt.ctx.Err() == nil {
-		conn, err := rt.dial(rt.ctx)
-		if err != nil {
-			select {
-			case <-rt.ctx.Done():
-			case <-time.After(channelRetryDelay):
-			}
-			continue
-		}
-		ended, end := context.WithCancel(context.Background())
-		opened := &sentinel{conn.(linkConn), ended}
-		rt.sentinel.Store(opened)
-		stop := context.AfterFunc(rt.ctx, opened.Abort)
-		defer stop()
-		_, _ = io.Copy(io.Discard, opened)
-		end()
-		opened.Abort()
-		if rt.ctx.Err() == nil {
-			rt.doubt()
-		}
-		return
+type sentinelConn interface {
+	io.Reader
+	Ping(context.Context) error
+	Abort()
+}
+
+func newSentinel(conn sentinelConn) *sentinel {
+	ended, end := context.WithCancel(context.Background())
+	return &sentinel{conn, ended, end}
+}
+
+// heed reads the sentinel, which is what hears its answers.
+func (rt *route) heed() {
+	stop := context.AfterFunc(rt.ctx, rt.sentinel.conn.Abort)
+	defer stop()
+	_, _ = io.Copy(io.Discard, rt.sentinel.conn)
+	rt.sentinel.end()
+	rt.sentinel.conn.Abort()
+	if rt.ctx.Err() == nil {
+		rt.doubt()
 	}
 }
 
-// ping asks the sentinel for a sign of life, and says how that failed. Without a sentinel yet
-// there is nothing to ask, which fails no check but is no answer either.
+// ping asks the sentinel for a sign of life, and says how that failed.
 func (rt *route) ping(ctx context.Context) string {
-	open := rt.sentinel.Load()
-	if open == nil {
-		return ""
-	}
 	// The library keeps a ping waiting after its connection has ended.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	defer context.AfterFunc(open.ended, cancel)()
-	switch err := open.Ping(ctx); {
+	defer context.AfterFunc(rt.sentinel.ended, cancel)()
+	switch err := rt.sentinel.conn.Ping(ctx); {
 	case err == nil:
 		rt.answered.Store(true)
 		return ""
-	case ctx.Err() != nil && open.ended.Err() == nil:
+	case ctx.Err() != nil && rt.sentinel.ended.Err() == nil:
 		return remoteProbeTimedOut
 	}
 	return remoteProbeUnavailable
@@ -277,15 +270,18 @@ func (rt *route) ping(ctx context.Context) string {
 
 // ask cuts a replaced route that no longer answers, as the checks of the link do not cover it.
 func (rt *route) ask() {
+	rt.answered.Store(false)
 	before := rt.typing.received.Load()
 	ctx, cancel := context.WithTimeout(rt.ctx, rt.slow)
 	defer cancel()
-	if rt.ping(ctx) != "" {
-		// A sentinel that has ended says so at once, while its route may still be delivering.
-		<-ctx.Done()
-		if rt.typing.received.Load() == before {
-			rt.cut()
-		}
+	rt.ping(ctx)
+	if rt.answered.Load() {
+		return
+	}
+	// A sentinel that has ended says so at once, while its route may still be delivering.
+	<-ctx.Done()
+	if !rt.answered.Load() && rt.typing.received.Load() == before {
+		rt.cut()
 	}
 }
 
@@ -329,8 +325,8 @@ func (rt *route) start(parent context.Context) {
 		few, many = fewChannels, manyChannels
 	}
 	rt.typing = newChannelPool(rt.ctx, rt.stock, &rt.workers, rt.dial, few, many)
-	if rt.suspect != nil {
-		rt.workers.Go(rt.keepSentinel)
+	if rt.sentinel != nil {
+		rt.workers.Go(rt.heed)
 	}
 	if rt.beside != nil {
 		rt.workers.Go(func() { rt.beside(rt) })

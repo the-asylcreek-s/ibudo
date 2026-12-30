@@ -55,6 +55,10 @@ func (r *Registry) dialDirect(ctx context.Context, id, secret, key string, port 
 	}
 	var reached *net.TCPAddr
 	var dialErr error // of the last dial of a health check
+	var watch linkConn
+	watching := make(chan error, 1)
+	watchCtx, stopWatching := context.WithCancel(ctx) // that of the check ends with it
+	defer stopWatching()
 	check := func(ctx context.Context) (channelConn, error) {
 		conn, err := dial(ctx)
 		dialErr = err
@@ -66,6 +70,12 @@ func (r *Registry) dialDirect(ctx context.Context, id, secret, key string, port 
 			// resolve a name each time. Nothing else dials yet.
 			reached = conn.RemoteAddr().(*net.TCPAddr)
 			target, limit = reached.String(), max(first, remoteProbeDeadline)
+			// The sentinel is opened beside the rest of the check, which mostly takes longer.
+			go func() {
+				var err error
+				watch, err = dial(watchCtx)
+				watching <- err
+			}()
 		}
 		conn.cut = true
 		return conn, nil
@@ -85,10 +95,14 @@ func (r *Registry) dialDirect(ctx context.Context, id, secret, key string, port 
 		}
 		return nil, Failure{code, phase}
 	}
+	if err := <-watching; err != nil {
+		end()
+		return nil, Failure{err.Error(), "checkVersion"}
+	}
 
 	// No process ends when a network link is lost. A stream that cannot be opened is a sign, and
 	// so is input that gets no answer.
-	rt := &route{end: end, suspect: make(chan struct{}, 1), quiet: r.timing.quiet}
+	rt := &route{end: end, suspect: make(chan struct{}, 1), quiet: r.timing.quiet, sentinel: newSentinel(watch)}
 	var down atomic.Bool
 	rt.dial = func(ctx context.Context) (channelConn, error) {
 		conn, err := dial(ctx)

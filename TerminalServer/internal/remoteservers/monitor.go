@@ -9,7 +9,7 @@ import (
 // monitor checks a connected link until it fails. A network link moves to another route when its
 // own stops answering, and from a VPN to the local network when that passes.
 // It returns why, or "" when it is stopped or asked to reconnect.
-func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *Row, retry, kick <-chan struct{}, link *Link) string {
+func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *Row, retry <-chan struct{}, kick chan struct{}, link *Link) string {
 	checks := time.NewTicker(remoteProbePeriod)
 	defer checks.Stop()
 	looks := time.NewTicker(r.timing.look)
@@ -19,6 +19,7 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 	var stopProbe, stopLook, stopRace context.CancelFunc
 	again := false // a kick arrived during a look
 	// About the last check of a network link.
+	var asked time.Time       // when it began
 	var slow <-chan time.Time // when to race it, until that has begun
 	failed := ""              // how it ended, while a race decides
 	late := false             // it has been raced
@@ -51,7 +52,7 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 		}
 		failed, late = "", false
 		if link.Route != "" {
-			slow = time.After(r.timing.slow(link.Route))
+			asked, slow = time.Now(), time.After(r.timing.slow(link.Route))
 			link.rt.answered.Store(false)
 			link.front.askReplaced()
 		}
@@ -75,10 +76,11 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 		if link.Route == "vpn" {
 			limit = vpnLimit
 		}
-		raceCtx, cancel := context.WithTimeout(ctx, limit)
+		// From the check, so that kicks do not prolong it.
+		raceCtx, cancel := context.WithDeadline(ctx, asked.Add(r.timing.slow(link.Route)+limit))
 		stopRace = cancel
 		go func() {
-			found, _ := r.reach(raceCtx, entry, r.saved(entry))
+			found, _ := r.reach(raceCtx, entry, kick)
 			raced <- found
 		}()
 	}
@@ -107,10 +109,14 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 		r.publish(ctx, entry, *row)
 	}
 	for {
-		// A check in flight answers for the link, so a new reason to check waits for it.
-		suspect := link.Suspect
+		// A check in flight answers for the link, so a new reason to check waits for it. A race
+		// takes the kicks itself.
+		suspect, kicks := link.Suspect, kick
 		if stopProbe != nil || stopRace != nil {
 			suspect = nil
+			if !late || stopRace != nil {
+				kicks = nil
+			}
 		}
 		code := ""
 		select {
@@ -124,17 +130,14 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 			startProbe()
 		case <-suspect:
 			startProbe()
-		case <-kick:
-			raceNow := late && (stopProbe != nil || stopRace != nil)
-			if raceNow {
-				// The network may have just come back, and the sentinel answered before it went.
-				cancelProbe()
-				drain(&stopRace, raced)
+		case <-kicks:
+			if stopProbe != nil {
+				// The network may have just come back.
+				signal(kick)
+				startRace()
+				break
 			}
 			startProbe()
-			if raceNow {
-				startRace()
-			}
 			// The network may have changed since a look in flight began.
 			again = stopLook != nil
 			startLook()
@@ -157,26 +160,34 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 		case found := <-raced:
 			stopRace()
 			stopRace = nil
-			switch {
-			case found == nil:
+			if found == nil {
 				code = failed // "" while the check still runs
-			case found.Info.Epoch != link.Info.Epoch:
+				break
+			}
+			if found.Info.Epoch != link.Info.Epoch {
 				found.Close()
 				code = "connection_lost"
-			case link.rt.answered.Load() && found.reached == link.reached:
+				break
+			}
+			answered, moves := link.rt.answered.Load(), found.reached != link.reached
+			if answered && !moves {
 				// Only the new connection of the check was bad.
 				found.Close()
 				cancelProbe()
-			case link.rt.answered.Load():
-				take(found) // the open streams still work where they are
-			default:
-				// An address the race has just reached is not to blame.
-				if time.Since(since) < r.timing.proven && found.reached != link.reached {
-					r.avoid(entry, link)
-				}
-				old := link.rt
-				take(found) // new streams move first
+				break
+			}
+			// At the same address the ping left first and needs fewer round trips. Another
+			// address can just be nearer, so there the sentinel gets its time to answer.
+			dead := !answered && (!moves || time.Since(asked) >= r.timing.slow(link.Route))
+			if !answered && (dead || failed != "") && moves && time.Since(since) < r.timing.proven {
+				r.avoid(entry, link)
+			}
+			old := link.rt
+			take(found) // new streams move first
+			if dead {
 				old.cut()
+			} else {
+				link.front.askReplaced()
 			}
 		case found := <-looked:
 			stopLook()

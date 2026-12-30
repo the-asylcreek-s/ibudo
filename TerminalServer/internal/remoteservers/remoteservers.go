@@ -405,10 +405,7 @@ func (r *Registry) Kick() string {
 		if entry.stop == nil {
 			continue
 		}
-		select {
-		case entry.kick <- struct{}{}:
-		default:
-		}
+		signal(entry.kick)
 	}
 	return ""
 }
@@ -598,7 +595,7 @@ func (r *Registry) giveUp(ctx context.Context, entry *remoteServerEntry, code st
 	r.record(event)
 }
 
-func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retry, kick <-chan struct{}, row Row, link *Link) {
+func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retry <-chan struct{}, kick chan struct{}, row Row, link *Link) {
 	backoff := r.timing.firstRetry
 	var failing time.Duration
 	var remoteSocket, epoch string
@@ -615,7 +612,7 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			attempt, cancel := context.WithTimeout(ctx, remoteAddTimeout)
 			// The saved row can change while this runs, so it is read again when it matters.
 			row.SavedServer = r.saved(entry)
-			link, code = r.open(attempt, entry, &row, remoteSocket)
+			link, code = r.open(attempt, entry, kick, &row, remoteSocket)
 			cancel()
 			if link == nil {
 				if code == "identity_mismatch" {
