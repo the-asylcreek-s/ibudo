@@ -198,20 +198,22 @@ func TestViewerThatIsBehindGetsTheScreenInsteadOfOldOutput(t *testing.T) {
 		age           time.Duration
 		history, room int
 		last          string
+		asked         bool
 		want          []string
 	}{
-		{"behind", 2 * maxOutputDelay, 0, 100, "status", []string{"context", "status", "snapshot"}},
-		{"behind with a full queue", 2 * maxOutputDelay, 0, 40, "status", []string{"context", "snapshot", "status"}},
-		{"in time", 0, 0, 100, "status", []string{"output", "context", "output", "status"}},
-		{"behind by less than the history", 2 * maxOutputDelay, 1000, 100, "status", []string{"output", "context", "output", "status"}},
-		{"behind when the program ends", 2 * maxOutputDelay, 0, 100, "exited", []string{"output", "context", "output", "exited"}},
+		{"behind", 2 * maxOutputDelay, 0, 100, "status", true, []string{"context", "status", "snapshot"}},
+		{"behind with a full queue", 2 * maxOutputDelay, 0, 40, "status", true, []string{"context", "snapshot", "status"}},
+		{"in time", 0, 0, 100, "status", true, []string{"output", "context", "output", "status"}},
+		{"behind by less than the history", 2 * maxOutputDelay, 1000, 100, "status", true, []string{"output", "context", "output", "status"}},
+		{"behind when the program ends", 2 * maxOutputDelay, 0, 100, "exited", true, []string{"output", "context", "output", "exited"}},
+		{"behind without having asked", 2 * maxOutputDelay, 0, 100, "status", false, []string{"output", "context", "output", "status"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			term := &terminal{id: "a", sequence: updates, cols: 100, rows: 30, emu: measurementEmulator(t, vt.DefaultScrollbackLimit)}
 			for i := range test.history {
 				term.emu.Write(fmt.Appendf(nil, "line %d\r\n", i))
 			}
-			v := &viewer{out: make(chan *event, test.room), term: term}
+			v := &viewer{out: make(chan *event, test.room), term: term, catchesUp: test.asked}
 			for i := 1; i <= updates; i++ {
 				data := fmt.Appendf(nil, "\rstep %d", i)
 				term.emu.Write(data)
@@ -238,6 +240,27 @@ func TestViewerThatIsBehindGetsTheScreenInsteadOfOldOutput(t *testing.T) {
 				t.Fatalf("got %v with %d bytes left, want %v", got, v.waiting, test.want)
 			}
 		})
+	}
+}
+
+func TestAttachAsksToCatchUp(t *testing.T) {
+	t.Parallel()
+	s := testServer(t)
+	env := map[string]string{"HOME": s.dir, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color"}
+	for id, asked := range map[string]bool{"app": true, "script": false} {
+		c := connectTest(t, s)
+		c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: id, Cols: 80, Rows: 24, Environment: env, CatchUp: asked})
+		c.kind(t, "status")
+		s.mu.Lock()
+		term := s.terminals[id]
+		s.mu.Unlock()
+		term.mu.Lock()
+		for v := range term.viewers {
+			if v.catchesUp != asked {
+				t.Errorf("%s: catches up %v", id, v.catchesUp)
+			}
+		}
+		term.mu.Unlock()
 	}
 }
 

@@ -604,7 +604,10 @@ final class LocalServerTerminalSession {
         if recreate { request["recreate"] = true }
       }
       if let appearance = appearanceObject() { request["appearance"] = appearance }
-      if !serverConnection.isLocal { watchForwardedReplies(generation: expectedGeneration) }
+      if !serverConnection.isLocal {
+        request["catchUp"] = true
+        watchForwardedReplies(generation: expectedGeneration)
+      }
       client.send(request)
       statusTask?.cancel()
       statusTask = nil

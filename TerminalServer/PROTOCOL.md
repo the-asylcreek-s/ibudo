@@ -310,9 +310,10 @@ and preserves the order of other deferred events. If the deferred queue would
 exceed 128 events, the server closes that viewer's connection so the client can
 reattach and receive a snapshot.
 
-A viewer that is not the app on the same Mac catches up sooner: once queued
+A viewer that attached with `catchUp: true` catches up sooner: once queued
 output is more than a second old, and a snapshot is less to send than all of it,
-the snapshot replaces the output. Other queued events come before the snapshot,
+the snapshot replaces the output. The app sends the flag for terminals on another
+Mac. A client that needs all the output, such as a script, leaves it out. Other queued events come before the snapshot,
 in order. After a terminal has exited its queued output is sent as it is, so
 `exited` still comes last.
 

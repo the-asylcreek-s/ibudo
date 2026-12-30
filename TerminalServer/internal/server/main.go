@@ -81,6 +81,8 @@ type request struct {
 	CellHeight int `json:"cellHeight"`
 
 	InputID string `json:"inputID,omitempty"`
+	// CatchUp allows a snapshot in place of old output. A script that reads the output leaves it out.
+	CatchUp bool `json:"catchUp,omitempty"`
 }
 type event struct {
 	// MinimumProtocolVersion is the oldest terminal protocol the server still speaks.
@@ -145,12 +147,13 @@ type viewer struct {
 	// A lagging viewer skips queued output and later receives one canonical
 	// snapshot without blocking the PTY reader.
 	// Lock order: terminal.mu before viewer.mu.
-	mu       sync.Mutex
-	term     *terminal
-	stale    bool
-	overflow bool
-	deferred []event
-	waiting  int // bytes of output in out
+	mu        sync.Mutex
+	term      *terminal
+	catchesUp bool
+	stale     bool
+	overflow  bool
+	deferred  []event
+	waiting   int // bytes of output in out
 
 	// history is the size of the last snapshot. Only the writer uses it.
 	history int
@@ -245,13 +248,13 @@ func (v *viewer) resync() ([]event, error) {
 }
 
 // catchUp replaces e, pending and the queue by one snapshot, unless that is more to send than
-// the output it replaces. Nothing is lost, but the viewer's scroll position is, so the app on
-// this Mac, which is never behind for long, does not get it.
+// the output it replaces. It resets the viewer's scroll position, so the app asks for it only
+// from another Mac.
 func (v *viewer) catchUp(e event, pending *event) []event {
 	v.mu.Lock()
-	t, waiting := v.term, len(e.Data)+v.waiting
+	t, wanted, waiting := v.term, v.catchesUp, len(e.Data)+v.waiting
 	v.mu.Unlock()
-	if t == nil || waiting <= v.history || authenticateHostPeer(v.conn).directOwnerGUI {
+	if t == nil || !wanted || waiting <= v.history {
 		return nil
 	}
 	t.mu.Lock()
@@ -1312,7 +1315,7 @@ func (s *server) handle(conn net.Conn) {
 			}
 			v.send(snapshot)
 			v.mu.Lock()
-			v.term = t
+			v.term, v.catchesUp = t, r.CatchUp
 			v.mu.Unlock()
 			t.viewers[v] = true
 			v.send(t.status(v))
