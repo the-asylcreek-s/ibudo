@@ -256,6 +256,7 @@ final class NetworkAccessTests: SettingsViewTestCase {
     let sheet = host(PairDeviceSheet(runtime: runtime), width: 440)
     try await waitFor { texts(sheet).contains("This code has expired.") }
     XCTAssertNil(element(sheet, "servers.pair.code"))
+    try await waitFor { runtime.state?.pairing != nil }
 
     // The server drops an expired code too; that is not the same as a code used up.
     await stub.change { $0.pairingExpiresAt = nil }
@@ -293,7 +294,7 @@ final class NetworkAccessTests: SettingsViewTestCase {
     let stub = NetworkStub(.sharing)
     let runtime = try await runtime(stub)
     runtime.openPairing()
-    try await waitFor { code(of: runtime) != nil }
+    try await waitFor { code(of: runtime) != nil && runtime.state?.pairing != nil }
 
     await stub.change { $0.devices = [.init(id: "2", name: "book")] }
     try await waitFor { runtime.state?.devices.count == 1 }

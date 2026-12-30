@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"ibudo-terminal-server/internal/sshprofile"
 )
@@ -160,7 +161,7 @@ func TestRemoteServersRemoveProfileOverTheNetwork(t *testing.T) {
 	saved, secret := mac.pair(t)
 	saved.ProfileID = testRemoteProfileID
 	dir := savedDirect(t, saved, secret)
-	registry := profileRegistry(t, dir, nil)
+	registry := profileRegistry(t, dir, (&sshLinks{}).connect, func(r *Registry) { r.timing.sshAfter = time.Hour })
 	before := waitForRow(t, registry, "connected", "")
 	app, reader := openRemoteStream(t, before)
 	expectLine(t, reader, "remote\n")
