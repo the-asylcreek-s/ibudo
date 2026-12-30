@@ -2,6 +2,7 @@ package remoteservers
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -11,7 +12,6 @@ import (
 
 	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
-	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func failing(code string) attempt {
@@ -83,11 +83,12 @@ func (d *fakeDials) seen() []string {
 	return slices.Clone(d.dialed)
 }
 
-// fakeNetworkLink stands for a network link that works and is never served.
+// fakeNetworkLink stands for a network link that works but carries no streams.
 func fakeNetworkLink(route, installation string, closed func()) *Link {
 	info := Probe{InstallationID: installation, Epoch: testRemoteEpoch}
 	return &Link{
-		Info: info, SocketPath: "/tmp/fake", Route: route,
+		Info: info, Route: route,
+		rt:    testRoute(func(context.Context) (channelConn, error) { return nil, errors.New("no streams") }),
 		probe: func(context.Context) (Probe, string) { return info, "" }, Close: closed,
 	}
 }
@@ -97,40 +98,33 @@ func refuse(context.Context, string) (*Link, Failure) {
 }
 
 // savedRoutes writes a row with every kind of address, and a secret.
-func savedRoutes(t *testing.T, profile bool) string {
+func savedRoutes(t *testing.T) string {
 	t.Helper()
 	network := testSavedNetwork()
 	network.Typed = "100.64.0.9"
 	network.Addresses = []hostapi.NetworkAddress{address("10.0.0.1", "lan"), address("100.64.0.1", "vpn"), address("mini.local", "lan")}
-	row := SavedServer{ID: "1E21EFD0-BB80-49F4-998A-C24B4CCE2179", DisplayName: "Mini", InstallationID: testRemoteInstallation, Network: network}
-	if profile {
-		row.ProfileID = testRemoteProfileID
-	}
-	return savedDirect(t, row, "secret")
+	return savedDirect(t, SavedServer{
+		ID: "1E21EFD0-BB80-49F4-998A-C24B4CCE2179", DisplayName: "Mini", InstallationID: testRemoteInstallation, Network: network,
+	}, "secret")
 }
 
-func TestRemoteServersTryTheLocalNetworkThenVPNThenSSH(t *testing.T) {
+func TestRemoteServersTryTheLocalNetworkThenVPN(t *testing.T) {
 	t.Parallel()
 	dials := &fakeDials{answer: refuse}
-	registry := newRegistry(savedRoutes(t, true), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile,
-		func(context.Context, sshprofile.Profile, string) (*Link, Failure) {
-			dials.record("ssh")
-			return fakeSSHLink(testRemoteInstallation, func() {}), Failure{}
-		}, func() bool { return true }, dials.configure,
-		// Each stage can then only start because the one before has failed.
-		func(r *Registry) { r.timing.vpnAfter, r.timing.sshAfter = time.Hour, time.Hour })
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, dials.configure,
+		// VPN can then only start because the local network has failed.
+		func(r *Registry) { r.timing.vpnAfter = time.Hour })
 	t.Cleanup(registry.Close)
 
-	if row := waitForRow(t, registry, "connected", ""); row.Route != "ssh" {
-		t.Fatalf("row: %+v", row)
-	}
+	waitForRow(t, registry, "offline", "network_unreachable")
 	got := dials.seen()
-	if len(got) != 5 {
+	if len(got) != 4 {
 		t.Fatalf("dialled %q", got)
 	}
 	slices.Sort(got[:2])
-	slices.Sort(got[2:4])
-	if want := []string{"10.0.0.1", "mini.local", "100.64.0.1", "100.64.0.9", "ssh"}; !slices.Equal(got, want) {
+	slices.Sort(got[2:])
+	if want := []string{"10.0.0.1", "mini.local", "100.64.0.1", "100.64.0.9"}; !slices.Equal(got, want) {
 		t.Fatalf("dialled %q, want %q", got, want)
 	}
 }
@@ -151,7 +145,7 @@ func TestRemoteServersTakeTheFirstAddressThatReachesThisMac(t *testing.T) {
 		<-ctx.Done()
 		return refuse(ctx, host)
 	}
-	registry := newRegistry(savedRoutes(t, false), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
 		func() bool { return true }, dials.configure, func(r *Registry) { r.timing.vpnAfter = time.Millisecond })
 	t.Cleanup(registry.Close)
 
@@ -166,34 +160,30 @@ func TestReasonNamesWhatTheUserCanActOn(t *testing.T) {
 	t.Parallel()
 	for _, fixture := range []struct {
 		codes []string
-		ssh   string
 		want  string
 	}{
-		{[]string{"network_unreachable", "host_key", "not_paired"}, "host_key", "not_paired"},
-		{[]string{"identity_mismatch", remoteViewerVersionLower}, "", remoteViewerVersionLower},
-		{[]string{"key_login_required", "identity_mismatch"}, "key_login_required", "identity_mismatch"},
-		{[]string{"network_unreachable", "key_login_required"}, "key_login_required", "key_login_required"},
-		{[]string{"public_address"}, "", "network_unreachable"},
-		{nil, "", "network_unreachable"},
+		{[]string{"network_unreachable", remoteServerVersionLower, "not_paired"}, "not_paired"},
+		{[]string{"identity_mismatch", remoteViewerVersionLower}, remoteViewerVersionLower},
+		{[]string{"network_unreachable", "identity_mismatch"}, "identity_mismatch"},
+		{[]string{"public_address"}, "network_unreachable"},
+		{nil, "network_unreachable"},
 	} {
-		if got := reason(fixture.codes, fixture.ssh); got != fixture.want {
-			t.Errorf("reason(%q, %q) = %q, want %q", fixture.codes, fixture.ssh, got, fixture.want)
+		if got := reason(fixture.codes); got != fixture.want {
+			t.Errorf("reason(%q) = %q, want %q", fixture.codes, got, fixture.want)
 		}
 	}
 }
 
-func TestRemoteServersNeverTurnOffAMacWithANetworkRoute(t *testing.T) {
+func TestRemoteServersNeverTurnOffAMacAddedWithACode(t *testing.T) {
 	t.Parallel()
 	dials := &fakeDials{answer: refuse}
 	events := make(chan activity.Event, 1)
-	registry := newRegistry(savedRoutes(t, true), testViewer.ID, func() uint64 { return 0 },
-		func(event activity.Event) { events <- event }, testRemoteProfile,
-		func(context.Context, sshprofile.Profile, string) (*Link, Failure) {
-			return nil, Failure{"ssh_failed", "connect"}
-		}, func() bool { return true }, dials.configure, shortBudget(time.Nanosecond))
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 },
+		func(event activity.Event) { events <- event }, testRemoteProfile, nil,
+		func() bool { return true }, dials.configure, shortBudget(time.Nanosecond))
 	t.Cleanup(registry.Close)
 
-	// Four network addresses in each round.
+	// Four addresses in each round.
 	kickUntil(t, registry, func() bool { return len(dials.seen()) >= 12 })
 	select {
 	case event := <-events:
@@ -214,26 +204,21 @@ func TestRemoteServersStopInTheMiddleOfADial(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var cancelled atomic.Int32
-			hang := func(ctx context.Context) (*Link, Failure) {
+			dials := &fakeDials{answer: func(ctx context.Context, host string) (*Link, Failure) {
 				<-ctx.Done()
 				cancelled.Add(1)
-				return nil, Failure{"ssh_failed", "connect"}
-			}
-			dials := &fakeDials{answer: func(ctx context.Context, _ string) (*Link, Failure) { return hang(ctx) }}
-			registry := newRegistry(savedRoutes(t, true), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile,
-				func(ctx context.Context, _ sshprofile.Profile, _ string) (*Link, Failure) {
-					dials.record("ssh")
-					return hang(ctx)
-				}, func() bool { return true }, dials.configure,
-				func(r *Registry) { r.timing.vpnAfter, r.timing.sshAfter = time.Millisecond, time.Millisecond })
+				return refuse(ctx, host)
+			}}
+			registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+				func() bool { return true }, dials.configure, func(r *Registry) { r.timing.vpnAfter = time.Millisecond })
 			t.Cleanup(registry.Close)
-			eventually(t, func() bool { return len(dials.seen()) == 5 })
+			eventually(t, func() bool { return len(dials.seen()) == 4 })
 
 			if code := stop(registry, "1E21EFD0-BB80-49F4-998A-C24B4CCE2179"); code != "" {
 				t.Fatal(code)
 			}
-			if cancelled.Load() != 5 {
-				t.Fatalf("returned with %d of 5 tries ended", cancelled.Load())
+			if cancelled.Load() != 4 {
+				t.Fatalf("returned with %d of 4 tries ended", cancelled.Load())
 			}
 		})
 	}

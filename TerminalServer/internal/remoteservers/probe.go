@@ -15,7 +15,6 @@ import (
 	"unicode/utf8"
 
 	"ibudo-terminal-server/internal/hostapi"
-	"ibudo-terminal-server/internal/network"
 )
 
 const (
@@ -117,24 +116,6 @@ func probeRemoteServer(ctx context.Context, dial dialFunc) (Probe, string) {
 		Epoch:          response.Identity.Epoch,
 		Network:        info.Network,
 	}, ""
-}
-
-// requestProvision sends network.provision to the server that pinned describes. The reply is
-// empty when it fails.
-func requestProvision(ctx context.Context, dial dialFunc, pinned Probe, self network.Peer) network.Provisioned {
-	ctx, cancel := context.WithTimeout(ctx, remoteProbeDeadline)
-	defer cancel()
-	payload, _ := json.Marshal(self)
-	request := fmt.Sprintf(
-		`{"op":"service","service":{"version":%d,"id":"remote-provision","identity":{"serverID":%q,"epoch":%q},"method":"network.provision","payload":%s}}`+"\n",
-		hostapi.Version, pinned.InstallationID, pinned.Epoch, payload)
-	var reply struct {
-		Service struct{ Result network.Provisioned }
-	}
-	if remoteServerExchange(ctx, dial, request, &reply) != "" {
-		return network.Provisioned{}
-	}
-	return reply.Service.Result
 }
 
 func remoteServerExchange(ctx context.Context, dial dialFunc, request string, reply any) string {

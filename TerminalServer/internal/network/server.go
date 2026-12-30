@@ -35,9 +35,6 @@ const defaultRequestTimeout = 5 * time.Second
 // ErrUnavailable means that a change could not be saved.
 var ErrUnavailable = errors.New("network_unavailable")
 
-// ErrDeviceRemoved means that the owner removed the device, so only a code lets it back in.
-var ErrDeviceRemoved = errors.New("device_removed")
-
 // Status is the reply to network.read.
 type Status struct {
 	Enabled   bool                     `json:"enabled"`
@@ -179,8 +176,7 @@ func (s *Server) SetEnabled(enabled bool) error {
 	return nil
 }
 
-// RemoveDevice forgets a device and cuts its streams, and Provision refuses it from then on. An
-// unknown ID succeeds.
+// RemoveDevice forgets a device and cuts its streams. An unknown ID succeeds.
 func (s *Server) RemoveDevice(id string) error {
 	s.mu.Lock()
 	if s.closed {
@@ -194,7 +190,6 @@ func (s *Server) RemoveDevice(id string) error {
 	}
 	next := s.access
 	next.Devices = slices.Delete(slices.Clone(next.Devices), index, index+1)
-	next.Removed = append(slices.Clone(next.Removed), id)
 	if s.saveLocked(next) != nil {
 		s.mu.Unlock()
 		return ErrUnavailable
@@ -205,49 +200,6 @@ func (s *Server) RemoveDevice(id string) error {
 	abortAll(cut)
 	s.changed()
 	return nil
-}
-
-// Provisioned is the reply to network.provision.
-type Provisioned struct {
-	Secret    string                   `json:"secret"`
-	Key       string                   `json:"key"`
-	Port      int                      `json:"port"`
-	Addresses []hostapi.NetworkAddress `json:"addresses"`
-}
-
-// Provision adds device without a code, so the caller must know that whoever asks already has
-// the run of this account.
-func (s *Server) Provision(device Peer) (Provisioned, error) {
-	if !device.tidy() {
-		return Provisioned{}, ErrInvalidRequest
-	}
-	s.mu.Lock()
-	reply, replaced, err := s.provisionLocked(device)
-	s.mu.Unlock()
-	if err != nil {
-		return Provisioned{}, err
-	}
-	abortAll(replaced)
-	s.changed()
-	return reply, nil
-}
-
-func (s *Server) provisionLocked(device Peer) (Provisioned, map[*Conn]struct{}, error) {
-	if err := s.admittingLocked(); err != nil {
-		return Provisioned{}, nil, err
-	}
-	if device.ID == s.self.ID {
-		return Provisioned{}, nil, ErrDuplicateServer
-	}
-	if slices.Contains(s.access.Removed, device.ID) {
-		return Provisioned{}, nil, ErrDeviceRemoved
-	}
-	secret, replaced, err := s.addDeviceLocked(device)
-	if err != nil {
-		return Provisioned{}, nil, ErrUnavailable
-	}
-	port := s.listener.Addr().(*net.TCPAddr).Port
-	return Provisioned{secret, s.identity.fingerprint, port, listedAddresses(s.interfaces())}, replaced, nil
 }
 
 // Close stops listening and cancels the code. It leaves open streams to the caller, which closes

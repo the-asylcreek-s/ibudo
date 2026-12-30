@@ -10,9 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
-	"ibudo-terminal-server/internal/network"
 	"ibudo-terminal-server/internal/sshprofile"
 )
 
@@ -88,55 +86,45 @@ func TestRemoteServersAddByCode(t *testing.T) {
 	}
 }
 
-func TestRemoteServersAddByCodeKeepsOneRowPerMac(t *testing.T) {
+func TestRemoteServersAddByCodeAgainKeepsTheRow(t *testing.T) {
 	t.Parallel()
 	mac := newTestMac(t)
-	existing := SavedServer{
-		ID: "1E21EFD0-BB80-49F4-998A-C24B4CCE2179", ProfileID: testRemoteProfileID, DisplayName: "Studio",
-		InstallationID: testRemoteInstallation, Color: "#2288AA", Disabled: true,
-	}
+	existing, _ := mac.pair(t)
+	existing.DisplayName, existing.Color, existing.Disabled = "Studio", "#2288AA", true
 	other := SavedServer{
-		ID: "2E21EFD0-BB80-49F4-998A-C24B4CCE2179", ProfileID: "E644173E-436D-4202-AC5B-12314CBD29E4",
+		ID: "2E21EFD0-BB80-49F4-998A-C24B4CCE2179", ProfileID: testRemoteProfileID,
 		DisplayName: "Other", InstallationID: strings.Repeat("3", 32), Disabled: true,
 	}
 	dir := t.TempDir()
 	if err := Save(filepath.Join(dir, "remote-servers.json"), []SavedServer{existing, other}); err != nil {
 		t.Fatal(err)
 	}
-	var sshCalls atomic.Int32
-	registry := codeRegistry(t, dir, func(context.Context, sshprofile.Profile, string) (*Link, Failure) {
-		sshCalls.Add(1)
-		return nil, Failure{"ssh_failed", "connect"}
-	})
+	registry := codeRegistry(t, dir, nil)
 
 	row, failure := registry.AddByCode(t.Context(), mac.relay.address, mac.code(t), "Another name")
 	if failure.Code != "" || row.ID != existing.ID || row.DisplayName != "Studio" || row.Color != "#2288AA" ||
-		row.ProfileID != testRemoteProfileID || row.Disabled || row.Route != "lan" {
+		row.Disabled || row.Route != "lan" {
 		t.Fatalf("add: %+v, %+v", row, failure)
 	}
 	saved := savedIn(t, dir)
-	if len(saved) != 2 || saved[0].ID != existing.ID || saved[0].Network == nil || saved[0].Disabled || saved[1] != other {
+	if len(saved) != 2 || saved[0].ID != existing.ID || saved[0].Disabled || saved[1] != other {
 		t.Fatalf("saved: %+v", saved)
 	}
 	_, reader := openRemoteStream(t, waitForRow(t, registry, "connected", ""))
 	expectLine(t, reader, "remote\n")
-	if sshCalls.Load() != 0 {
-		t.Fatalf("SSH calls = %d", sshCalls.Load())
-	}
 }
 
 // A Mac that pairs says which installation it is, so another one may say the same.
 func TestRemoteServersAddByCodeCannotTakeOverAnotherMac(t *testing.T) {
 	t.Parallel()
-	mismatch := Failure{"identity_mismatch", "checkVersion"}
-	t.Run("saved with its key", func(t *testing.T) {
+	t.Run("added with a code", func(t *testing.T) {
 		t.Parallel()
 		mac, impostor := newTestMac(t), newTestMac(t)
 		saved, secret := mac.pair(t)
 		dir := savedDirect(t, saved, secret)
 		registry := codeRegistry(t, dir, nil)
 		waitForRow(t, registry, "connected", "")
-		if _, failure := registry.AddByCode(t.Context(), impostor.relay.address, impostor.code(t), ""); failure != mismatch {
+		if _, failure := registry.AddByCode(t.Context(), impostor.relay.address, impostor.code(t), ""); failure != (Failure{"identity_mismatch", "checkVersion"}) {
 			t.Fatalf("add: %+v", failure)
 		}
 		if rows := savedIn(t, dir); len(rows) != 1 || rows[0].Network.Key != saved.Network.Key ||
@@ -144,84 +132,21 @@ func TestRemoteServersAddByCodeCannotTakeOverAnotherMac(t *testing.T) {
 			t.Fatalf("saved: %+v", rows)
 		}
 	})
-	t.Run("connected over SSH", func(t *testing.T) {
-		t.Parallel()
-		mac, impostor := newTestMac(t), newTestMac(t)
-		door := newSSHDoor(mac)
-		door.fixture.provision = func(network.Peer) (network.Provisioned, error) {
-			return network.Provisioned{}, network.ErrUnavailable
-		}
-		dir, _ := savedTestRemote(t)
-		registry := door.registry(t, dir)
-		waitForRow(t, registry, "connected", "")
-		for _, allowed := range []bool{false, true} {
-			if allowed {
-				door.allowNetwork(t)
-			}
-			if _, failure := registry.AddByCode(t.Context(), impostor.relay.address, impostor.code(t), ""); failure != mismatch {
-				t.Fatalf("add, network allowed %t: %+v", allowed, failure)
-			}
-			onlySSH(t, registry, dir)
-		}
-		row, failure := registry.AddByCode(t.Context(), mac.relay.address, mac.code(t), "")
-		if rows := savedIn(t, dir); failure.Code != "" || row.Route != "lan" || len(rows) != 1 || rows[0].Network.Key != mac.key(t) {
-			t.Fatalf("add the Mac itself: %+v, %+v, saved %+v", row, failure, rows)
-		}
-	})
-	t.Run("connected over SSH only during the check", func(t *testing.T) {
+	t.Run("added over SSH", func(t *testing.T) {
 		t.Parallel()
 		impostor := newTestMac(t)
-		impostor.hold = make(chan struct{})
-		door := newSSHDoor(newTestMac(t))
-		dir, _ := savedTestRemote(t)
-		registry := codeRegistry(t, dir, func(ctx context.Context, _ sshprofile.Profile, _ string) (*Link, Failure) {
-			for impostor.serving.Load() == 0 && ctx.Err() == nil {
-				time.Sleep(2 * time.Millisecond)
-			}
-			return sshStandInTo(t, door.fixture), Failure{}
-		})
-		added := make(chan Failure, 1)
-		code := impostor.code(t)
-		go func() {
-			_, failure := registry.AddByCode(t.Context(), impostor.relay.address, code, "")
-			added <- failure
-		}()
-		waitForRow(t, registry, "connected", "")
-		close(impostor.hold)
-		if failure := <-added; failure != mismatch {
-			t.Fatalf("add: %+v", failure)
-		}
-		onlySSH(t, registry, dir)
-	})
-	t.Run("no answer over SSH", func(t *testing.T) {
-		t.Parallel()
-		impostor := newTestMac(t)
-		dir, _ := savedTestRemote(t)
+		dir, saved := savedTestRemote(t)
 		registry := codeRegistry(t, dir, func(context.Context, sshprofile.Profile, string) (*Link, Failure) {
-			link := fakeSSHLink(testRemoteInstallation, func() {})
-			link.SocketPath = filepath.Join(dir, "nothing-listens-here")
-			return link, Failure{}
+			return fakeSSHLink(testRemoteInstallation, func() {}), Failure{}
 		})
 		waitForRow(t, registry, "connected", "")
-		if _, failure := registry.AddByCode(t.Context(), impostor.relay.address, impostor.code(t), ""); failure != (Failure{"connection_lost", "checkVersion"}) {
+		if _, failure := registry.AddByCode(t.Context(), impostor.relay.address, impostor.code(t), ""); failure != (Failure{"saved_over_ssh", "checkVersion"}) {
 			t.Fatalf("add: %+v", failure)
 		}
-		onlySSH(t, registry, dir)
-	})
-	t.Run("a failed check", func(t *testing.T) {
-		t.Parallel()
-		impostor := newTestMac(t)
-		newer := versionedRemoteProbeFrames(remoteVersionFixtures[0].terminal, remoteVersionFixtures[0].host)
-		impostor.frames.Store(&newer)
-		dir, _ := savedTestRemote(t)
-		registry := codeRegistry(t, dir, func(context.Context, sshprofile.Profile, string) (*Link, Failure) {
-			return nil, Failure{"ssh_failed", "connect"}
-		})
-		if _, failure := registry.AddByCode(t.Context(), impostor.relay.address, impostor.code(t), ""); failure != (Failure{remoteViewerVersionLower, "checkVersion"}) {
-			t.Fatalf("add: %+v", failure)
-		}
-		if saved := savedIn(t, dir)[0]; saved.Network != nil || len(loadKeys(filepath.Join(dir, keysName))) != 0 {
-			t.Fatalf("saved: %+v", saved)
+		row := waitForRow(t, registry, "connected", "")
+		if rows := savedIn(t, dir); row.Route != "ssh" || len(rows) != 1 || rows[0].ProfileID != saved.ProfileID ||
+			rows[0].Network != nil || len(loadKeys(filepath.Join(dir, keysName))) != 0 {
+			t.Fatalf("row: %+v, saved: %+v", row, rows)
 		}
 	})
 }
@@ -336,39 +261,5 @@ func TestRemoteServersAddWithAProfileRefusesASavedMac(t *testing.T) {
 	}
 	if rows := savedIn(t, dir); len(rows) != 1 || rows[0].ProfileID != "" {
 		t.Fatalf("saved: %+v", rows)
-	}
-}
-
-func TestRemoteServersAProfileAddedWhileConnectingKeepsItsLabel(t *testing.T) {
-	t.Parallel()
-	registry := directRegistry(t, t.TempDir(), nil)
-	entry := &remoteServerEntry{row: Row{SavedServer: SavedServer{ProfileID: testRemoteProfileID, Color: "#2288AA"}}}
-	entry.row.setProfile(sshprofile.Profile{DisplayName: "Mini", Address: "mini.test"})
-	// The supervisor began before the profile was added.
-	registry.publish(t.Context(), entry, Row{Status: "connected"})
-	if entry.row.Status != "connected" || entry.row.ProfileLabel != "Mini" || entry.row.Target != "mini.test" {
-		t.Fatalf("row: %+v", entry.row)
-	}
-	// Then the profile was deleted.
-	registry.publish(t.Context(), entry, Row{SavedServer: entry.row.SavedServer, Status: "offline"})
-	if entry.row.ProfileLabel != "" || entry.row.Target != "" {
-		t.Fatalf("row: %+v", entry.row)
-	}
-}
-
-func TestRemoteServersAProfileGivesARemovedMacAWayIn(t *testing.T) {
-	t.Parallel()
-	mac := newTestMac(t)
-	saved, _ := mac.pair(t)
-	registry := directRegistry(t, savedDirect(t, saved, "an old secret"), func(context.Context, sshprofile.Profile, string) (*Link, Failure) {
-		return fakeSSHLink(testRemoteInstallation, func() {}), Failure{}
-	})
-	waitForRow(t, registry, "offline", "not_paired")
-
-	if failure := registry.SetProfile(t.Context(), saved.ID, testRemoteProfileID); failure.Code != "" {
-		t.Fatal(failure)
-	}
-	if row := waitForRow(t, registry, "connected", ""); row.Route != "ssh" {
-		t.Fatalf("row: %+v", row)
 	}
 }

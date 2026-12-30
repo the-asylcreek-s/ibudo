@@ -75,42 +75,34 @@ func TestRemoteServersListTheRoutes(t *testing.T) {
 	network := &SavedNetwork{Typed: "mini.lan", Addresses: []hostapi.NetworkAddress{
 		address("100.64.0.3", "vpn"), address("192.168.1.4", "lan"), address("mini.local", "lan"),
 	}}
-	both := SavedServer{ProfileID: testRemoteProfileID, Network: network}
-	failed := map[string]bool{"100.64.0.3": true, "ssh": true}
+	saved := SavedServer{Network: network}
+	failed := map[string]bool{"100.64.0.3": true}
 	for name, fixture := range map[string]struct {
 		row  Row
 		want []RouteState
 	}{
 		"in use, and what failed": {
-			Row{SavedServer: both, Status: "connected", Route: "lan", address: "192.168.1.4"},
-			[]RouteState{{"lan", "192.168.1.4", "in_use"}, {"vpn", "100.64.0.3", "unreachable"}, {"ssh", "", "unreachable"}},
-		},
-		"over SSH": {
-			Row{SavedServer: both, Status: "connected", Route: "ssh"},
-			[]RouteState{{"lan", "192.168.1.4", "ready"}, {"vpn", "100.64.0.3", "unreachable"}, {"ssh", "", "in_use"}},
+			Row{SavedServer: saved, Status: "connected", Route: "lan", address: "192.168.1.4"},
+			[]RouteState{{"lan", "192.168.1.4", "in_use"}, {"vpn", "100.64.0.3", "unreachable"}},
 		},
 		"a name that reached an unlisted address": {
-			Row{SavedServer: both, Status: "connected", Route: "lan", address: "10.0.0.9"},
-			[]RouteState{
-				{"lan", "192.168.1.4", "ready"}, {"lan", "10.0.0.9", "in_use"}, {"vpn", "100.64.0.3", "unreachable"},
-				{"ssh", "", "unreachable"},
-			},
+			Row{SavedServer: saved, Status: "connected", Route: "lan", address: "10.0.0.9"},
+			[]RouteState{{"lan", "192.168.1.4", "ready"}, {"lan", "10.0.0.9", "in_use"}, {"vpn", "100.64.0.3", "unreachable"}},
 		},
 		"offline": {
-			Row{SavedServer: both, Status: "offline", Route: "", address: "192.168.1.4"},
-			[]RouteState{{"lan", "192.168.1.4", "ready"}, {"vpn", "100.64.0.3", "unreachable"}, {"ssh", "", "unreachable"}},
+			Row{SavedServer: saved, Status: "offline", Route: "", address: "192.168.1.4"},
+			[]RouteState{{"lan", "192.168.1.4", "ready"}, {"vpn", "100.64.0.3", "unreachable"}},
 		},
 		"off": {
-			Row{SavedServer: both, Status: "off"},
-			[]RouteState{{"lan", "192.168.1.4", ""}, {"vpn", "100.64.0.3", ""}, {"ssh", "", ""}},
+			Row{SavedServer: saved, Status: "off"},
+			[]RouteState{{"lan", "192.168.1.4", ""}, {"vpn", "100.64.0.3", ""}},
 		},
 		"nothing reported yet": {
 			Row{SavedServer: SavedServer{Network: &SavedNetwork{Typed: "100.64.0.9"}}, Status: "connecting"},
 			[]RouteState{{"vpn", "100.64.0.9", "ready"}},
 		},
-		"SSH only": {
-			Row{SavedServer: SavedServer{ProfileID: testRemoteProfileID}, Status: "connecting"},
-			[]RouteState{{"ssh", "", "unreachable"}},
+		"over SSH": {
+			Row{SavedServer: SavedServer{ProfileID: testRemoteProfileID}, Status: "connected", Route: "ssh"}, nil,
 		},
 	} {
 		if got := routes(&remoteServerEntry{row: fixture.row, unreachable: failed}); !slices.Equal(got, fixture.want) {
@@ -131,12 +123,12 @@ func TestRemoteServersListWhatTheLastTriesFound(t *testing.T) {
 		link.host, link.reached = host, host
 		return link, Failure{}
 	}
-	registry := newRegistry(savedRoutes(t, true), testViewer.ID, func() uint64 { return uint64(changes.Add(1)) }, nil,
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return uint64(changes.Add(1)) }, nil,
 		testRemoteProfile, nil, func() bool { return true }, dials.configure,
-		func(r *Registry) { r.timing.vpnAfter, r.timing.sshAfter = 100*time.Millisecond, time.Hour })
+		func(r *Registry) { r.timing.vpnAfter = 100 * time.Millisecond })
 	t.Cleanup(registry.Close)
 
-	want := []RouteState{{"lan", "10.0.0.1", "unreachable"}, {"vpn", "100.64.0.1", "in_use"}, {"ssh", "", "ready"}}
+	want := []RouteState{{"lan", "10.0.0.1", "unreachable"}, {"vpn", "100.64.0.1", "in_use"}}
 	if row := waitForRow(t, registry, "connected", ""); !slices.Equal(row.Routes, want) {
 		t.Fatalf("routes: %+v, want %+v", row.Routes, want)
 	}
@@ -167,7 +159,12 @@ func TestRemoteServersSaveTheReportedAddresses(t *testing.T) {
 	})
 
 	// A later check finds an address that is gone, and another port.
-	_, other, err := net.SplitHostPort(startTestRelay(t, mac.relay.address).address)
+	status, err := mac.server.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := startTestRelay(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(status.Port)))
+	_, other, err := net.SplitHostPort(next.address)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,4 +177,13 @@ func TestRemoteServersSaveTheReportedAddresses(t *testing.T) {
 		now := savedNetwork()
 		return now.Port == uint16(moved) && len(now.Addresses) == 1 && now.Typed == "127.0.0.1"
 	})
+
+	// The next connection uses what was saved while this one was up.
+	row := waitForRow(t, registry, "connected", "")
+	mac.relay.refuse()
+	eventually(t, func() bool {
+		reachFor(t, row)
+		return next.accepted.Load() > 0
+	})
+	waitForRow(t, registry, "connected", "")
 }

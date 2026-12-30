@@ -128,11 +128,8 @@ func reachedKind(reported *hostapi.NetworkInfo, ip netip.Addr) string {
 	return network.AddressKind(ip)
 }
 
-// serve puts a network link behind a socket of its own. An SSH link has one already.
+// serve puts a network link behind a socket of its own.
 func (l *Link) serve() Failure {
-	if l.rt == nil {
-		return Failure{}
-	}
 	fail := func() Failure {
 		l.Close()
 		return Failure{"network_unreachable", "connect"}

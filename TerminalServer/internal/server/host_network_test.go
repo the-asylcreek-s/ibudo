@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/network"
 )
@@ -67,17 +66,12 @@ func networkAddress(t *testing.T, s *server) string {
 
 func networkDial(t *testing.T, address, device string) (*websocket.Conn, context.Context, error) {
 	t.Helper()
-	return networkDialToken(t, address, device+"."+networkSecret)
-}
-
-func networkDialToken(t *testing.T, address, token string) (*websocket.Conn, context.Context, error) {
-	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	transport := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
 	ws, _, err := websocket.Dial(ctx, "https://"+address+"/v1/stream", &websocket.DialOptions{
 		HTTPClient: &http.Client{Transport: transport},
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + token}},
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + device + "." + networkSecret}},
 	})
 	if err != nil {
 		return nil, ctx, err
@@ -140,10 +134,6 @@ func TestNetworkMethods(t *testing.T) {
 		if got := networkCall(s, false, method, `{}`); got.Error == nil || got.Error.Code != "local_owner_required" {
 			t.Fatal(method, got.Error)
 		}
-	}
-	// Only a real connection is marked as a Unix socket, so anything else is refused.
-	if got := networkCall(s, true, "network.provision", `{}`); got.Error == nil || got.Error.Code != "unix_socket_required" {
-		t.Fatal(got.Error)
 	}
 	for _, test := range [][2]string{
 		{"network.read", `null`}, {"network.read", `{"extra":1}`}, {"network.setEnabled", `{}`},
@@ -287,79 +277,6 @@ func TestNetworkPeerIsAGuest(t *testing.T) {
 	if got := call("server.info"); got.Error != nil || json.Unmarshal(got.Result, &info) != nil || info.DirectOwnerGUI || info.Hostname == "" {
 		t.Fatal(got.Error, info)
 	}
-}
-
-func TestNetworkProvisionNeedsAUnixSocket(t *testing.T) {
-	t.Parallel()
-	s := networkServer(t, true)
-	const studio = `{"id":"33333333333333333333333333333333","name":"studio","deviceKind":"desktop"}`
-	saved := func() string {
-		t.Helper()
-		data, err := os.ReadFile(filepath.Join(s.dir, "network-access.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(data)
-	}
-	before := saved()
-	got := serviceCall(t, s, networkConnect(t, s, networkLaptop), "network.provision", studio)
-	if got.Error == nil || got.Error.Code != "unix_socket_required" {
-		t.Fatal(got.Error)
-	}
-	// Seeing the device connect may have saved lastSeenAt, but nothing else.
-	if after := saved(); strings.Count(after, `"secretHash"`) != strings.Count(before, `"secretHash"`) || strings.Contains(after, "333333") {
-		t.Fatal(after)
-	}
-
-	socket := filepath.Join(serverProcessTestDir(t), "s")
-	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { listener.Close() })
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go s.handle(conn)
-		}
-	}()
-	call := func(method, payload string) hostapi.Response {
-		t.Helper()
-		conn, err := net.Dial("unix", socket)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { conn.Close() })
-		conn.SetDeadline(time.Now().Add(15 * time.Second))
-		return serviceCall(t, s, &wireClient{conn, json.NewEncoder(conn), json.NewDecoder(conn)}, method, payload)
-	}
-	var info hostapi.Info
-	if got := call("server.info", `{}`); got.Error != nil || json.Unmarshal(got.Result, &info) != nil || info.DirectOwnerGUI || !slices.Contains(info.Methods, "network.provision") {
-		t.Fatal(got.Error, info.DirectOwnerGUI, info.Methods)
-	}
-	if got := call("network.read", `{}`); got.Error == nil || got.Error.Code != "local_owner_required" {
-		t.Fatal(got.Error)
-	}
-	for _, payload := range []string{`null`, `{}`, `{"id":"33333333333333333333333333333333","name":"studio","extra":1}`} {
-		if got := call("network.provision", payload); got.Error == nil || got.Error.Code != "invalid_request" {
-			t.Fatal(payload, got.Error)
-		}
-	}
-
-	revision := s.host.currentRevision()
-	got = call("network.provision", studio)
-	var reply network.Provisioned
-	if got.Error != nil || got.Revision <= revision || json.Unmarshal(got.Result, &reply) != nil {
-		t.Fatal(got.Revision, got.Error)
-	}
-	ws, _, err := networkDialToken(t, networkAddress(t, s), "33333333333333333333333333333333."+reply.Secret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ws.CloseNow()
 }
 
 func TestNetworkAttachedTerminal(t *testing.T) {

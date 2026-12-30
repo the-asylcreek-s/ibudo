@@ -82,7 +82,15 @@ type pairing struct {
 // StartPairing makes a new code, which replaces any earlier one.
 func (s *Server) StartPairing() (code string, expiresAt time.Time, err error) {
 	s.mu.Lock()
-	if err = s.admittingLocked(); err != nil {
+	switch {
+	case s.closed:
+		err = ErrUnavailable
+	case !s.access.Enabled:
+		err = ErrOff
+	case s.listener == nil:
+		err = errors.New(s.problem)
+	}
+	if err != nil {
 		s.mu.Unlock()
 		return "", time.Time{}, err
 	}
@@ -100,19 +108,6 @@ func (s *Server) StartPairing() (code string, expiresAt time.Time, err error) {
 	s.mu.Unlock()
 	s.changed()
 	return p.code, p.expiresAt, nil
-}
-
-// admittingLocked says why no device can be added now.
-func (s *Server) admittingLocked() error {
-	switch {
-	case s.closed:
-		return ErrUnavailable
-	case !s.access.Enabled:
-		return ErrOff
-	case s.listener == nil:
-		return errors.New(s.problem)
-	}
-	return nil
 }
 
 // CancelPairing ends the active code, if there is one.
@@ -213,16 +208,14 @@ func (s *Server) redeemLocked(request pairRequest, exported []byte) (pairReply, 
 	return pairReply{s.self.ID, s.self.Name, s.self.DeviceKind, secret, proof(p.code, "server", exported, s.self.ID, secret)}, replaced, nil
 }
 
-// addDeviceLocked saves device with a new secret, in place of an entry with the same ID, and
-// forgets that it was removed. The caller aborts the returned streams of that entry after
-// unlocking.
+// addDeviceLocked saves device with a new secret, in place of an entry with the same ID. The
+// caller aborts the returned streams of that entry after unlocking.
 func (s *Server) addDeviceLocked(device Peer) (secret string, replaced map[*Conn]struct{}, err error) {
 	random := make([]byte, 32)
 	rand.Read(random)
 	secret = base64.RawURLEncoding.EncodeToString(random)
 	next := s.access
 	next.Devices = slices.DeleteFunc(slices.Clone(next.Devices), func(saved savedDevice) bool { return saved.ID == device.ID })
-	next.Removed = slices.DeleteFunc(slices.Clone(next.Removed), func(id string) bool { return id == device.ID })
 	next.Devices = append(next.Devices, savedDevice{
 		deviceRecord: deviceRecord{ID: device.ID, Name: device.Name, DeviceKind: device.DeviceKind, AddedAt: s.now().UTC().Truncate(time.Second)},
 		SecretHash:   secretHash(secret),

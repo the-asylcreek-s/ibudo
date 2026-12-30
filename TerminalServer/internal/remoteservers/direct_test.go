@@ -2,7 +2,6 @@ package remoteservers
 
 import (
 	"bufio"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -122,11 +121,7 @@ type testMac struct {
 	server  *network.Server
 	relay   *testRelay
 	frames  atomic.Pointer[remoteProbeFrames]
-	serving atomic.Int32  // streams it has not finished with
-	reply   string        // what an open stream is told first, "remote" if empty
-	hold    chan struct{} // if set, nothing is answered until it is closed
-	// provision answers network.provision, which only an SSH stand-in is asked.
-	provision func(network.Peer) (network.Provisioned, error)
+	serving atomic.Int32 // streams it has not finished with
 }
 
 func newTestMac(t *testing.T) *testMac {
@@ -151,9 +146,6 @@ func newTestMac(t *testing.T) *testMac {
 func (m *testMac) serve(conn net.Conn) {
 	m.serving.Add(1)
 	defer m.serving.Add(-1)
-	if m.hold != nil {
-		<-m.hold
-	}
 	reader := bufio.NewReader(conn)
 	line, err := reader.ReadString('\n')
 	if line == helloLine {
@@ -164,32 +156,11 @@ func (m *testMac) serve(conn net.Conn) {
 	case err != nil:
 	case strings.Contains(line, `"method":"server.info"`):
 		_, _ = io.WriteString(conn, m.frames.Load().info)
-	case strings.Contains(line, `"method":"network.provision"`):
-		m.answerProvision(conn, line)
 	default:
 		// Any other request stays open and is echoed until the other side ends it.
-		_, _ = io.WriteString(conn, cmp.Or(m.reply, "remote")+"\n")
+		_, _ = io.WriteString(conn, "remote\n")
 		_, _ = io.Copy(conn, reader)
 	}
-}
-
-// answerProvision refuses a request without this server run's identity, as a server does.
-func (m *testMac) answerProvision(conn net.Conn, line string) {
-	var request struct{ Service hostapi.Request }
-	var peer network.Peer
-	identity := hostapi.Identity{ServerID: testRemoteInstallation, Epoch: testRemoteEpoch}
-	response := hostapi.Response{Error: &hostapi.Error{Code: "stale_identity"}}
-	if json.Unmarshal([]byte(line), &request) == nil && request.Service.Identity != nil &&
-		*request.Service.Identity == identity && json.Unmarshal(request.Service.Payload, &peer) == nil {
-		reply, err := m.provision(peer)
-		if err != nil {
-			response.Error = &hostapi.Error{Code: err.Error()}
-		} else {
-			response.Error = nil
-			response.Result, _ = json.Marshal(reply)
-		}
-	}
-	_ = json.NewEncoder(conn).Encode(map[string]any{"type": "service", "service": response})
 }
 
 func (m *testMac) code(t *testing.T) string {
@@ -410,37 +381,6 @@ func TestRemoteServersNetworkLinkLeavesNothingBehind(t *testing.T) {
 	})
 	if _, err := os.Stat(filepath.Dir(row.Endpoint.SocketPath)); !os.IsNotExist(err) {
 		t.Fatalf("forward directory still exists: %v", err)
-	}
-}
-
-func TestRemoteServersTryTheNetworkBeforeSSH(t *testing.T) {
-	t.Parallel()
-	mac := newTestMac(t)
-	saved, secret := mac.pair(t)
-	saved.ProfileID = testRemoteProfileID
-	var sshCalls atomic.Int32
-	connect := func(context.Context, sshprofile.Profile, string) (*Link, Failure) {
-		sshCalls.Add(1)
-		return fakeSSHLink(testRemoteInstallation, func() {}), Failure{}
-	}
-
-	missing := newRegistry(savedDirect(t, saved, secret), testViewer.ID, func() uint64 { return 0 }, nil,
-		func(context.Context, string) (sshprofile.Profile, string) {
-			return sshprofile.Profile{}, "profile_missing"
-		},
-		connect, func() bool { return true })
-	t.Cleanup(missing.Close)
-	if row := waitForRow(t, missing, "connected", ""); row.Route != "lan" || sshCalls.Load() != 0 {
-		t.Fatalf("with the network up: %+v, %d SSH calls", row, sshCalls.Load())
-	}
-	missing.Close()
-
-	if err := mac.server.SetEnabled(false); err != nil {
-		t.Fatal(err)
-	}
-	registry := directRegistry(t, savedDirect(t, saved, secret), connect)
-	if row := waitForRow(t, registry, "connected", ""); row.Route != "ssh" || row.ProfileLabel != "Mini" {
-		t.Fatalf("with the network down: %+v", row)
 	}
 }
 

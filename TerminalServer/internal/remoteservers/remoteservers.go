@@ -24,9 +24,9 @@ const (
 
 // timing is when the registry tries, retries and looks for better. Tests shorten it.
 type timing struct {
-	vpnAfter, sshAfter time.Duration // the head starts when connecting
-	firstRetry         time.Duration
-	look               time.Duration // between looks for a better route
+	vpnAfter   time.Duration // the head start of the local network when connecting
+	firstRetry time.Duration
+	look       time.Duration // between looks for a better route
 	// A network address that fails within proven of being taken is left alone for avoid.
 	proven, avoid time.Duration
 	// budget bounds a run of failed reconnects. It sums attempt and backoff time rather than
@@ -35,11 +35,11 @@ type timing struct {
 }
 
 var defaultTiming = timing{
-	vpnAfter: 300 * time.Millisecond, sshAfter: 500 * time.Millisecond, firstRetry: time.Second,
+	vpnAfter: 300 * time.Millisecond, firstRetry: time.Second,
 	look: time.Minute, proven: time.Minute, avoid: 5 * time.Minute, budget: 10 * time.Minute,
 }
 
-// SavedServer is reached through an SSH profile, over the network, or both.
+// SavedServer is reached either through an SSH profile or over the network.
 type SavedServer struct {
 	ID             string        `json:"id"`
 	ProfileID      string        `json:"profileID,omitempty"`
@@ -106,8 +106,6 @@ type Link struct {
 	Suspect      <-chan struct{} // a reason to check the link at once
 	probe        func(context.Context) (Probe, string)
 	Close        func()
-	// Over SSH only: asks the other Mac for a network route. The reply is empty when it refuses.
-	provision func(context.Context, network.Peer) network.Provisioned
 	// Over the network, the address or name dialled and the IP that answered.
 	host, reached string
 	rt            *route // over the network, what serve puts behind a socket
@@ -120,10 +118,9 @@ type remoteServerEntry struct {
 	kick  chan struct{}
 	stop  context.CancelFunc
 	done  chan struct{}
-	// By network address, and "ssh". They outlast a reconnect.
+	// By network address. They outlast a reconnect.
 	avoided     map[string]time.Time // left alone until then
 	unreachable map[string]bool      // the last try failed
-	refused     string               // the secret the other Mac last answered 401 to
 }
 
 type Failure struct {
@@ -274,7 +271,11 @@ func (r *Registry) finishAdd(profileID string, pending *remoteServerAdd, row Row
 }
 
 func (r *Registry) connectAndSave(ctx context.Context, profileID, displayName string, pending *remoteServerAdd) (Row, Failure) {
-	profile, link, failure := r.connectProfile(ctx, profileID)
+	profile, code := r.loadProfile(ctx, profileID)
+	if code != "" {
+		return Row{}, Failure{code, "connect"}
+	}
+	link, failure := r.connect(ctx, profile, "")
 	if failure.Code != "" {
 		return Row{}, failure
 	}
@@ -293,8 +294,7 @@ func (r *Registry) connectAndSave(ctx context.Context, profileID, displayName st
 		return Row{}, Failure{"duplicate_server", "checkVersion"}
 	}
 	for _, entry := range r.entries {
-		// SetProfile may have given a row this profile meanwhile.
-		if entry.row.InstallationID == link.Info.InstallationID || entry.row.ProfileID == profileID {
+		if entry.row.InstallationID == link.Info.InstallationID {
 			return Row{}, Failure{"duplicate_server", "checkVersion"}
 		}
 	}
@@ -558,10 +558,6 @@ func (r *Registry) publish(ctx context.Context, entry *remoteServerEntry, row Ro
 		if row.Status == "connected" && entry.row.Color == "" {
 			_ = r.saveColor(entry, r.nextColor())
 		}
-		// So may the profile, which the supervisor loads only for its next attempt.
-		if row.ProfileID != entry.row.ProfileID {
-			row.ProfileLabel, row.Target = entry.row.ProfileLabel, entry.row.Target
-		}
 		row.SavedServer = entry.row.SavedServer
 		entry.row = row
 		r.invalidate()
@@ -632,8 +628,7 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 		}
 		if link != nil {
 			failing = 0
-			// A network link has none, and SSH may take over again.
-			remoteSocket = cmp.Or(link.RemoteSocket, remoteSocket)
+			remoteSocket = link.RemoteSocket
 			connectedAt := time.Now()
 			r.learn(ctx, entry, link.Info.Network)
 			code = r.monitor(ctx, entry, &row, retry, kick, link)
@@ -651,7 +646,7 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			link = nil
 		} else {
 			// A Mac reached over the network comes and goes, so it is never turned off.
-			if failing >= r.timing.budget && r.saved(entry).Network == nil {
+			if failing >= r.timing.budget && row.Network == nil {
 				r.giveUp(ctx, entry, code)
 				return
 			}
@@ -662,9 +657,9 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			delay := min(backoff+rand.N(backoff/10), 30*time.Second)
 			timer := time.NewTimer(delay)
 			expired, kicked := timer.C, kick
-			// A Mac that no longer accepts this one, and has no other way in, waits for the
-			// user: Retry, turning it off and on, or adding it again.
-			if code == "not_paired" && r.saved(entry).ProfileID == "" {
+			// A Mac that no longer accepts this one waits for the user: Retry, turning it off
+			// and on, or adding it again.
+			if code == "not_paired" {
 				expired, kicked = nil, nil
 			}
 			select {
@@ -710,10 +705,6 @@ func (row *Row) setConnected(link *Link) {
 
 func (row *Row) setConnecting() {
 	row.Status, row.Reason, row.Endpoint, row.Route = "connecting", nil, nil, ""
-}
-
-func (row *Row) offOrOverNetwork() bool {
-	return row.Status == "off" || row.Status == "connected" && row.Route != "ssh"
 }
 
 func (row *Row) setProfile(profile sshprofile.Profile) {

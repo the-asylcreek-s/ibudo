@@ -2,29 +2,13 @@ package server
 
 import (
 	"context"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
 type hostPeerKey struct{}
-type hostPeerAuthorization struct {
-	directOwnerGUI bool
-	unixSocket     bool // the app, or an SSH forward; never a network stream
-}
-
-// withHostPeer records who is at the other end of conn.
-func withHostPeer(ctx context.Context, conn net.Conn) context.Context {
-	peer := authenticateHostPeer(conn)
-	_, peer.unixSocket = conn.(*net.UnixConn)
-	return context.WithValue(ctx, hostPeerKey{}, peer)
-}
-
-func unixSocketPeer(ctx context.Context) bool {
-	peer, _ := ctx.Value(hostPeerKey{}).(hostPeerAuthorization)
-	return peer.unixSocket
-}
+type hostPeerAuthorization struct{ directOwnerGUI bool }
 
 func directOwnerGUI(ctx context.Context) bool {
 	peer, _ := ctx.Value(hostPeerKey{}).(hostPeerAuthorization)

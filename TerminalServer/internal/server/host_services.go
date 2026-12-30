@@ -299,10 +299,10 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			info.ChangeDomains = []string{string(hostapi.DomainTools)}
 		}
 		if h.remoteServers != nil {
-			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick", "servers.setProfile", "servers.removeProfile")
+			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick")
 		}
 		if h.network != nil {
-			info.Methods = append(info.Methods, "network.read", "network.setEnabled", "network.removeDevice", "network.startPairing", "network.cancelPairing", "network.provision")
+			info.Methods = append(info.Methods, "network.read", "network.setEnabled", "network.removeDevice", "network.startPairing", "network.cancelPairing")
 			if status, err := h.network.Status(); err == nil && status.Listening {
 				// The name still leads here after the IPs change. network.read leaves it out, as
 				// its list is shown to people.
@@ -329,7 +329,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		}
 		h.invalidate(hostapi.DomainTerminalPolicy)
 		result = struct{}{}
-	case "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick", "servers.setProfile", "servers.removeProfile":
+	case "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick":
 		var failure remoteservers.Failure
 		result, failure = h.executeRemoteServers(ctx, req.Method, req.Payload)
 		if failure.Code != "" {
@@ -340,7 +340,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		if req.Method != "servers.list" {
 			response.Revision = h.currentRevision()
 		}
-	case "network.read", "network.setEnabled", "network.removeDevice", "network.startPairing", "network.cancelPairing", "network.provision":
+	case "network.read", "network.setEnabled", "network.removeDevice", "network.startPairing", "network.cancelPairing":
 		var code string
 		result, code = h.executeNetwork(ctx, req.Method, req.Payload)
 		if code != "" {

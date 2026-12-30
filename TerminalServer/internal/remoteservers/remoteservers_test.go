@@ -90,7 +90,7 @@ func TestRemoteServersFileCarriesVersion1Forward(t *testing.T) {
 	}
 }
 
-func TestRemoteServersFileRowsNeedAProfileOrANetwork(t *testing.T) {
+func TestRemoteServersFileRowsNeedEitherAProfileOrANetwork(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "remote-servers.json")
 	load := func(rows ...SavedServer) ([]SavedServer, error) {
@@ -116,6 +116,11 @@ func TestRemoteServersFileRowsNeedAProfileOrANetwork(t *testing.T) {
 	neither.Network = nil
 	if rows, err := load(neither); err == nil {
 		t.Fatalf("accepted a row with no way to reach it: %+v", rows)
+	}
+	both := first
+	both.ProfileID = testRemoteProfileID
+	if rows, err := load(both); err == nil {
+		t.Fatalf("accepted a row with two ways to reach it: %+v", rows)
 	}
 	for name, spoil := range map[string]func(*SavedNetwork){
 		"no key":            func(n *SavedNetwork) { n.Key = "" },
@@ -156,7 +161,7 @@ func TestRemoteServersListLeavesOutTheNetworkPart(t *testing.T) {
 	t.Parallel()
 	dir, pin := savedTestRemote(t)
 	path := filepath.Join(dir, "remote-servers.json")
-	pin.Network, pin.Disabled = testSavedNetwork(), true
+	pin.ProfileID, pin.Network, pin.Disabled = "", testSavedNetwork(), true
 	if err := Save(path, []SavedServer{pin}); err != nil {
 		t.Fatal(err)
 	}

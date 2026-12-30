@@ -57,13 +57,13 @@ func Load(path, localInstallation string) ([]SavedServer, error) {
 	installations := map[string]bool{localInstallation: true}
 	for i, row := range saved.Servers {
 		row.ID, row.ProfileID = strings.ToUpper(row.ID), strings.ToUpper(row.ProfileID)
-		hasProfile := row.ProfileID != ""
+		overSSH := row.Network == nil
 		if !hostapi.ValidUUID(row.ID) || !validRemoteServerIdentity(row.InstallationID) ||
-			!hasProfile && row.Network == nil || hasProfile && !hostapi.ValidUUID(row.ProfileID) ||
-			row.Network != nil && !validSavedNetwork(row.Network) ||
+			overSSH && !hostapi.ValidUUID(row.ProfileID) ||
+			!overSSH && (row.ProfileID != "" || !validSavedNetwork(row.Network)) ||
 			row.DisplayName == "" || len(row.DisplayName) > NameLimit ||
 			(row.Color != "" && !ValidColor(row.Color)) ||
-			ids[row.ID] || hasProfile && profiles[row.ProfileID] || installations[row.InstallationID] {
+			ids[row.ID] || overSSH && profiles[row.ProfileID] || installations[row.InstallationID] {
 			return nil, errors.New("invalid remote server entry")
 		}
 		ids[row.ID], profiles[row.ProfileID], installations[row.InstallationID] = true, true, true

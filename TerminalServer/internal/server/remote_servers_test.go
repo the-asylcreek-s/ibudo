@@ -170,9 +170,6 @@ func TestRemoteServersHostService(t *testing.T) {
 	if changed.Revision <= added.Revision || colored.Color != "#FFFFFF" {
 		t.Fatalf("color was not published: %+v", changed)
 	}
-	if len(colored.Routes) != 1 || colored.Routes[0] != (remoteservers.RouteState{Kind: "ssh", Status: "in_use"}) {
-		t.Fatalf("routes: %+v", colored.Routes)
-	}
 	renamePayload := fmt.Sprintf(`{"id":%q,"displayName":"  Studio Mac  "}`, row.ID)
 	renamed := call(owner, "servers.rename", renamePayload)
 	wantOK(renamed)
@@ -202,8 +199,8 @@ func TestRemoteServersHostService(t *testing.T) {
 		ColorPalette []string
 	}
 	if json.Unmarshal(peerListing.Result, &peerResult) != nil || len(peerResult.Servers) != 1 ||
-		peerResult.Servers[0].Color != "" || peerResult.Servers[0].Routes != nil || peerResult.ColorPalette != nil {
-		t.Fatalf("peer could read local colors or routes: %s", peerListing.Result)
+		peerResult.Servers[0].Color != "" || peerResult.ColorPalette != nil {
+		t.Fatalf("peer could read local colors: %s", peerListing.Result)
 	}
 
 	close(first.exited)
@@ -739,66 +736,26 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	}
 }
 
-func TestRemoteServersProfileMethods(t *testing.T) {
+func TestRemoteServersOnlyTheOwnerSeesAddresses(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	h, err := newHostServices(dir, "local-epoch")
 	if err != nil {
 		t.Fatal(err)
 	}
-	connect := func(context.Context, sshprofile.Profile, string) (*remoteservers.Link, remoteservers.Failure) {
-		return &remoteservers.Link{
-			Info:       remoteservers.Probe{InstallationID: testRemoteInstallation, Epoch: testRemoteEpoch},
-			SocketPath: "/tmp/fake/forward", Exited: make(chan struct{}), Close: func() {},
-		}, remoteservers.Failure{}
+	if err := remoteservers.Save(filepath.Join(dir, "remote-servers.json"), []remoteservers.SavedServer{{
+		ID: "1E21EFD0-BB80-49F4-998A-C24B4CCE2179", DisplayName: "Mini", InstallationID: testRemoteInstallation, Disabled: true,
+		Network: &remoteservers.SavedNetwork{Key: strings.Repeat("a", 43), Port: 2704, Typed: "10.0.10.10"},
+	}}); err != nil {
+		t.Fatal(err)
 	}
-	profileReader := func(_ context.Context, id string) (sshprofile.Profile, string) {
-		return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
-	}
-	registry := remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil, profileReader, connect)
-	h.remoteServers = registry
-	t.Cleanup(registry.Close)
-	row, failure := registry.Add(context.Background(), testRemoteProfileID, "")
-	if failure.Code != "" {
-		t.Fatal(failure)
-	}
-	call := func(owner bool, method, payload string) hostapi.Response {
+	h.remoteServers = remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil, nil, nil)
+	t.Cleanup(h.remoteServers.Close)
+	for _, owner := range []bool{true, false} {
 		ctx := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: owner})
-		return h.execute(ctx, hostapi.Request{Version: 1, ID: "fixture", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
-	}
-	var info hostapi.Info
-	if got := call(true, "server.info", "{}"); json.Unmarshal(got.Result, &info) != nil ||
-		!slices.Contains(info.Methods, "servers.setProfile") || !slices.Contains(info.Methods, "servers.removeProfile") {
-		t.Fatalf("not advertised: %s", got.Result)
-	}
-
-	const other = "E644173E-436D-4202-AC5B-12314CBD29E4"
-	set := fmt.Sprintf(`{"id":%q,"profileID":%q}`, row.ID, other)
-	remove := fmt.Sprintf(`{"id":%q}`, row.ID)
-	for method, payload := range map[string]string{"servers.setProfile": set, "servers.removeProfile": remove} {
-		if got := call(false, method, payload); got.Error == nil || got.Error.Code != "local_owner_required" {
-			t.Fatalf("unauthorized %s: %+v", method, got)
+		got := h.execute(ctx, hostapi.Request{Version: 1, ID: "fixture", Identity: &h.identity, Method: "servers.list", Payload: json.RawMessage(`{}`)})
+		if got.Error != nil || !strings.Contains(string(got.Result), "Mini") || strings.Contains(string(got.Result), "10.0.10.10") != owner {
+			t.Fatalf("owner %v: %+v, %s", owner, got.Error, got.Result)
 		}
-	}
-	for method, payloads := range map[string][]string{
-		"servers.setProfile": {"null", remove, set[:len(set)-1] + `,"x":1}`, `{"id":"x","profileID":"` + other + `"}`,
-			`{"id":"` + row.ID + `","profileID":"x"}`},
-		"servers.removeProfile": {"null", set, `{"id":"x"}`},
-	} {
-		for _, payload := range payloads {
-			if got := call(true, method, payload); got.Error == nil || got.Error.Code != "invalid_request" {
-				t.Errorf("%s accepted %s: %+v", method, payload, got)
-			}
-		}
-	}
-
-	changed := call(true, "servers.setProfile", set)
-	if rows, _ := registry.List(); changed.Error != nil || string(changed.Result) != "{}" ||
-		changed.Revision != h.currentRevision() || rows[0].ProfileID != other {
-		t.Fatalf("setProfile: %+v, %+v", changed, rows)
-	}
-	refused := call(true, "servers.removeProfile", remove)
-	if refused.Error == nil || refused.Error.Code != "last_route" {
-		t.Fatalf("removeProfile: %+v", refused)
 	}
 }

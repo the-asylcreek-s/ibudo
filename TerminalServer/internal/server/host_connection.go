@@ -23,7 +23,7 @@ func (s *server) serveHost(conn net.Conn, scan *bufio.Scanner, req *hostapi.Requ
 	if req == nil || size > hostapi.RequestSizeLimit(req.Method) {
 		response = hostapi.Response{Version: hostapi.Version, Error: &hostapi.Error{Code: "invalid_request", Message: "Invalid service envelope."}}
 	} else {
-		ctx = withHostPeer(ctx, conn)
+		ctx = context.WithValue(ctx, hostPeerKey{}, authenticateHostPeer(conn))
 		response = s.host.execute(ctx, *req)
 	}
 	if ctx.Err() != nil {
