@@ -3,6 +3,7 @@ package remoteservers
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/netip"
 	"slices"
 	"sync"
@@ -113,13 +114,14 @@ func (r *Registry) noted(entry *remoteServerEntry, host string, try attempt) att
 		}
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		changed := entry.unreachable[host] != (link == nil)
-		entry.unreachable[host] = link == nil
-		if link != nil {
-			changed = changed || entry.unreachable[link.reached]
-			entry.unreachable[link.reached] = false
+		before := len(entry.unreachable)
+		if link == nil {
+			entry.unreachable[host] = entry.attempts
+		} else {
+			delete(entry.unreachable, host)
+			delete(entry.unreachable, link.reached)
 		}
-		if changed {
+		if len(entry.unreachable) != before {
 			r.invalidate()
 		}
 		return link, failure
@@ -168,6 +170,9 @@ func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row,
 	if secret == "" {
 		return nil, "not_paired"
 	}
+	r.mu.Lock()
+	entry.attempts++
+	r.mu.Unlock()
 	var local, vpn, avoided []attempt
 	for _, candidate := range saved.candidates() {
 		try, tries := r.over(*saved, secret, candidate.Address), &local
@@ -188,6 +193,10 @@ func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row,
 	if failure := link.serve(); failure.Code != "" {
 		return nil, failure.Code
 	}
+	// The other Mac may have been off when an earlier attempt failed.
+	r.mu.Lock()
+	maps.DeleteFunc(entry.unreachable, func(_ string, attempt int) bool { return attempt != entry.attempts })
+	r.mu.Unlock()
 	return link, ""
 }
 

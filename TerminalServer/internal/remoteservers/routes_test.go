@@ -82,7 +82,7 @@ func TestRemoteServersListTheRoutes(t *testing.T) {
 		address("100.64.0.3", "vpn"), address("192.168.1.4", "lan"), address("mini.local", "lan"),
 	}}
 	saved := SavedServer{Network: network}
-	failed := map[string]bool{"100.64.0.3": true}
+	failed := map[string]int{"100.64.0.3": 1}
 	for name, fixture := range map[string]struct {
 		row  Row
 		want []RouteState
@@ -143,6 +143,38 @@ func TestRemoteServersListWhatTheLastTriesFound(t *testing.T) {
 	kickUntil(t, registry, func() bool { return len(dials.seen()) >= dialled+4 })
 	if got := changes.Load(); got != before {
 		t.Fatalf("%d changes from looks that found nothing new", got-before)
+	}
+}
+
+func TestRemoteServersForgetWhatFailedWhileTheOtherMacWasOff(t *testing.T) {
+	t.Parallel()
+	var on atomic.Bool
+	dials := &fakeDials{}
+	dials.answer = func(ctx context.Context, host string) (*Link, Failure) {
+		if !on.Load() {
+			return refuse(ctx, host)
+		}
+		if host != "mini.local" {
+			<-ctx.Done() // cancelled, as the name is quicker
+			return refuse(ctx, host)
+		}
+		link := fakeNetworkLink("lan", testRemoteInstallation, func() {})
+		link.host, link.reached = host, "fe80::1%en0"
+		return link, Failure{}
+	}
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil,
+		testRemoteProfile, nil, func() bool { return true }, dials.configure)
+	t.Cleanup(registry.Close)
+
+	down := []RouteState{{"lan", "10.0.0.1", "unreachable"}, {"vpn", "100.64.0.1", "unreachable"}}
+	if row := waitForRow(t, registry, "offline", "network_unreachable"); !slices.Equal(row.Routes, down) {
+		t.Fatalf("routes: %+v, want %+v", row.Routes, down)
+	}
+	on.Store(true)
+	registry.Kick()
+	up := []RouteState{{"lan", "10.0.0.1", "ready"}, {"lan", "mini.local", "in_use"}, {"vpn", "100.64.0.1", "ready"}}
+	if row := waitForRow(t, registry, "connected", ""); !slices.Equal(row.Routes, up) {
+		t.Fatalf("routes: %+v, want %+v", row.Routes, up)
 	}
 }
 

@@ -121,7 +121,7 @@ func TestRemoteServersLookForTheSameServerOnTheLocalNetwork(t *testing.T) {
 	registry := newRegistry(t.TempDir(), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
 		func() bool { return true }, dials.configure)
 	t.Cleanup(registry.Close)
-	entry := &remoteServerEntry{row: Row{SavedServer: saved}, avoided: map[string]time.Time{}, unreachable: map[string]bool{}}
+	entry := &remoteServerEntry{row: Row{SavedServer: saved}, avoided: map[string]time.Time{}, unreachable: map[string]int{}}
 
 	best := registry.look(t.Context(), entry, current)
 	if best == nil || best.host != "mini.local" {

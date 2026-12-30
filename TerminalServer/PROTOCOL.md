@@ -2009,9 +2009,10 @@ code also has `routes`, the addresses it is reached at:
 `[{"kind","address","status"}]`. `kind` is `lan` or `vpn`, `lan` first. Listed
 are the IP addresses the other Mac reported, the one in use if it is not among
 them, and, when there is nothing else, `typed`. Host names are dialled but not
-listed. `status` is
+listed, except one that is in use through an IPv6 address. `status` is
 `in_use` for the one in use, `unreachable` when the last try failed and `ready`
-otherwise, also when it was never tried. It is left out while the row is off.
+otherwise, also when it was never tried. A new connection forgets the failures
+of earlier attempts. It is left out while the row is off.
 A route is not tested only to list it.
 `profileID` is absent from a server that was added with a code.
 A connected row has `route`, the way it is reached: `lan`, `vpn`, or `ssh`.

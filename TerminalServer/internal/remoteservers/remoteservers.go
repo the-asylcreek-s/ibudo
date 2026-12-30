@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"math/rand/v2"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -120,7 +121,8 @@ type remoteServerEntry struct {
 	done  chan struct{}
 	// By network address. They outlast a reconnect.
 	avoided     map[string]time.Time // left alone until then
-	unreachable map[string]bool      // the last try failed
+	unreachable map[string]int       // the attempt to connect in which the last try failed
+	attempts    int
 }
 
 type Failure struct {
@@ -509,7 +511,7 @@ func (r *Registry) restart(entry *remoteServerEntry, row Row, link *Link) {
 // launchSupervisor is called while holding mu.
 func (r *Registry) launchSupervisor(entry *remoteServerEntry, row Row, link *Link) {
 	if entry.avoided == nil {
-		entry.avoided, entry.unreachable = make(map[string]time.Time), make(map[string]bool)
+		entry.avoided, entry.unreachable = make(map[string]time.Time), make(map[string]int)
 	}
 	prevDone := entry.done
 	ctx, cancel := context.WithCancel(r.ctx)
@@ -690,6 +692,10 @@ func (row *Row) setConnected(link *Link) {
 	row.Status, row.Reason = "connected", nil
 	row.Endpoint = &remoteServerEndpoint{link.SocketPath, link.Info.Epoch}
 	row.Route, row.address = cmp.Or(link.Route, "ssh"), link.reached
+	// The other Mac lists only IPv4, so its name is easier to recognise than an IPv6 address.
+	if ip, err := netip.ParseAddr(link.reached); err == nil && ip.Is6() {
+		row.address = link.host
+	}
 }
 
 func (row *Row) setConnecting() {

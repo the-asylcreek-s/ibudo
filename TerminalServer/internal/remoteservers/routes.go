@@ -39,7 +39,7 @@ func routes(entry *remoteServerEntry) []RouteState {
 			status = ""
 		case address == inUse:
 			status = "in_use"
-		case entry.unreachable[address]:
+		case entry.unreachable[address] > 0:
 			status = "unreachable"
 		}
 		listed = append(listed, RouteState{kind, address, status})
