@@ -132,6 +132,11 @@ func (s *Server) Status() (Status, error) {
 	return status, nil
 }
 
+// ActiveAddress is the address to tell another device, or "" if this Mac has none to list.
+func (s *Server) ActiveAddress() string {
+	return activeAddress(s.interfaces(), defaultInterface())
+}
+
 // SetEnabled saves the setting. Turning it on again retries a failed listen, and turning it off
 // cancels the code and cuts every stream. A listen failure shows in Status.
 func (s *Server) SetEnabled(enabled bool) error {

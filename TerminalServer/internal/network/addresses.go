@@ -1,11 +1,14 @@
 package network
 
 import (
+	"context"
 	"net"
 	"net/netip"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
 )
@@ -57,6 +60,27 @@ func listedAddresses(interfaces []netInterface) []hostapi.NetworkAddress {
 	// "lan" sorts before "vpn", and each kind keeps the system's order.
 	slices.SortStableFunc(listed, func(a, b hostapi.NetworkAddress) int { return strings.Compare(a.Kind, b.Kind) })
 	return listed
+}
+
+// activeAddress is the listed address of the interface called active, else the first listed
+// one, else "".
+func activeAddress(interfaces []netInterface, active string) string {
+	chosen := slices.DeleteFunc(slices.Clone(interfaces), func(entry netInterface) bool { return entry.name != active })
+	listed := append(listedAddresses(chosen), listedAddresses(interfaces)...)
+	if len(listed) == 0 {
+		return ""
+	}
+	return listed[0].Address
+}
+
+// defaultInterface is the interface that traffic to other networks leaves by, or "".
+func defaultInterface() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	output, _ := exec.CommandContext(ctx, "/sbin/route", "-n", "get", "default").Output()
+	_, after, _ := strings.Cut(string(output), "interface: ")
+	name, _, _ := strings.Cut(after, "\n")
+	return name
 }
 
 func addressKind(name string, address netip.Addr) string {

@@ -67,6 +67,25 @@ func TestListedAddresses(t *testing.T) {
 	}
 }
 
+func TestActiveAddress(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		interfaces   []netInterface
+		active, want string
+	}{
+		{meshMac(), "en0", "10.0.10.10"},
+		{meshMac(), "en1", "10.10.10.111"},
+		{meshMac(), "utun100", "100.67.201.66"},
+		{meshMac(), "bridge100", "10.0.10.10"},
+		{meshMac(), "", "10.0.10.10"},
+		{[]netInterface{up("en0", "fd00:1::111")}, "en0", ""},
+	} {
+		if got := activeAddress(test.interfaces, test.active); got != test.want {
+			t.Errorf("%s: %q", test.active, got)
+		}
+	}
+}
+
 func TestRoute(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {

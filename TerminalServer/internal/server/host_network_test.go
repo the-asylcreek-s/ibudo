@@ -181,6 +181,10 @@ func TestNetworkMethods(t *testing.T) {
 		t.Fatal(got)
 	}
 
+	address := s.host.network.ActiveAddress()
+	if address == "" {
+		address = "mini.local"
+	}
 	start := func() (code, expiresAt string) {
 		t.Helper()
 		before := s.host.currentRevision()
@@ -189,7 +193,7 @@ func TestNetworkMethods(t *testing.T) {
 		if got.Error != nil || got.Revision <= before || json.Unmarshal(got.Result, &reply) != nil {
 			t.Fatal(got.Revision, got.Error)
 		}
-		if len(reply.Code) != 12 || reply.Address != "mini.local" {
+		if len(reply.Code) != 12 || reply.Address != address {
 			t.Fatal(len(reply.Code), reply.Address)
 		}
 		return reply.Code, reply.ExpiresAt

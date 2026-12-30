@@ -405,7 +405,7 @@ overwritten. A broken key is never replaced, and listening fails.
 | `network.read` | `{}` | `{"enabled","listening","port","error","key","addresses","pairing","devices"}` |
 | `network.setEnabled` | `{"enabled":true}` | `{}`. Turning it off closes every network connection at once. |
 | `network.removeDevice` | `{"id"}` | `{}`. Forgets the device and closes its connections. An unknown ID succeeds. |
-| `network.startPairing` | `{}` | `{"code","address","expiresAt"}`. `code` has no dashes. `address` is macOS's local host name with `.local`. |
+| `network.startPairing` | `{}` | `{"code","address","expiresAt"}`. `code` has no dashes. `address` is the one to type on the other device. |
 | `network.cancelPairing` | `{}` | `{}`. Succeeds when there is no code. Turning the setting off cancels it too. |
 
 `error` is `port_in_use` or `listen_failed`, left out when listening did not
@@ -419,6 +419,10 @@ first. Listed are the private IPv4 addresses, without loopback, of the `en*`,
 or `wg*` interface or an address in `100.64.0.0/10`. `pairing` is `{"expiresAt"}`
 while a code is active and left out otherwise.
 
+The `address` of a new code is the listed one on the interface with the default
+route, else the first listed one. A server with none to list gives macOS's local
+host name with `.local`, which also covers a network with only IPv6.
+
 A device is `{"id","name","deviceKind","addedAt","lastSeenAt","connected",
 "route"}`. `lastSeenAt` is left out until the device first connects. It is set
 when a device connects, at most once a minute, and when its last connection
@@ -429,12 +433,13 @@ and when that address is loopback or no longer on any interface. Times are RFC
 
 `network.startPairing` fails with `network_off` while the setting is off, with
 the `error` above while the server is not listening, and with
-`network_unavailable` when the local host name cannot be read. A broken access
+`network_unavailable` when it has no address to give. A broken access
 file fails all five with `network_unavailable`, as does a change that cannot be
 saved.
 
 The `network` change domain fires when anything in the `network.read` reply
-changes, except `addresses`, which are read when asked for.
+changes, with three exceptions: `addresses`, a `route` whose interface went away,
+and a code that ran out while the Mac slept. Those show when read.
 
 While the server is listening, `server.info` also carries
 `"network":{"port","key","addresses":[{"address","kind"}]}`, with the same
@@ -446,7 +451,7 @@ connection. It is left out otherwise.
 A device gets its secret with a code that the server's owner shows. A code is 12
 characters from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`, shown in groups of four.
 Typed lower case, spaces and dashes are accepted. It works once, expires after
-10 minutes by the wall clock, is cancelled by the fifth wrong try and is kept in
+5 minutes by the wall clock, is cancelled by the fifth wrong try and is kept in
 memory only. There is one at a time, and starting again replaces it.
 
 The device does not know the server's key yet, so it connects with TLS 1.3

@@ -58,9 +58,13 @@ func (h *hostServices) executeNetwork(ctx context.Context, method string, payloa
 		if hostapi.Decode(payload, &request) != nil {
 			return nil, "invalid_request"
 		}
-		name, nameErr := h.localHostName(ctx)
-		if nameErr != nil {
-			return nil, "network_unavailable"
+		address := h.network.ActiveAddress()
+		if address == "" {
+			name, err := h.localHostName(ctx)
+			if err != nil {
+				return nil, "network_unavailable"
+			}
+			address = name + ".local"
 		}
 		var reply struct {
 			Code      string    `json:"code"`
@@ -68,7 +72,7 @@ func (h *hostServices) executeNetwork(ctx context.Context, method string, payloa
 			ExpiresAt time.Time `json:"expiresAt"`
 		}
 		if reply.Code, reply.ExpiresAt, err = h.network.StartPairing(); err == nil {
-			reply.Address = name + ".local"
+			reply.Address = address
 			return reply, ""
 		}
 	case "network.cancelPairing":
