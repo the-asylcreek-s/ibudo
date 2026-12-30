@@ -182,11 +182,11 @@ func TestRemoteServersAddByCodeTwiceAtOnce(t *testing.T) {
 	mac := newTestMac(t)
 	dir := t.TempDir()
 	registry := codeRegistry(t, dir, nil)
-	checking, release := make(chan struct{}, 2), make(chan struct{})
+	var checking atomic.Int32
+	release := make(chan struct{})
 	dial := registry.dial
 	registry.dial = func(ctx context.Context, id, secret, key string, port uint16, host string, limit time.Duration) (*Link, Failure) {
-		checking <- struct{}{}
-		if len(checking) == 1 {
+		if checking.Add(1) == 1 {
 			<-release
 		}
 		return dial(ctx, id, secret, key, port, host, limit)
@@ -201,7 +201,7 @@ func TestRemoteServersAddByCodeTwiceAtOnce(t *testing.T) {
 	}
 
 	first := add(mac.code(t))
-	eventually(t, func() bool { return len(checking) == 1 })
+	eventually(t, func() bool { return checking.Load() == 1 })
 	second := add(mac.code(t))
 	// Long enough for the second to finish, if it did not wait for the first.
 	time.Sleep(100 * time.Millisecond)
