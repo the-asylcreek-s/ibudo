@@ -348,8 +348,8 @@ func (s *Server) attach(id, secret string, conn *Conn) bool {
 		s.mu.Unlock()
 		return false
 	}
-	first := s.streams[id] == nil
-	if first {
+	arrived := !s.cameInLocked(id, conn.LocalAddr())
+	if s.streams[id] == nil {
 		s.streams[id] = map[*Conn]struct{}{}
 	}
 	s.streams[id][conn] = struct{}{}
@@ -357,7 +357,7 @@ func (s *Server) attach(id, secret string, conn *Conn) bool {
 		return device.ID == id && (device.LastSeenAt == nil || s.now().Sub(*device.LastSeenAt) >= time.Minute)
 	})
 	s.mu.Unlock()
-	if first || seen {
+	if arrived || seen {
 		s.changed()
 	}
 	return true
@@ -367,13 +367,24 @@ func (s *Server) detach(id string, conn *Conn) {
 	s.mu.Lock()
 	_, open := s.streams[id][conn] // not if it was cut
 	delete(s.streams[id], conn)
-	last := open && len(s.streams[id]) == 0
-	if last {
+	left := open && !s.cameInLocked(id, conn.LocalAddr())
+	if open && len(s.streams[id]) == 0 {
 		delete(s.streams, id)
 		s.seenLocked(func(device savedDevice) bool { return device.ID == id })
 	}
 	s.mu.Unlock()
-	if last {
+	if left {
 		s.changed()
 	}
+}
+
+// cameInLocked reports whether the device has a stream on the same local IP address, and so on
+// the same route.
+func (s *Server) cameInLocked(id string, local net.Addr) bool {
+	for conn := range s.streams[id] {
+		if conn.LocalAddr().(*net.TCPAddr).IP.Equal(local.(*net.TCPAddr).IP) {
+			return true
+		}
+	}
+	return false
 }

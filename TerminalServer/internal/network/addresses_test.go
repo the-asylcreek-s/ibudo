@@ -99,27 +99,42 @@ func TestStatusSaysWhereToConnect(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeAccess(t, dir, true)
-	server, _ := openTest(t, dir)
+	server, changes := openTest(t, dir)
+	drain := func() {
+		for len(changes) > 0 {
+			<-changes
+		}
+	}
 	server.interfaces = meshMac
 	server.Start()
+	drain()
 	if got := status(t, server); len(got.Addresses) != 3 || got.Devices[0].Route != "" {
 		t.Fatalf("%+v", got)
 	}
 
 	// No test can come in on these addresses, so the streams are made up.
-	stream := func(local string) {
-		server.mu.Lock()
-		defer server.mu.Unlock()
-		if server.streams[testDevice] == nil {
-			server.streams[testDevice] = map[*Conn]struct{}{}
+	var streams []*Conn
+	for _, step := range []struct {
+		local, route string
+		changed      int
+	}{{"100.67.201.66", "vpn", 1}, {"100.67.201.66", "vpn", 0}, {"10.0.10.10", "lan", 1}} {
+		conn := &Conn{socket: &fakeConn{local: net.ParseIP(step.local)}}
+		streams = append(streams, conn)
+		if !server.attach(testDevice, testSecret, conn) {
+			t.Fatal("refused")
 		}
-		server.streams[testDevice][&Conn{socket: &fakeConn{local: net.ParseIP(local)}}] = struct{}{}
+		if device := status(t, server).Devices[0]; device.Route != step.route || len(changes) != step.changed {
+			t.Fatalf("%+v, %d changes", device, len(changes))
+		}
+		drain()
 	}
-	for _, step := range [][2]string{{"100.67.201.66", "vpn"}, {"10.0.10.10", "lan"}} {
-		stream(step[0])
-		if device := status(t, server).Devices[0]; !device.Connected || device.Route != step[1] {
-			t.Fatalf("%+v", device)
-		}
+	server.detach(testDevice, streams[0])
+	if len(changes) != 0 {
+		t.Fatal("one of two VPN streams ended, and the route was reported as changed")
+	}
+	server.detach(testDevice, streams[2])
+	if device := status(t, server).Devices[0]; device.Route != "vpn" || len(changes) != 1 {
+		t.Fatalf("%+v, %d changes", device, len(changes))
 	}
 
 	if err := server.SetEnabled(false); err != nil {
