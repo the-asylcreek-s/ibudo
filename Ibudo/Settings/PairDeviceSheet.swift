@@ -26,8 +26,9 @@ struct PairDeviceSheet: View {
     switch runtime.pairing?.step {
     case .code(let code):
       if let seconds = runtime.secondsLeft(for: code) {
-        codeBlock(code, seconds: seconds)
+        codeBlock(code)
         buttons {
+          timeLeft(seconds)
           button("Copy Link", identifier: "servers.pair.copy") { runtime.copyLink() }
         }
       } else {
@@ -50,29 +51,36 @@ struct PairDeviceSheet: View {
     }
   }
 
-  private func codeBlock(_ code: NetworkPairingCode, seconds: Int) -> some View {
+  @ViewBuilder private func codeBlock(_ code: NetworkPairingCode) -> some View {
     let groups = stride(from: 0, to: code.code.count, by: 4).map {
       String(code.code.dropFirst($0).prefix(4))
     }
-    let time = String(format: "%d:%02d", seconds / 60, seconds % 60)
-    return VStack(spacing: 8) {
-      Text(groups.joined(separator: "-"))
-        .font(IbudoTheme.swiftUICodeFont(offset: 14, weight: .semibold))
-        .lineLimit(1)
-        .minimumScaleFactor(0.5)
-        .accessibilityLabel(
-          "Code: "
-            + groups.map { $0.map(String.init).joined(separator: " ") }.joined(separator: ", ")
-        )
-        .accessibilityIdentifier("servers.pair.code")
-      Text(code.address)
+    Text(groups.joined(separator: "-"))
+      .font(IbudoTheme.swiftUICodeFont(offset: 14, weight: .semibold))
+      .foregroundStyle(IbudoTheme.accent)
+      .lineLimit(1)
+      .minimumScaleFactor(0.5)
+      .accessibilityLabel(
+        "Code: "
+          + groups.map { $0.map(String.init).joined(separator: " ") }.joined(separator: ", ")
+      )
+      .accessibilityIdentifier("servers.pair.code")
+      .padding(.vertical, 16)
+      .padding(.horizontal, 6)
+      .frame(maxWidth: .infinity)
+      .background(SettingsStyle.sampleFill, in: .rect(cornerRadius: SettingsStyle.cardRadius))
+    LabeledContent("Address") {
+      Text(code.address).textSelection(.enabled)
         .accessibilityIdentifier("servers.pair.address")
-      Text("Works once · \(time) left")
-        .foregroundStyle(IbudoTheme.secondaryText)
-        .accessibilityLabel("Works once, \(Self.spokenTimeLeft(seconds))")
-        .accessibilityIdentifier("servers.pair.timeLeft")
     }
-    .frame(maxWidth: .infinity)
+  }
+
+  private func timeLeft(_ seconds: Int) -> some View {
+    Text("Works once · \(String(format: "%d:%02d", seconds / 60, seconds % 60)) left")
+      .foregroundStyle(IbudoTheme.secondaryText)
+      .accessibilityLabel("Works once, \(Self.spokenTimeLeft(seconds))")
+      .accessibilityIdentifier("servers.pair.timeLeft")
+      .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   /// Changes once a minute, so VoiceOver does not repeat it every second.
@@ -82,12 +90,13 @@ struct PairDeviceSheet: View {
     return minutes == 1 ? "1 minute left" : "\(minutes) minutes left"
   }
 
-  private func buttons(@ViewBuilder action: () -> some View) -> some View {
+  private func buttons(@ViewBuilder leading: () -> some View) -> some View {
     HStack {
-      Spacer()
-      action()
+      Spacer(minLength: 0)
+      leading()
       button("Done", identifier: "servers.pair.done") { runtime.closePairing() }
         .keyboardShortcut(.cancelAction)
+        .buttonStyle(SettingsButtonStyle(tint: IbudoTheme.accent))
     }
   }
 
