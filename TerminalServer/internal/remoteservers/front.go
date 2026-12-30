@@ -148,6 +148,19 @@ func (p *channelPool) fill(shelf shelf, greet bool) {
 	}
 }
 
+// spare gives a fresh channel that was opened ahead, or nil without one.
+func (p *channelPool) spare() *forwardChannel {
+	select {
+	case channel := <-p.fresh.ready:
+		if channel.idle() {
+			return channel
+		}
+		_ = channel.Close()
+	default:
+	}
+	return nil
+}
+
 func (p *channelPool) take(greet bool) (*forwardChannel, error) {
 	shelf := p.fresh
 	if greet {

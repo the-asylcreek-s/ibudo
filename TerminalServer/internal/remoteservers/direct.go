@@ -108,7 +108,18 @@ func (r *Registry) dialDirect(ctx context.Context, id, secret, key string, port 
 		Info: info, Route: reachedKind(info.Network, reached.AddrPort().Addr()), Suspect: suspect, rt: rt, Close: end,
 		host: host, reached: reached.AddrPort().Addr().Unmap().String(),
 		probe: func(ctx context.Context) (Probe, string) {
-			return probeLink(ctx, limit, check, func() string {
+			// The first of the two connections is one opened ahead. The open ones can all have
+			// died, in a sleep or with a changed address, while new ones work.
+			ahead := rt.typing.spare()
+			dial := func(ctx context.Context) (channelConn, error) {
+				if ahead == nil {
+					return check(ctx)
+				}
+				conn := ahead.channelConn.(linkConn)
+				ahead, conn.cut = nil, true
+				return conn, nil
+			}
+			return probeLink(ctx, limit, dial, func() string {
 				if errors.Is(dialErr, network.ErrNotPaired) {
 					return "not_paired"
 				}

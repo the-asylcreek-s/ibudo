@@ -166,7 +166,7 @@ func New(dir string, self network.Peer, invalidate func() uint64, record func(ac
 	return newRegistry(dir, self.ID, invalidate, record, loadProfile, connect, localNetworkUp, func(r *Registry) { r.self, r.tunnelled = self, tunnelled })
 }
 
-// configure is for tests, and runs before any server starts.
+// configure runs before any server starts.
 func newRegistry(dir, installation string, invalidate func() uint64, record func(activity.Event), loadProfile func(context.Context, string) (sshprofile.Profile, string), connect remoteServerConnect, networkUp func() bool, configure ...func(*Registry)) *Registry {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Registry{
@@ -370,6 +370,7 @@ func (r *Registry) Retry(id string) string {
 	}
 	for _, entry := range r.entries {
 		if entry.row.ID == strings.ToUpper(id) && !entry.row.Disabled && entry.row.Status != "connecting" {
+			clear(entry.avoided)
 			select {
 			case entry.retry <- struct{}{}:
 			default:
@@ -512,9 +513,7 @@ func (r *Registry) restart(entry *remoteServerEntry, row Row, link *Link) {
 
 // launchSupervisor is called while holding mu.
 func (r *Registry) launchSupervisor(entry *remoteServerEntry, row Row, link *Link) {
-	if entry.avoided == nil {
-		entry.avoided, entry.unreachable = make(map[string]time.Time), make(map[string]int)
-	}
+	entry.avoided, entry.unreachable = make(map[string]time.Time), make(map[string]int)
 	prevDone := entry.done
 	ctx, cancel := context.WithCancel(r.ctx)
 	retry := make(chan struct{}, 1)
@@ -590,7 +589,7 @@ func (r *Registry) giveUp(ctx context.Context, entry *remoteServerEntry, code st
 func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retry, kick <-chan struct{}, row Row, link *Link) {
 	backoff := r.timing.firstRetry
 	var failing time.Duration
-	var remoteSocket string
+	var remoteSocket, epoch string
 	for {
 		if ctx.Err() != nil {
 			if link != nil {
@@ -622,6 +621,13 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 		if link != nil {
 			failing = 0
 			remoteSocket = link.RemoteSocket
+			if epoch != "" && epoch != link.Info.Epoch {
+				// The last link ended because the other server did, not because of its address.
+				r.mu.Lock()
+				clear(entry.avoided)
+				r.mu.Unlock()
+			}
+			epoch = link.Info.Epoch
 			connectedAt := time.Now()
 			r.learn(ctx, entry, link.Info.Network)
 			code = r.monitor(ctx, entry, &row, retry, kick, link)

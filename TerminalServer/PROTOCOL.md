@@ -2152,6 +2152,8 @@ stay on the old way until they end, which is closed after the last. A link that
 fails still ends as a whole: its streams are cut and the next link has a new
 socket. A network address that fails within a minute of being taken is left
 alone for 5 minutes, and connecting tries it only when nothing else works.
+`servers.retry`, turning the row on and a link to another server run end that
+early.
 
 A row with an SSH profile is turned off after about 10 minutes of failed
 reconnects, and records `remote_server.reconnect_gave_up`. One with a network
@@ -2162,7 +2164,8 @@ reloads saved rows at startup, leaves disabled rows off without starting
 connection attempts, and retries enabled rows with increasing delays up to 30
 seconds. While connected, it uses fresh Unix connections for `hello` and
 `server.info` every 15 seconds with a single deadline of 5 seconds, or 10 over
-a VPN. Retry, Remove,
+a VPN. Over the network, the `hello` goes over a connection opened ahead if there
+is one, since open connections can die while new ones work. Retry, Remove,
 turning a server off, and graceful shutdown reap the owned SSH children and
 remove their private socket directories. A daemon killed with SIGKILL can leave
 an orphan.

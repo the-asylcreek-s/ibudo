@@ -28,6 +28,7 @@ var testViewer = network.Peer{ID: strings.Repeat("a", 32), Name: "book", DeviceK
 type testRelay struct {
 	address  string
 	silent   atomic.Bool
+	forgot   atomic.Int32 // how often forget was called
 	accepted atomic.Int32
 	mu       sync.Mutex
 	refusing bool
@@ -50,6 +51,10 @@ func (r *testRelay) accept() {
 	defer r.mu.Unlock()
 	r.refusing = false
 }
+
+// forget ends each connection made so far once something is sent on it, as a Mac does with those
+// it dropped while the other one slept.
+func (r *testRelay) forget() { r.forgot.Add(1) }
 
 // keep tracks the two ends of a connection, unless the relay refuses them.
 func (r *testRelay) keep(client, server net.Conn) bool {
@@ -78,13 +83,13 @@ func startTestRelay(t *testing.T, target string) *testRelay {
 		relay.refuse()
 		passing.Wait()
 	})
-	pass := func(to, from net.Conn) {
+	pass := func(to, from net.Conn, made int32) {
 		defer to.Close()
 		defer from.Close()
 		buffer := make([]byte, 32<<10)
 		for {
 			n, err := from.Read(buffer)
-			if err != nil {
+			if err != nil || relay.forgot.Load() != made {
 				return
 			}
 			if !relay.silent.Load() {
@@ -109,8 +114,9 @@ func startTestRelay(t *testing.T, target string) *testRelay {
 			if !relay.keep(client, server) {
 				continue
 			}
-			passing.Go(func() { pass(server, client) })
-			passing.Go(func() { pass(client, server) })
+			made := relay.forgot.Load()
+			passing.Go(func() { pass(server, client, made) })
+			passing.Go(func() { pass(client, server, made) })
 		}
 	})
 	return relay
@@ -302,6 +308,30 @@ func TestRemoteServersNoticeALostNetworkWhenAStreamOpens(t *testing.T) {
 	waitForRow(t, registry, "offline", "connection_lost")
 }
 
+func TestRemoteServersReplaceConnectionsThatDiedInASleep(t *testing.T) {
+	t.Parallel()
+	mac := newTestMac(t)
+	saved, secret := mac.pair(t)
+	registry := newRegistry(savedDirect(t, saved, secret), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, func(r *Registry) { r.timing.firstRetry = 10 * time.Millisecond })
+	t.Cleanup(registry.Close)
+	before := waitForRow(t, registry, "connected", "")
+	_, reader := openRemoteStream(t, before)
+	expectLine(t, reader, "remote\n")
+	// The open stream, and every ready channel.
+	eventually(t, func() bool { return mac.serving.Load() > 2*fewChannels })
+
+	mac.relay.forget()
+	registry.Kick()
+	if _, err := reader.ReadByte(); err != io.EOF {
+		t.Fatalf("the open stream: %v", err)
+	}
+	eventually(t, func() bool {
+		rows, _ := registry.List()
+		return rows[0].Status == "connected" && rows[0].Endpoint.SocketPath != before.Endpoint.SocketPath
+	})
+}
+
 func TestRemoteServersStopWhenRemovedFromTheOtherMac(t *testing.T) {
 	t.Parallel()
 	mac := newTestMac(t)
@@ -434,7 +464,10 @@ func TestRemoteServersSurviveABrokenKeysFile(t *testing.T) {
 // Over the network the dial is the slow part, which a busy link can outlast.
 func TestProbeLinkTakesASlowDialWhileDataArrivesAsAlive(t *testing.T) {
 	t.Parallel()
-	pinned := Probe{InstallationID: testRemoteInstallation, Epoch: testRemoteEpoch}
+	alive := Probe{InstallationID: testRemoteInstallation, Epoch: testRemoteEpoch}
+	pinned := alive
+	// These may be out of date by now, and must not be saved again.
+	pinned.Network = &hostapi.NetworkInfo{}
 	var received atomic.Uint64
 	dial := func(ctx context.Context) (channelConn, error) {
 		received.Add(1)
@@ -443,7 +476,7 @@ func TestProbeLinkTakesASlowDialWhileDataArrivesAsAlive(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
-	if info, code := probeLink(ctx, remoteProbeDeadline, dial, func() string { return "" }, &received, pinned); code != "" || info != pinned {
+	if info, code := probeLink(ctx, remoteProbeDeadline, dial, func() string { return "" }, &received, pinned); code != "" || info != alive {
 		t.Fatalf("probe = %+v %q", info, code)
 	}
 }

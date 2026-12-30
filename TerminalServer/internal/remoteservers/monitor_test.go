@@ -138,6 +138,12 @@ func TestRemoteServersLookForTheSameServerOnTheLocalNetwork(t *testing.T) {
 		t.Fatalf("dialled %q, want %q", seen, want)
 	}
 
+	registry.networkUp = func() bool { return false }
+	registry.avoid(entry, &Link{host: "mini.local", reached: "10.0.0.1"})
+	if len(entry.avoided) != 0 {
+		t.Fatal("blamed an address for this Mac's own lost network")
+	}
+	registry.networkUp = func() bool { return true }
 	registry.avoid(entry, &Link{host: "mini.local", reached: "10.0.0.1"})
 	if registry.look(t.Context(), entry, current) != nil || len(dials.seen()) != len(seen)+1 {
 		t.Fatalf("tried an avoided address: %q", dials.seen()[len(seen):])
@@ -194,6 +200,54 @@ func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 	lanFails.Store(false)
 	vpnDown.Store(true)
 	kickUntil(t, registry, routeIs("lan"))
+
+	// Retry gives it another chance too.
+	vpnDown.Store(false)
+	lanFails.Store(true)
+	kickUntil(t, registry, routeIs("vpn"))
+	lanFails.Store(false)
+	rows, _ := registry.List()
+	if code := registry.Retry(rows[0].ID); code != "" {
+		t.Fatal(code)
+	}
+	eventually(t, routeIs("lan"))
+}
+
+func TestRemoteServersDoNotBlameAnAddressForARestart(t *testing.T) {
+	t.Parallel()
+	var current atomic.Pointer[string]
+	first, second := testRemoteEpoch, strings.Repeat("e", 32)
+	current.Store(&first)
+	dials := &fakeDials{answer: func(ctx context.Context, host string) (*Link, Failure) {
+		route := "lan"
+		switch host {
+		case "100.64.0.1":
+			route = "vpn"
+		case "100.64.0.9", "mini.local":
+			return refuse(ctx, host)
+		}
+		made := fakeNetworkLink(route, testRemoteInstallation, func() {})
+		made.Info.Epoch, made.host, made.reached = *current.Load(), host, host
+		info := made.Info
+		made.probe = func(context.Context) (Probe, string) {
+			if info.Epoch != *current.Load() {
+				return Probe{}, "connection_lost"
+			}
+			return info, ""
+		}
+		return made, Failure{}
+	}}
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, dials.configure,
+		func(r *Registry) { r.timing.firstRetry = 10 * time.Millisecond })
+	t.Cleanup(registry.Close)
+	waitForRow(t, registry, "connected", "")
+
+	current.Store(&second)
+	kickUntil(t, registry, func() bool {
+		rows, _ := registry.List()
+		return rows[0].Route == "lan" && rows[0].Endpoint.Epoch == second
+	})
 }
 
 func TestRemoteServersDoNotLookFromTheLocalNetwork(t *testing.T) {
