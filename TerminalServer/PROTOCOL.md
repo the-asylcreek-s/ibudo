@@ -1978,13 +1978,42 @@ Send these requests to the viewing Mac's local server.
 | Method | Payload | Result |
 | --- | --- | --- |
 | `servers.list` | `{}` | `{"colorPalette":["#3B82F6",...],"local":{"hostname":"book","protocolVersion":3,"minimumProtocolVersion":3,"build":"...","serverVersion":"0.1.0","deviceKind":"mini"},"servers":[row]}`. Minimum protocol version, build, server version and device kind are optional. Only the direct signed owner GUI receives `colorPalette` and row colours; other peers get neither. An empty registry returns `"servers":[]`. |
-| `servers.add` | `{"profileID":"<UUID>","displayName":"Studio Mac"}` | A saved row. The optional display name defaults to the probed hostname when omitted or blank. A new Add waits up to 25 seconds for SSH discovery, forwarding, and the wire probe, then pins and saves the result. A repeated Add for a saved profile returns its current row. In-flight Adds for the same profile share the first request's attempt. Disconnect cancels that attempt unless the save commits first. |
+| `servers.add` | `{"profileID":"<UUID>","displayName":"Studio Mac"}` or `{"address":"mini.local","code":"ABCD-EFGH-JKLM","displayName":"Studio Mac"}` | A saved row. The optional display name defaults to the probed hostname when omitted or blank. A new Add waits up to 25 seconds, then pins and saves the result. See Adding with an SSH profile and Adding with a code. |
 | `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected forward or wakes an offline row. Retry during an active connection attempt, on an off row, or for an absent row succeeds without starting another attempt. |
 | `servers.kick` | `{}` | `{}`. Called when this Mac wakes or its network returns. Every running row probes its link now, keeping it when the probe passes, and a row waiting to reconnect retries at once. Off rows stay off, and a kick does not reset the reconnect budget. |
 | `servers.remove` | `{"id":"<row UUID>"}` | `{}`. Saves the removal, withdraws the endpoint, and stops the owned local forward. An absent row succeeds. |
 | `servers.setColor` | `{"id":"<row UUID>","color":"#RRGGBB"}` | `{}`. Saves the row's colour (stored upper case) and advances the cursor. An absent row fails with `registry_unavailable`. |
 | `servers.rename` | `{"id":"<row UUID>","displayName":"Studio Mac"}` | `{}`. Saves the name and advances the cursor when the name changes. An absent row fails with `registry_unavailable`. |
 | `servers.setEnabled` | `{"id":"<row UUID>","enabled":true}` | `{}`. Saves the enabled state and advances the cursor when it changes. Turning a row off stops the owned local forward, withdraws its endpoint, clears any offline reason, and stops reconnecting. Turning it on resumes connecting with the same row and installation pin. An absent row fails with `registry_unavailable`. |
+
+#### Adding with an SSH profile
+
+The Add runs SSH discovery, forwarding, and the wire probe. A repeated Add for a
+saved profile returns its current row. In-flight Adds for the same profile share
+the first request's attempt. Disconnect cancels that attempt unless the save
+commits first. A profile that leads to a Mac saved only over the network is put
+on that row, which keeps its name, colour and state. The SSH connection that
+proved it is closed, and the connection in use stays.
+
+#### Adding with a code
+
+The payload has `profileID`, or both `address` and `code`; anything else is
+`invalid_request`. `address` is a host name or IP address with an optional
+port, 2704 by default. An IPv6 address may be in brackets. Only private
+addresses are dialled, whatever a name resolves to. The server connects, pairs
+with the code (see Network connections), then opens a signed-in stream and checks
+versions. It saves the address as typed, without the port. Adds by code run one
+at a time.
+
+A Mac has one row. If it is already saved, the row gets the new network part
+and secret, keeps its name and colour (`displayName` is ignored), is turned on
+and reconnects. That is also how a Mac that reports `not_paired` is added
+again. This Mac itself is `duplicate_server`.
+
+The other Mac replaces its secret when pairing succeeds. So when the check
+after it fails, a saved row keeps the new secret and network part and the Add
+still returns the failure; a new Mac is not saved. After a lost reply, adding
+again with a new code gives the same row.
 
 Add and Rename trim surrounding whitespace from display names. Invalid UTF-8
 or a trimmed name over 255 bytes fails with `invalid_request`. Rename also
@@ -1993,7 +2022,7 @@ rejects an empty name.
 Rows contain `id`, `displayName`, `installationID`, and `status`.
 `profileID` is absent from a server that is saved without an SSH profile.
 A connected row has `route`, the way it is reached: `lan`, `vpn`, or `ssh`.
-This server only connects over `ssh`.
+`vpn` is an address in `100.64.0.0/10`; any other network address is `lan`.
 Optional fields are `color` (`#RRGGBB`, owner GUI only), `disabled` (`true`
 when turned off; omitted when enabled), `profileLabel` and
 `target` from the most recently loaded SSH profile, and `hostname`,
@@ -2011,7 +2040,7 @@ and epoch on the forwarded connection and refresh the list on a mismatch.
 A successful probe with unchanged identity does not advance the cursor.
 
 An Add error has the standard `code` and `message` fields, with `phase` when a
-connection or save step failed. Phases are `connect`, `findServer`, and
+connection or save step failed. Phases are `connect`, `findServer`, `pair`, and
 `checkVersion`. Use the phase to place the error in the Add sheet. The same
 reason codes can appear in a saved row where applicable.
 
@@ -2025,23 +2054,30 @@ reason codes can appear in a saved row where applicable.
 | `viewer_version_lower` | The viewer has the lower version in the first failed comparison. |
 | `remote_version_lower` | The remote has the lower version in the first failed comparison. |
 | `version_mismatch` | Legacy viewer helpers report an undirected terminal protocol mismatch. |
-| `identity_mismatch` | A saved server's endpoint answered with a different installation ID. Retry keeps the original pin. |
+| `network_unreachable` | No signed-in stream opened at the network address, or the check on it failed without a more specific diagnosis. |
+| `public_address` | Adding only: the address is not private. A saved row whose name now resolves to a public address reports `network_unreachable`. |
+| `wrong_code` | The code is wrong or malformed. |
+| `code_expired` | The code has expired, was already used, or had too many wrong tries. |
+| `network_unavailable` | The other Mac could not save the pairing. |
+| `not_paired` | The other Mac refuses this one's secret, or none is saved. |
+| `identity_mismatch` | A saved server's endpoint answered with a different installation ID, or a network address answered with a different key. Retry keeps the original pin. |
 | `duplicate_server` | A new profile reached this Mac's installation or one already saved. |
-| `connection_lost` | An established forward exited, its health probe failed without a specific diagnosis, or its remote epoch changed. |
+| `connection_lost` | An established connection ended, its health probe failed without a specific diagnosis, or its remote epoch changed. |
 | `registry_unavailable` | The registry is invalid or unreadable, could not be saved, is stopping, or has reached its 64-row limit. |
 
 The probe accepts overlapping terminal ranges (see Terminal protocol range), checking
 `hello` first, and requires the host envelope version to equal 1 in a framed `server.info`
 reply with the matching request ID. A malformed advertised range fails as `ssh_failed`.
-A successful probe carries the remote's normalised range. Retry and live monitoring use the same comparison. A
+Over the network, a probe that would fail as `ssh_failed` fails as
+`network_unreachable`. A successful probe carries the remote's normalised range. Retry and live monitoring use the same comparison. A
 saved row retains a known mismatch while a new connection attempt is in progress.
 
 Invalid payloads use `invalid_request`. Mutation requests from other peers
 use `local_owner_required`. Standard envelope errors still apply. Errors and
 saved state do not contain SSH output or credentials. List retains the entry
 revision, so a racing publish either appears in the snapshot or wakes the
-next `changes.wait`. After a lost Add reply, refresh and look up the row by
-`profileID` before attempting another Add.
+next `changes.wait`. After a lost reply to an Add by profile, refresh and look
+up the row by `profileID` before attempting another Add.
 
 Discovery uses the owner's normal SSH config, including host aliases, agent
 settings, and proxies. It passes the local daemon socket's path relative to
@@ -2071,7 +2107,29 @@ A row needs a profile ID, a `network` part, or both, and no two rows share a
 profile ID. `network` has 1 to 32 addresses, each an IP address or a host name
 of at most 253 characters, of `kind` `lan` or `vpn`. It holds no secret.
 `servers.list` leaves it out because any peer can list. A
-malformed or unreadable file leaves this registry unavailable. The daemon
+malformed or unreadable file leaves this registry unavailable.
+
+The secrets are in `remote-server-keys.json` beside it, mode 0600:
+
+```json
+{"version":1,"secrets":{"<installation ID>":"<secret>"}}
+```
+
+A secret is saved before the row that needs it and deleted after its row. An
+unreadable keys file leaves SSH rows working; network rows are `not_paired`,
+and only pairing again writes over the file.
+
+A row with a network part is tried over the network first, at its first
+address, and then over SSH if it has a profile. A network connection keeps the
+same local socket and channels opened ahead, with one signed-in stream for each
+and no second forward. The address is resolved once, when connecting. When a
+stream cannot be opened the link is checked at once instead of at the next
+check. A row that is `not_paired` and has no profile stays offline without
+retrying, and `servers.kick` does nothing for it: `servers.retry`, turning it
+off and on, or adding it again tries once more. It does not count towards
+turning the server off.
+
+The daemon
 reloads saved rows at startup, leaves disabled rows off without starting
 connection attempts, and retries enabled rows with increasing delays up to 30
 seconds. While connected, it uses fresh Unix connections for `hello` and

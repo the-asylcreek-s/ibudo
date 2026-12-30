@@ -21,7 +21,7 @@ func (h *hostServices) invalidateRemoteServers() uint64 {
 func (h *hostServices) startRemoteServers(dir, socket string) {
 	home, _ := h.userHomeDir()
 	relative := remoteservers.SocketRelative(socket, home)
-	h.remoteServers = remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, h.recordOwnerEvent, h.remoteServerProfile,
+	h.remoteServers = remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, h.recordOwnerEvent, h.remoteServerProfile,
 		func(ctx context.Context, profile sshprofile.Profile, remoteSocket string) (*remoteservers.Link, remoteservers.Failure) {
 			return remoteservers.Connect(ctx, "/usr/bin/ssh", relative, profile, remoteSocket)
 		})
@@ -94,16 +94,26 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 	case "servers.add":
 		var request struct {
 			ProfileID   string `json:"profileID"`
+			Address     string `json:"address"`
+			Code        string `json:"code"`
 			DisplayName string `json:"displayName"`
 		}
-		if !utf8.Valid(payload) || hostapi.Decode(payload, &request) != nil || !hostapi.ValidUUID(request.ProfileID) {
+		if !utf8.Valid(payload) || hostapi.Decode(payload, &request) != nil {
 			return nil, remoteservers.Failure{Code: "invalid_request"}
 		}
 		name := strings.TrimSpace(request.DisplayName)
 		if len(name) > remoteservers.NameLimit {
 			return nil, remoteservers.Failure{Code: "invalid_request"}
 		}
-		return h.remoteServers.Add(ctx, request.ProfileID, name)
+		// A profile, or an address with its code.
+		address := strings.TrimSpace(request.Address)
+		switch {
+		case hostapi.ValidUUID(request.ProfileID) && address == "" && request.Code == "":
+			return h.remoteServers.Add(ctx, request.ProfileID, name)
+		case request.ProfileID == "" && address != "" && request.Code != "":
+			return h.remoteServers.AddByCode(ctx, address, request.Code, name)
+		}
+		return nil, remoteservers.Failure{Code: "invalid_request"}
 	case "servers.rename":
 		var request struct {
 			ID          string `json:"id"`

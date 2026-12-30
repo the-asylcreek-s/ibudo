@@ -17,10 +17,14 @@ import (
 // startNetwork serves paired devices on address while the saved setting is on. A network
 // connection is never a Unix socket, so it is never the owner and cannot provision.
 func (h *hostServices) startNetwork(dir, address string) {
-	hostname, _ := os.Hostname()
-	self := network.Peer{ID: h.identity.ServerID, Name: hostname, DeviceKind: h.deviceKind}
-	h.network = network.Open(dir, address, self, h.owner.handle, func() { h.invalidate(hostapi.DomainNetwork) })
+	h.network = network.Open(dir, address, h.peer(), h.owner.handle, func() { h.invalidate(hostapi.DomainNetwork) })
 	h.network.Start()
+}
+
+// peer is this Mac as it describes itself when pairing, on either side.
+func (h *hostServices) peer() network.Peer {
+	hostname, _ := os.Hostname()
+	return network.Peer{ID: h.identity.ServerID, Name: hostname, DeviceKind: h.deviceKind}
 }
 
 func (h *hostServices) executeNetwork(ctx context.Context, method string, payload json.RawMessage) (any, string) {

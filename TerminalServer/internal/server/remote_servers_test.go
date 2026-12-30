@@ -47,7 +47,7 @@ func TestRemoteServersHostService(t *testing.T) {
 	profileReader := func(_ context.Context, id string) (sshprofile.Profile, string) {
 		return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 	}
-	registry := remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
+	registry := remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil, profileReader, connect)
 	h.remoteServers = registry
 	t.Cleanup(registry.Close)
 	peer := context.Background()
@@ -214,7 +214,7 @@ func TestRemoteServersHostService(t *testing.T) {
 
 	registry.Close()
 	<-second.closed
-	registry = remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
+	registry = remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil, profileReader, connect)
 	h.remoteServers = registry
 	t.Cleanup(registry.Close)
 	third := nextAttempt()
@@ -268,6 +268,41 @@ func TestRemoteServersHostService(t *testing.T) {
 	}
 }
 
+func TestRemoteServersAddByAddressAndCode(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	h, err := newHostServices(dir, "local-epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil, h.remoteServerProfile, nil)
+	h.remoteServers = registry
+	t.Cleanup(registry.Close)
+	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
+	call := func(payload string) *hostapi.Error {
+		return h.execute(owner, hostapi.Request{Version: 1, ID: "fixture", Identity: &h.identity, Method: "servers.add", Payload: json.RawMessage(payload)}).Error
+	}
+
+	for _, payload := range []string{
+		`{}`,
+		`{"displayName":"mini"}`,
+		`{"address":"mini.local"}`,
+		`{"code":"ABCD-EFGH-JKLM"}`,
+		`{"address":"  ","code":"ABCD-EFGH-JKLM"}`,
+		`{"profileID":"` + testRemoteProfileID + `","address":"mini.local","code":"ABCD-EFGH-JKLM"}`,
+		`{"profileID":"` + testRemoteProfileID + `","code":"ABCD-EFGH-JKLM"}`,
+	} {
+		if got := call(payload); got == nil || got.Code != "invalid_request" || got.Phase != "" {
+			t.Errorf("%s: %+v", payload, got)
+		}
+	}
+	// A public address gets as far as dialling, and no further.
+	got := call(`{"address":" 203.0.113.7 ","code":"ABCD-EFGH-JKLM"}`)
+	if got == nil || got.Code != "public_address" || got.Phase != "connect" {
+		t.Fatalf("public address: %+v", got)
+	}
+}
+
 func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 	for _, fixture := range remoteVersionFixtures {
 		t.Run(fixture.name, func(t *testing.T) {
@@ -291,7 +326,7 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 			var holdRetry atomic.Bool
 			registryPath := filepath.Join(dir, "remote-servers.json")
 			start := func() *remoteservers.Registry {
-				registry := remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil,
+				registry := remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil,
 					func(_ context.Context, id string) (sshprofile.Profile, string) {
 						return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 					},
@@ -417,7 +452,7 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 		return sshprofile.Profile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
 	}
 	startRegistry := func() *remoteservers.Registry {
-		registry := remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
+		registry := remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil, profileReader, connect)
 		h.remoteServers = registry
 		return registry
 	}
@@ -604,7 +639,7 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	profileReader := func(_ context.Context, id string) (sshprofile.Profile, string) {
 		return sshprofile.Profile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
 	}
-	registry := remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
+	registry := remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil, profileReader, connect)
 	h.remoteServers = registry
 	defer func() {
 		select {

@@ -1,0 +1,141 @@
+package remoteservers
+
+import (
+	"cmp"
+	"context"
+	"net"
+	"slices"
+	"strconv"
+
+	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/network"
+)
+
+// AddByCode pairs with the Mac at address, using the code it shows, and saves it. A Mac that is
+// already saved keeps its row, which gets the network route and is turned on.
+func (r *Registry) AddByCode(ctx context.Context, address, code, displayName string) (Row, Failure) {
+	host, port, ok := splitAddress(address)
+	if !ok {
+		return Row{}, Failure{Code: "invalid_request"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, remoteAddTimeout)
+	defer cancel()
+	// One at a time: a pairing replaces the secret of the one before, and two must not make two rows.
+	select {
+	case r.codes <- struct{}{}:
+		defer func() { <-r.codes }()
+	case <-ctx.Done():
+		return Row{}, Failure{"network_unreachable", "connect"}
+	}
+	r.mu.Lock()
+	if r.unavailable || r.ctx.Err() != nil {
+		r.mu.Unlock()
+		return Row{}, Failure{Code: "registry_unavailable"}
+	}
+	r.workers.Add(1)
+	r.mu.Unlock()
+	defer r.workers.Done()
+	stop := context.AfterFunc(r.ctx, cancel)
+	defer stop()
+
+	dialCtx, dialled := context.WithTimeout(ctx, directDialLimit)
+	conn, err := network.DialTCP(dialCtx, net.JoinHostPort(host, strconv.Itoa(int(port))))
+	dialled()
+	// The errors of network are named by their codes.
+	if err != nil {
+		return Row{}, Failure{err.Error(), "connect"}
+	}
+	kind := network.AddressKind(conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr())
+	paired, err := network.Pair(ctx, conn, code, r.self)
+	if err != nil {
+		return Row{}, Failure{err.Error(), "pair"}
+	}
+	saved := SavedNetwork{Key: paired.Key, Port: port, Addresses: []hostapi.NetworkAddress{{Address: host, Kind: kind}}}
+	link, failure := connectDirect(ctx, r.installation, paired.Secret, saved)
+	if link != nil && link.Info.InstallationID != paired.Server.ID {
+		link.Close()
+		link, failure = nil, Failure{"identity_mismatch", "checkVersion"}
+	}
+	return r.savePaired(ctx, paired.Server.ID, paired.Secret, &saved, displayName, link, failure)
+}
+
+// savePaired puts a pairing into the registry. link is nil when the check after it failed.
+func (r *Registry) savePaired(ctx context.Context, installation, secret string, saved *SavedNetwork, displayName string, link *Link, failure Failure) (Row, Failure) {
+	kept := false
+	defer func() {
+		if !kept && link != nil {
+			link.Close()
+		}
+	}()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// Load refuses a file that holds this Mac.
+	if installation == r.installation {
+		return Row{}, Failure{"duplicate_server", "checkVersion"}
+	}
+	index := slices.IndexFunc(r.entries, func(entry *remoteServerEntry) bool { return entry.row.InstallationID == installation })
+	var row Row
+	if index >= 0 {
+		// The other Mac has already replaced the old secret, so the new one is saved even when
+		// the check failed.
+		row = r.entries[index].row
+		row.Status, row.Reason, row.Endpoint, row.Route = "connecting", nil, nil, ""
+	} else {
+		if link == nil {
+			return Row{}, failure
+		}
+		if ctx.Err() != nil || r.ctx.Err() != nil {
+			return Row{}, Failure{"network_unreachable", "checkVersion"}
+		}
+		id, err := hostapi.NewUUID()
+		if err != nil || len(r.entries)+len(r.adding) >= remoteServerLimit {
+			return Row{}, Failure{"registry_unavailable", "checkVersion"}
+		}
+		row = Row{SavedServer: SavedServer{
+			ID: id, DisplayName: cmp.Or(displayName, link.Info.Hostname), InstallationID: installation,
+		}}
+	}
+	row.Network, row.Disabled = saved, false
+	if link != nil {
+		row.Color = cmp.Or(row.Color, r.nextColor())
+		row.setConnected(link)
+	}
+	rows := r.savedRows("")
+	if index >= 0 {
+		rows[index] = row.SavedServer
+	} else {
+		rows = append(rows, row.SavedServer)
+	}
+	// The secret first, so that no saved row is left without one.
+	r.secrets[installation] = secret
+	if saveKeys(r.keysPath, r.secrets) != nil || Save(r.path, rows) != nil {
+		return Row{}, Failure{"registry_unavailable", "checkVersion"}
+	}
+	if index < 0 {
+		r.start(row, link)
+	} else {
+		entry := r.entries[index]
+		if entry.stop != nil {
+			entry.stop()
+		}
+		entry.row = row
+		r.launchSupervisor(entry, row, link)
+	}
+	kept = true
+	r.invalidate()
+	return row, failure
+}
+
+// splitAddress reads a host name or IP address with an optional port. An IPv6 address may be in
+// brackets.
+func splitAddress(address string) (host string, port uint16, ok bool) {
+	host, number, err := net.SplitHostPort(address)
+	if err != nil {
+		host, number = address, strconv.Itoa(network.Port)
+		if len(host) > 2 && host[0] == '[' && host[len(host)-1] == ']' {
+			host = host[1 : len(host)-1]
+		}
+	}
+	parsed, err := strconv.ParseUint(number, 10, 16)
+	return host, uint16(parsed), err == nil && parsed != 0 && validHost(host)
+}

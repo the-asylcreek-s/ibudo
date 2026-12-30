@@ -12,6 +12,7 @@ import (
 
 	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/network"
 	"ibudo-terminal-server/internal/sshprofile"
 )
 
@@ -115,6 +116,8 @@ type Registry struct {
 	path         string
 	keysPath     string
 	installation string
+	self         network.Peer  // this Mac, as it tells a Mac it pairs with
+	codes        chan struct{} // holds one add by code at a time
 	loadProfile  func(context.Context, string) (sshprofile.Profile, string)
 	connect      remoteServerConnect
 	networkUp    func() bool
@@ -130,8 +133,10 @@ type Registry struct {
 	unavailable  bool
 }
 
-func New(dir, installation string, invalidate func() uint64, record func(activity.Event), loadProfile func(context.Context, string) (sshprofile.Profile, string), connect remoteServerConnect) *Registry {
-	return newRegistry(dir, installation, invalidate, record, loadProfile, connect, localNetworkUp)
+func New(dir string, self network.Peer, invalidate func() uint64, record func(activity.Event), loadProfile func(context.Context, string) (sshprofile.Profile, string), connect remoteServerConnect) *Registry {
+	r := newRegistry(dir, self.ID, invalidate, record, loadProfile, connect, localNetworkUp)
+	r.self = self
+	return r
 }
 
 func newRegistry(dir, installation string, invalidate func() uint64, record func(activity.Event), loadProfile func(context.Context, string) (sshprofile.Profile, string), connect remoteServerConnect, networkUp func() bool) *Registry {
@@ -139,6 +144,7 @@ func newRegistry(dir, installation string, invalidate func() uint64, record func
 	r := &Registry{
 		path: filepath.Join(dir, "remote-servers.json"), keysPath: filepath.Join(dir, keysName), installation: installation, invalidate: invalidate, record: record,
 		loadProfile: loadProfile, connect: connect, networkUp: networkUp, ctx: ctx, cancel: cancel, adding: make(map[string]*remoteServerAdd),
+		codes: make(chan struct{}, 1),
 	}
 	saved, err := Load(r.path, installation)
 	r.unavailable = err != nil
@@ -259,9 +265,35 @@ func (r *Registry) connectAndSave(ctx context.Context, profileID, displayName st
 		return Row{}, Failure{"duplicate_server", "checkVersion"}
 	}
 	for _, entry := range r.entries {
-		if entry.row.InstallationID == link.Info.InstallationID {
+		if entry.row.InstallationID != link.Info.InstallationID {
+			continue
+		}
+		if entry.row.ProfileID != "" {
 			return Row{}, Failure{"duplicate_server", "checkVersion"}
 		}
+		// A Mac saved only over the network gains a second way in. The link has proved the
+		// profile and is closed, and the one in use stays.
+		rows := r.savedRows("")
+		for i := range rows {
+			if rows[i].ID == entry.row.ID {
+				rows[i].ProfileID = profileID
+			}
+		}
+		if Save(r.path, rows) != nil {
+			return Row{}, Failure{"registry_unavailable", "checkVersion"}
+		}
+		entry.row.ProfileID = profileID
+		entry.row.setProfile(profile)
+		// An offline row may be waiting for the user, and this is the user.
+		if entry.row.Status == "offline" {
+			select {
+			case entry.retry <- struct{}{}:
+			default:
+			}
+		}
+		r.invalidate()
+		r.finishAdd(profileID, pending, entry.row, Failure{})
+		return entry.row, Failure{}
 	}
 	id, err := hostapi.NewUUID()
 	if err != nil {
