@@ -3,6 +3,7 @@ package remoteservers
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net"
 	"slices"
 	"strconv"
@@ -58,22 +59,19 @@ func (r *Registry) AddByCode(ctx context.Context, address, code, displayName str
 		return Row{}, Failure{err.Error(), "pair"}
 	}
 	saved := SavedNetwork{Key: paired.Key, Port: port, Typed: host}
-	// Giving up on this check costs the user the code, so it gets longer than a race allows.
 	link, failure := expect(paired.InstallationID, r.over(saved, paired.Secret, host, limit(reached, remoteProbeDeadline)))(ctx)
 	if link != nil {
 		if failure = link.serve(); failure.Code != "" {
 			link = nil
 		}
 	}
-	if failure.Code != "" {
-		// The address and the code were right.
-		failure.Phase = "checkVersion"
-	}
-	return r.savePaired(ctx, paired.InstallationID, paired.Secret, &saved, displayName, link, failure)
+	paired.Name = cmp.Or(displayName, paired.Name, host)
+	return r.savePaired(ctx, paired, &saved, link, failure.Code)
 }
 
-// savePaired puts a pairing into the registry. link is nil when the check after it failed.
-func (r *Registry) savePaired(ctx context.Context, installation, secret string, saved *SavedNetwork, displayName string, link *Link, failure Failure) (Row, Failure) {
+// savePaired puts a pairing into the registry. The code is used up by now, so a check after it
+// that failed, for the reason in code and with no link, is left to the row to try again.
+func (r *Registry) savePaired(ctx context.Context, paired network.Paired, saved *SavedNetwork, link *Link, code string) (Row, Failure) {
 	kept := false
 	defer func() {
 		if !kept && link != nil {
@@ -83,10 +81,10 @@ func (r *Registry) savePaired(ctx context.Context, installation, secret string, 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	// Load refuses a file that holds this Mac.
-	if installation == r.installation {
+	if paired.InstallationID == r.installation {
 		return Row{}, Failure{"duplicate_server", "checkVersion"}
 	}
-	index := slices.IndexFunc(r.entries, func(entry *remoteServerEntry) bool { return entry.row.InstallationID == installation })
+	index := slices.IndexFunc(r.entries, func(entry *remoteServerEntry) bool { return entry.row.InstallationID == paired.InstallationID })
 	var row Row
 	if index >= 0 {
 		row = r.entries[index].row
@@ -98,14 +96,13 @@ func (r *Registry) savePaired(ctx context.Context, installation, secret string, 
 		if row.Network.Key != saved.Key {
 			return Row{}, Failure{"identity_mismatch", "checkVersion"}
 		}
-		// The other Mac has already replaced the secret, so the new one is saved even when the
-		// check failed.
-		row.setConnecting()
 	} else {
-		if link == nil {
-			return Row{}, failure
+		// Another Mac answered than the one that paired.
+		if code == "identity_mismatch" {
+			return Row{}, Failure{code, "checkVersion"}
 		}
-		if ctx.Err() != nil || r.ctx.Err() != nil {
+		// The user gave up. Running out of time is no reason to lose the code.
+		if errors.Is(ctx.Err(), context.Canceled) || r.ctx.Err() != nil {
 			return Row{}, Failure{"network_unreachable", "checkVersion"}
 		}
 		id, err := hostapi.NewUUID()
@@ -113,12 +110,13 @@ func (r *Registry) savePaired(ctx context.Context, installation, secret string, 
 			return Row{}, Failure{"registry_unavailable", "checkVersion"}
 		}
 		row = Row{SavedServer: SavedServer{
-			ID: id, DisplayName: cmp.Or(displayName, link.Info.Hostname), InstallationID: installation,
+			ID: id, DisplayName: paired.Name, InstallationID: paired.InstallationID,
 		}}
 	}
 	row.Network, row.Disabled = saved, false
+	row.Color = cmp.Or(row.Color, r.nextColor())
+	row.setConnecting()
 	if link != nil {
-		row.Color = cmp.Or(row.Color, r.nextColor())
 		row.setConnected(link)
 	}
 	rows := r.savedRows("")
@@ -128,7 +126,7 @@ func (r *Registry) savePaired(ctx context.Context, installation, secret string, 
 		rows = append(rows, row.SavedServer)
 	}
 	// The secret first, so that no saved row is left without one.
-	r.secrets[installation] = secret
+	r.secrets[paired.InstallationID] = paired.Secret
 	if saveKeys(r.keysPath, r.secrets) != nil || Save(r.path, rows) != nil {
 		return Row{}, Failure{"registry_unavailable", "checkVersion"}
 	}
@@ -140,7 +138,7 @@ func (r *Registry) savePaired(ctx context.Context, installation, secret string, 
 	kept = true
 	r.invalidate()
 	row.Network = nil // as in List
-	return row, failure
+	return row, Failure{}
 }
 
 // splitAddress reads a host name or IP address with an optional port. An IPv6 address may be in

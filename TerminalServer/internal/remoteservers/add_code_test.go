@@ -50,7 +50,7 @@ func TestRemoteServersAddByCode(t *testing.T) {
 	}
 
 	added, failure := registry.AddByCode(t.Context(), mac.relay.address, code, "")
-	if failure.Code != "" || added.Status != "connected" || added.Route != "lan" || added.DisplayName != "fixture" ||
+	if failure.Code != "" || added.Status != "connected" || added.Route != "lan" || added.DisplayName != "mini" ||
 		added.Color != Palette[0] || added.InstallationID != testRemoteInstallation || added.Network != nil {
 		t.Fatalf("add: %+v, %+v", added, failure)
 	}
@@ -79,7 +79,7 @@ func TestRemoteServersAddByCode(t *testing.T) {
 	reachFor(t, added)
 	waitForRow(t, registry, "offline", "not_paired")
 	again, failure := registry.AddByCode(t.Context(), mac.relay.address, mac.code(t), "ignored")
-	if failure.Code != "" || again.ID != added.ID || again.DisplayName != "fixture" || again.Status != "connected" {
+	if failure.Code != "" || again.ID != added.ID || again.DisplayName != "mini" || again.Status != "connected" {
 		t.Fatalf("add again: %+v, %+v", again, failure)
 	}
 	if rows, _ := registry.List(); len(rows) != 1 || loadKeys(keys)[testRemoteInstallation] == secret {
@@ -90,25 +90,26 @@ func TestRemoteServersAddByCode(t *testing.T) {
 func TestRemoteServersAddByCodeGivesAVPNNameMoreTime(t *testing.T) {
 	t.Parallel()
 	mac := newTestMac(t)
-	var limit time.Duration
+	limits := make(chan time.Duration, 1)
 	registry := newRegistry(t.TempDir(), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
 		func() bool { return true }, func(r *Registry) {
 			r.self = testViewer
 			r.tunnelled = func(address string) bool { return address == "127.0.0.1" }
 			r.dial = func(_ context.Context, _, _, _ string, _ uint16, _ string, given time.Duration) (*Link, Failure) {
-				limit = given
+				select {
+				case limits <- given:
+				default: // the saved row, trying again
+				}
 				return nil, Failure{"network_unreachable", "connect"}
 			}
 		})
 	t.Cleanup(registry.Close)
 	_, port, _ := net.SplitHostPort(mac.relay.address)
-	_, failure := registry.AddByCode(t.Context(), net.JoinHostPort("localhost", port), mac.code(t), "")
-	if limit != vpnLimit {
-		t.Fatalf("checked for up to %v, want %v", limit, vpnLimit)
-	}
-	// Pairing worked, so the address was right.
-	if failure != (Failure{"network_unreachable", "checkVersion"}) {
+	if _, failure := registry.AddByCode(t.Context(), net.JoinHostPort("localhost", port), mac.code(t), ""); failure.Code != "" {
 		t.Fatalf("failure = %+v", failure)
+	}
+	if limit := <-limits; limit != vpnLimit {
+		t.Fatalf("checked for up to %v, want %v", limit, vpnLimit)
 	}
 }
 
@@ -227,23 +228,30 @@ func TestRemoteServersAddByCodeToADifferentVersion(t *testing.T) {
 	mac := newTestMac(t)
 	newer := versionedRemoteProbeFrames(remoteVersionFixtures[0].terminal, remoteVersionFixtures[0].host)
 	mac.frames.Store(&newer)
-	mismatch := Failure{remoteViewerVersionLower, "checkVersion"}
 
 	dir := t.TempDir()
 	registry := codeRegistry(t, dir, nil)
-	if _, failure := registry.AddByCode(t.Context(), mac.relay.address, mac.code(t), ""); failure != mismatch {
-		t.Fatalf("new Mac: %+v", failure)
+	added, failure := registry.AddByCode(t.Context(), mac.relay.address, mac.code(t), "")
+	if failure.Code != "" || added.Status != "connecting" || added.DisplayName != "mini" || added.Color == "" {
+		t.Fatalf("new Mac: %+v, %+v", added, failure)
 	}
-	if rows, _ := registry.List(); len(rows) != 0 || len(savedIn(t, dir)) != 0 || len(loadKeys(filepath.Join(dir, keysName))) != 0 {
-		t.Fatalf("saved a new Mac: %+v", rows)
+	if len(savedIn(t, dir)) != 1 || loadKeys(filepath.Join(dir, keysName))[testRemoteInstallation] == "" {
+		t.Fatal("the new Mac was not saved")
 	}
+	waitForRow(t, registry, "offline", remoteViewerVersionLower)
+	// Updated.
+	same := goodRemoteProbeFrames()
+	mac.frames.Store(&same)
+	registry.Kick()
+	waitForRow(t, registry, "connected", "")
+	mac.frames.Store(&newer)
 
 	// The other Mac has replaced the secret by now, so a saved one keeps the new one.
 	saved, old := mac.pair(t)
 	saved.Disabled = true
 	dir = savedDirect(t, saved, old)
 	registry = codeRegistry(t, dir, nil)
-	if _, failure := registry.AddByCode(t.Context(), mac.relay.address, mac.code(t), ""); failure != mismatch {
+	if _, failure := registry.AddByCode(t.Context(), mac.relay.address, mac.code(t), ""); failure.Code != "" {
 		t.Fatalf("saved Mac: %+v", failure)
 	}
 	if secret := loadKeys(filepath.Join(dir, keysName))[testRemoteInstallation]; secret == "" || secret == old {
@@ -253,6 +261,22 @@ func TestRemoteServersAddByCodeToADifferentVersion(t *testing.T) {
 		t.Fatalf("saved: %+v", rows)
 	}
 	waitForRow(t, registry, "offline", remoteViewerVersionLower)
+}
+
+func TestRemoteServersAddByCodeWhenAnotherMacAnswersTheCheck(t *testing.T) {
+	t.Parallel()
+	mac := newTestMac(t)
+	other := goodRemoteProbeFrames()
+	other.info = strings.ReplaceAll(other.info, testRemoteInstallation, strings.Repeat("3", 32))
+	mac.frames.Store(&other)
+	dir := t.TempDir()
+	registry := codeRegistry(t, dir, nil)
+	if _, failure := registry.AddByCode(t.Context(), mac.relay.address, mac.code(t), ""); failure != (Failure{"identity_mismatch", "checkVersion"}) {
+		t.Fatalf("failure = %+v", failure)
+	}
+	if rows, _ := registry.List(); len(rows) != 0 || len(savedIn(t, dir)) != 0 {
+		t.Fatalf("saved: %+v", rows)
+	}
 }
 
 func TestRemoteServersAddByCodeThatReachesNothing(t *testing.T) {

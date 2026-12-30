@@ -478,10 +478,10 @@ The device sends `POST /v1/pair`, at most 4 KB:
 be empty, and neither has control characters. The reply:
 
 ```json
-{"installationID":"<32 hex>","secret":"<base64url>","proof":"<base64>"}
+{"installationID":"<32 hex>","name":"mini","secret":"<base64url>","proof":"<base64>"}
 ```
 
-`secret` is 32 random bytes in unpadded base64url. Both proofs are HMAC-SHA256
+`name` follows the same rules, and one that breaks them is ignored. `secret` is 32 random bytes in unpadded base64url. Both proofs are HMAC-SHA256
 with the key being the code's 12 characters in upper case without dashes, over
 the joined bytes:
 
@@ -2002,11 +2002,13 @@ The Mac that pairs only claims its installation ID, so it must not take over the
 row of another. The row stays as it is, with `identity_mismatch`, when the key is
 not the saved one, and with `saved_over_ssh` when the row has an SSH profile.
 
-The other Mac replaces its secret when pairing succeeds. So when the check
-after it fails, a row that is already there still gets the new secret and
-network part, and the Add returns the failure with phase `checkVersion`; a new
-row is not saved. After a lost reply, adding again with a new code gives the
-same row.
+The code is used up once pairing succeeds, so the Mac is saved even when the
+check after it fails. The Add then returns a row that is `connecting`, which
+goes on to show what is wrong and connects once it can. The exceptions, for a
+new row only, are a cancelled Add and a check that another installation answers,
+which is `identity_mismatch`. A new row is named `displayName`, or as the other
+Mac calls itself, or by the address. After a lost reply, adding again with a new
+code gives the same row.
 
 Add and Rename trim surrounding whitespace from display names. Invalid UTF-8
 fails with `invalid_request`, and a trimmed name over 255 bytes with
