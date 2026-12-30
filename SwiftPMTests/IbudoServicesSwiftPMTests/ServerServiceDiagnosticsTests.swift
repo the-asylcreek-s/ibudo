@@ -85,6 +85,22 @@ import Testing
     #expect(capture.values.count == 5)
   }
 
+  @Test func theCallsAndCodesOfNetworkConnectionsAreRecordedByName() {
+    for code in [
+      "network_unreachable", "wrong_code", "code_expired", "not_paired", "public_address",
+      "last_route",
+    ] {
+      for method in ["servers.setProfile", "servers.removeProfile"] {
+        let failure = ServerServiceFailure(
+          method: method, requestID: "request",
+          error: ServerServiceError.remote(code: code, message: "PRIVATE_DETAIL"), owner: nil,
+          startedAt: Date())
+        #expect(failure.method == method)
+        #expect(failure.code == code)
+      }
+    }
+  }
+
   @Test func failureClassificationNeverUsesLocalizedErrorText() {
     let errors: [(Error, String)] = [
       (CancellationError(), "cancelled"), (ServerServiceError.staleIdentity, "stale_identity"),

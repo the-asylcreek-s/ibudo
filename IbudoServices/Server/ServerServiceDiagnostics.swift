@@ -49,6 +49,8 @@ public struct ServerServiceFailure: Sendable {
     "version_mismatch", "identity_mismatch", "duplicate_server", "connection_lost",
     "registry_unavailable", "tab_not_found", "id_conflict",
     "network_off", "network_unavailable", "port_in_use",
+    "network_unreachable", "wrong_code", "code_expired", "not_paired", "public_address",
+    "last_route",
     "stale_generation", "stale_session", "helper_unavailable",
     ServerWireVersionMismatch.viewerLower.rawValue, ServerWireVersionMismatch.remoteLower.rawValue,
   ]
@@ -58,7 +60,7 @@ public struct ServerServiceFailure: Sendable {
       "server.info", "storage.status", "changes.wait", "ports.scan", "git.watch",
     ]
     for (prefix, suffixes) in [
-      ("servers", ["list", "add", "retry", "remove", "kick"]),
+      ("servers", ["list", "add", "retry", "remove", "kick", "setProfile", "removeProfile"]),
       ("network", ["read", "setEnabled", "startPairing", "cancelPairing", "removeDevice"]),
       ("files", ["list", "stat", "read", "search", "page", "watch"]),
       ("git.command", ["start", "status", "input", "page", "cancel", "ack"]),

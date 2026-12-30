@@ -39,6 +39,30 @@ public actor RemoteServersService {
     ).value
   }
 
+  public func add(
+    address: String, code: String, displayName: String? = nil, identity: ServerIdentity
+  ) async throws -> RemoteServerRow {
+    try await client.execute(
+      method: "servers.add",
+      payload: AddWithCode(address: address, code: code, displayName: displayName),
+      identity: identity,
+      timeout: 30, returning: RemoteServerRow.self
+    ).value
+  }
+
+  public func setProfile(_ profileID: UUID, id: UUID, identity: ServerIdentity) async throws {
+    _ = try await client.execute(
+      method: "servers.setProfile", payload: SetProfile(id: id, profileID: profileID),
+      identity: identity, timeout: 30, returning: Empty.self)
+  }
+
+  /// The server may have to move to another route before it answers.
+  public func removeProfile(id: UUID, identity: ServerIdentity) async throws {
+    _ = try await client.execute(
+      method: "servers.removeProfile", payload: Row(id: id), identity: identity, timeout: 30,
+      returning: Empty.self)
+  }
+
   public func rename(_ displayName: String, id: UUID, identity: ServerIdentity) async throws {
     _ = try await client.execute(
       method: "servers.rename", payload: Rename(id: id, displayName: displayName),
@@ -76,6 +100,15 @@ public actor RemoteServersService {
   private struct Add: Encodable {
     let profileID: UUID
     let displayName: String?
+  }
+  private struct AddWithCode: Encodable {
+    let address: String
+    let code: String
+    let displayName: String?
+  }
+  private struct SetProfile: Encodable {
+    let id: UUID
+    let profileID: UUID
   }
   private struct Rename: Encodable {
     let id: UUID
