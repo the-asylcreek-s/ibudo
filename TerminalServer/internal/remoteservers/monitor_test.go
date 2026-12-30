@@ -22,6 +22,12 @@ func sshStandIn(t *testing.T) *Link {
 	other := &testMac{reply: "ssh"}
 	frames := goodRemoteProbeFrames()
 	other.frames.Store(&frames)
+	return sshStandInTo(t, other)
+}
+
+// sshStandInTo is sshStandIn with a fixture that the test can change.
+func sshStandInTo(t *testing.T, other *testMac) *Link {
+	t.Helper()
 	listener, dir := frontTestListener(t)
 	go func() {
 		for {

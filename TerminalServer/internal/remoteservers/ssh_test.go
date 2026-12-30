@@ -155,6 +155,9 @@ func TestRemoteSSHForwardLifecycle(t *testing.T) {
 	if link.Info.InstallationID != testRemoteInstallation {
 		t.Fatalf("unexpected pin: %+v", link.Info)
 	}
+	if link.provision == nil {
+		t.Fatal("an SSH link cannot ask for a network route")
+	}
 	if _, code := probeRemoteServer(ctx, dialUnix(link.SocketPath)); code != "" {
 		t.Fatalf("app socket does not reach the server: %q", code)
 	}

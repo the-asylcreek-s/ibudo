@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"ibudo-terminal-server/internal/network"
 	"ibudo-terminal-server/internal/sshprofile"
 )
 
@@ -217,6 +218,9 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile
 		Close: func() {
 			f.stop()
 			_ = os.RemoveAll(directory)
+		},
+		provision: func(ctx context.Context, self network.Peer) network.Provisioned {
+			return requestProvision(ctx, rt.dial, info, self)
 		},
 		// The health check dials ssh itself: it must show that a new channel still opens.
 		probe: func(ctx context.Context) (Probe, string) {

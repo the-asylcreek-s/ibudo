@@ -124,6 +124,8 @@ type testMac struct {
 	frames  atomic.Pointer[remoteProbeFrames]
 	serving atomic.Int32 // streams it has not finished with
 	reply   string       // what an open stream is told first, "remote" if empty
+	// provision answers network.provision, which only an SSH stand-in is asked.
+	provision func(network.Peer) (network.Provisioned, error)
 }
 
 func newTestMac(t *testing.T) *testMac {
@@ -159,11 +161,32 @@ func (m *testMac) serve(conn net.Conn) {
 	case err != nil:
 	case strings.Contains(line, `"method":"server.info"`):
 		_, _ = io.WriteString(conn, frames.info)
+	case strings.Contains(line, `"method":"network.provision"`):
+		m.answerProvision(conn, line)
 	default:
 		// Any other request stays open and is echoed until the other side ends it.
 		_, _ = io.WriteString(conn, cmp.Or(m.reply, "remote")+"\n")
 		_, _ = io.Copy(conn, reader)
 	}
+}
+
+// answerProvision refuses a request without this server run's identity, as a server does.
+func (m *testMac) answerProvision(conn net.Conn, line string) {
+	var request struct{ Service hostapi.Request }
+	var peer network.Peer
+	identity := hostapi.Identity{ServerID: testRemoteInstallation, Epoch: testRemoteEpoch}
+	response := hostapi.Response{Error: &hostapi.Error{Code: "stale_identity"}}
+	if json.Unmarshal([]byte(line), &request) == nil && request.Service.Identity != nil &&
+		*request.Service.Identity == identity && json.Unmarshal(request.Service.Payload, &peer) == nil {
+		reply, err := m.provision(peer)
+		if err != nil {
+			response.Error = &hostapi.Error{Code: err.Error()}
+		} else {
+			response.Error = nil
+			response.Result, _ = json.Marshal(reply)
+		}
+	}
+	_ = json.NewEncoder(conn).Encode(map[string]any{"type": "service", "service": response})
 }
 
 func (m *testMac) code(t *testing.T) string {

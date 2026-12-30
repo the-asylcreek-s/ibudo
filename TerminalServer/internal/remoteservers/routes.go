@@ -84,17 +84,59 @@ func (r *Registry) learn(ctx context.Context, entry *remoteServerEntry, reported
 	if next.Port == saved.Port && slices.Equal(next.Addresses, saved.Addresses) {
 		return
 	}
-	rows := r.savedRows("")
-	for i := range rows {
-		if rows[i].ID == entry.row.ID {
-			rows[i].Network = &next
-		}
-	}
+	row := entry.row.SavedServer
+	row.Network = &next
 	// The next check tries a failed save again.
-	if Save(r.path, rows) == nil {
+	if r.save(row) == nil {
 		entry.row.Network = &next
 		r.invalidate()
 	}
+}
+
+// provision asks the other Mac over SSH for a network route and saves the one it gives. It
+// reports whether it did.
+func (r *Registry) provision(ctx context.Context, entry *remoteServerEntry, ask func(context.Context, network.Peer) network.Provisioned) bool {
+	reply := ask(ctx, r.self)
+	saved := &SavedNetwork{Key: reply.Key, Port: uint16(reply.Port), Addresses: learnable(reply.Addresses)}
+	if reply.Secret == "" || reply.Port > math.MaxUint16 || !validSavedNetwork(saved) {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	row := entry.row.SavedServer
+	// Pairing with a code may have got here first.
+	if ctx.Err() != nil || row.Network != nil {
+		return false
+	}
+	row.Network = saved
+	// The secret first, so that no saved row is left without one.
+	r.secrets[row.InstallationID] = reply.Secret
+	if saveKeys(r.keysPath, r.secrets) != nil || r.save(row) != nil {
+		return false
+	}
+	entry.row.Network = saved
+	r.invalidate()
+	return true
+}
+
+// dropRefused removes the network part of a server reached over SSH whose secret the other Mac
+// refuses, or has none. It is then asked for again over SSH, so a Mac that the user removed
+// there stays out.
+func (r *Registry) dropRefused(ctx context.Context, entry *remoteServerEntry, link *Link) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	row := entry.row.SavedServer
+	secret := r.secrets[row.InstallationID]
+	if ctx.Err() != nil || link.Route != "" || row.Network == nil || secret != "" && secret != entry.refused {
+		return
+	}
+	row.Network = nil
+	if r.save(row) != nil {
+		return
+	}
+	entry.row.Network = nil
+	r.forgetSecret(row.InstallationID)
+	r.invalidate()
 }
 
 // learnable keeps the reported addresses that may be dialled and saved: private IPs and names

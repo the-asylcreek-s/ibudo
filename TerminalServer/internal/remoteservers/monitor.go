@@ -20,7 +20,10 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 	since := time.Now() // when the route in use was taken
 	probed, looked := make(chan string, 1), make(chan *Link, 1)
 	var stopProbe, stopLook context.CancelFunc
-	again := false // a kick arrived during a look
+	again := false // a kick, or a new route, arrived during a look
+	// Only the check in flight touches these: this link has asked for a network route, which it
+	// does once, and it has just got one.
+	asked, gained := false, false
 	cancelProbe := func() {
 		if stopProbe != nil {
 			stopProbe()
@@ -47,6 +50,10 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 			info, code := checkRemoteServer(probeCtx, link)
 			if code == "" {
 				r.learn(probeCtx, entry, info.Network)
+				if !asked && link.provision != nil && info.Network != nil && r.saved(entry).Network == nil {
+					asked = true
+					gained = r.provision(probeCtx, entry, link.provision)
+				}
 			}
 			probed <- code
 		}()
@@ -60,6 +67,8 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 		info, kind := link.Info, link.Route
 		go func() { looked <- r.look(lookCtx, entry, info, kind) }()
 	}
+	// Connecting may have found the saved route refused.
+	r.dropRefused(ctx, entry, link)
 	for {
 		// A check in flight answers for the link, so a new reason to check waits for it.
 		suspect := link.Suspect
@@ -88,6 +97,12 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 		case code = <-probed:
 			stopProbe()
 			stopProbe = nil
+			if gained {
+				gained = false
+				// A look in flight began without the new route.
+				again = stopLook != nil
+				startLook()
+			}
 		case found := <-looked:
 			stopLook()
 			stopLook = nil
@@ -100,6 +115,7 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 				row.setConnected(link)
 				r.publish(ctx, entry, *row)
 			}
+			r.dropRefused(ctx, entry, link)
 			if again {
 				again = false
 				startLook()
@@ -141,7 +157,7 @@ func (r *Registry) look(ctx context.Context, entry *remoteServerEntry, current P
 	var tries []attempt
 	for _, candidate := range saved.Network.candidates() {
 		if routeRank(candidate.Kind) < rank && !r.avoiding(entry, candidate.Address) {
-			try := expect(saved.InstallationID, r.unlessAvoided(entry, r.over(*saved.Network, secret, candidate.Address)))
+			try := expect(saved.InstallationID, r.unlessAvoided(entry, r.over(entry, *saved.Network, secret, candidate.Address)))
 			tries = append(tries, r.noted(entry, candidate.Address, try))
 		}
 	}
@@ -175,6 +191,7 @@ func (l *Link) use(next *Link) {
 	l.front.use(next.rt)
 	l.Info, l.Route, l.host, l.reached = next.Info, next.Route, next.host, next.reached
 	l.Exited, l.Suspect, l.probe = next.Exited, next.Suspect, next.probe
+	l.provision = next.provision
 }
 
 // avoid leaves alone for a while the network address of a link that failed soon after it was

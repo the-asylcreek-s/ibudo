@@ -100,9 +100,16 @@ func hostKind(host string) string {
 	return "lan"
 }
 
-func (r *Registry) over(saved SavedNetwork, secret, host string) attempt {
+func (r *Registry) over(entry *remoteServerEntry, saved SavedNetwork, secret, host string) attempt {
 	return func(ctx context.Context) (*Link, Failure) {
-		return r.dial(ctx, r.installation, secret, saved.Key, saved.Port, host, directDialLimit)
+		link, failure := r.dial(ctx, r.installation, secret, saved.Key, saved.Port, host, directDialLimit)
+		// Kept with the secret, as a late answer says nothing about one paired since.
+		if failure.Code == "not_paired" {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			entry.refused = secret
+		}
+		return link, failure
 	}
 }
 
@@ -167,7 +174,7 @@ func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row,
 			codes = append(codes, "not_paired")
 		} else {
 			for _, candidate := range saved.candidates() {
-				try, tries := r.over(*saved, secret, candidate.Address), &local
+				try, tries := r.over(entry, *saved, secret, candidate.Address), &local
 				if candidate.Kind == "vpn" {
 					tries = &vpn
 				}

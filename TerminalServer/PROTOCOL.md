@@ -475,6 +475,19 @@ closed. The first of these that applies is the error:
 | `duplicate_server` | `id` is this server's own. |
 | `device_removed` | The device is in `removed`. Only pairing with a code takes it off. |
 
+The viewing Mac's server asks by itself. While it reaches a saved server over
+SSH, that server has no `network` part and a health check finds `network` in
+`server.info`, it sends `network.provision` over that SSH connection, once per
+connection and with 5 seconds. It saves the secret and a `network` part with the
+reply's `key`, `port` and the addresses a report would keep (see Saved remote
+servers), without `typed`, and looks for a better route at once. An error, or a
+reply that makes no valid part, changes nothing and is not shown.
+
+A saved secret that the server refuses with 401 while SSH still reaches it, or a
+missing one, removes the row's `network` part and secret, and the row stays on
+SSH. It is then asked for as above, so a removed device gets `device_removed`
+and stays on SSH. A row without a profile keeps its part.
+
 ### Pairing
 
 A device without SSH gets its secret with a code that the server's owner shows.
@@ -2158,7 +2171,7 @@ The secrets are in `remote-server-keys.json` beside it, mode 0600:
 
 A secret is saved before the row that needs it and deleted after its row. An
 unreadable keys file leaves SSH rows working; network rows are `not_paired`,
-and only pairing again writes over the file.
+and only pairing, or asking again over SSH, writes over the file.
 
 Connecting tries every way to the Mac, in stages: first the `lan` addresses,
 names and `typed`; 300 ms later the `vpn` addresses; 500 ms after those, SSH,
@@ -2169,7 +2182,8 @@ installation ID) wins, and the others are cancelled. A `typed` address in
 whole attempt 25. When nothing passes, the reason is the first of these that
 applies: `not_paired`, a version code, `identity_mismatch`, SSH's own code when
 there is a profile, and `network_unreachable`. So a Mac that refuses this one's
-secret but answers over SSH is connected over SSH.
+secret but answers over SSH is connected over SSH, and the row loses its
+`network` part (see Over SSH).
 
 A network connection keeps the same local socket and channels opened ahead,
 with one signed-in stream for each and no second forward. A name is resolved

@@ -106,6 +106,8 @@ type Link struct {
 	Suspect      <-chan struct{} // a reason to check the link at once
 	probe        func(context.Context) (Probe, string)
 	Close        func()
+	// Over SSH only: asks the other Mac for a network route. The reply is empty when it refuses.
+	provision func(context.Context, network.Peer) network.Provisioned
 	// Over the network, the address or name dialled and the IP that answered.
 	host, reached string
 	rt            *route // over the network, what serve puts behind a socket
@@ -121,6 +123,7 @@ type remoteServerEntry struct {
 	// By network address, and "ssh". They outlast a reconnect.
 	avoided     map[string]time.Time // left alone until then
 	unreachable map[string]bool      // the last try failed
+	refused     string               // the secret the other Mac last answered 401 to
 }
 
 type Failure struct {
@@ -340,6 +343,15 @@ func (r *Registry) savedRows(excluding string) []SavedServer {
 	return rows
 }
 
+// forgetSecret is called while holding mu. A secret left behind does no harm, so a failed save
+// is ignored.
+func (r *Registry) forgetSecret(installation string) {
+	if _, ok := r.secrets[installation]; ok {
+		delete(r.secrets, installation)
+		_ = saveKeys(r.keysPath, r.secrets)
+	}
+}
+
 // save writes the saved rows with changed in place of the one with its ID. It is called while
 // holding mu.
 func (r *Registry) save(changed SavedServer) error {
@@ -482,11 +494,7 @@ func (r *Registry) Remove(id string) string {
 			r.mu.Unlock()
 			return "registry_unavailable"
 		}
-		if _, ok := r.secrets[entry.row.InstallationID]; ok {
-			delete(r.secrets, entry.row.InstallationID)
-			// A secret left behind does no harm, so this does not fail the removal.
-			_ = saveKeys(r.keysPath, r.secrets)
-		}
+		r.forgetSecret(entry.row.InstallationID)
 		r.entries = append(r.entries[:i], r.entries[i+1:]...)
 		stop, done := entry.stop, entry.done
 		entry.stop = nil
