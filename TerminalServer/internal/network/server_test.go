@@ -27,7 +27,7 @@ const (
 	testSecret = "test secret"
 )
 
-// writeAccess saves a device by hand, as nothing can pair yet.
+// writeAccess saves a device by hand.
 func writeAccess(t *testing.T, dir string, enabled bool) {
 	t.Helper()
 	sum := sha256.Sum256([]byte(testSecret))

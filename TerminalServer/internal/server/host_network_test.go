@@ -390,7 +390,6 @@ func TestServerInfoSaysWhereToConnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The addresses are this machine's own, so only the name at their end is checked.
-	s.host.localHostNameForTesting = "mini"
 	got := read()
 	if got == nil || got.Port != status.Port || got.Key != status.Key || got.Key == "" || len(got.Addresses) == 0 ||
 		got.Addresses[len(got.Addresses)-1] != (hostapi.NetworkAddress{Address: "mini.local", Kind: "lan"}) {
