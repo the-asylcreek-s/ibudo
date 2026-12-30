@@ -2143,23 +2143,36 @@ then `name_not_found` if every try failed that way; else `network_unreachable`.
 A network connection keeps the same local socket and channels opened ahead,
 with one signed-in stream for each and no second forward. It opens few ahead,
 and more once they run out, because each costs a slow VPN relay about 4 KB and
-three round trips. A name is resolved once, when connecting. When a stream
-cannot be opened the link is checked at once instead of at the next check. A row
-that is `not_paired` stays offline without retrying, and `servers.kick` does
-nothing for it: `servers.retry`, turning it off and on, or adding it again tries
-once more.
+three round trips. A name is resolved once, when connecting. The link is checked
+at once, instead of at the next check, when a stream cannot be opened, and when
+something sent on an `attach` stream gets nothing at all back for 1 second.
+Nothing is sent again. A row that is `not_paired` stays offline without
+retrying, and `servers.kick` does nothing for it: `servers.retry`, turning it
+off and on, or adding it again tries once more.
+
+When a check has not answered after 1 second, or 2.5 over `vpn`, or ends with
+`connection_lost`, the daemon also connects anew, to every address, while the
+old connections stay. It gives this 5 seconds, or 10 over `vpn`. The link moves
+to what answers if that is the same server run (installation ID and epoch) and
+the check has failed, or is still unanswered with nothing new received on the
+app's streams. The local socket, and so the row's `endpoint`, stays, and `route`
+may change. Streams on the way the link leaves are closed, those still open on
+an earlier way are not touched, and new ones use the new way. Another server run
+ends the link. A `servers.kick` while a check is this late connects anew again.
+If nothing answers, a failed check ends the link and an unanswered one runs to
+its own limit.
 
 While a row is connected over `vpn`, the daemon looks for the Mac on the local
 network every 60 seconds and on `servers.kick`. It tries the `lan` addresses that
-no VPN carries at once and takes one that passes the check and reaches the same server run
-(installation ID and epoch). The local socket, and so the row's
-`endpoint`, stays, and `route` changes. New streams use the new way. Open ones
-stay on the old way until they end, which is closed after the last. A link that
-fails still ends as a whole: its streams are cut and the next link has a new
-socket. A network address that fails within a minute of being taken is left
-alone for 5 minutes, and connecting tries it only when nothing else works.
-`servers.retry`, turning the row on and a link to another server run end that
-early.
+no VPN carries at once and takes one that passes the check and reaches the same
+server run. The local socket, and so the row's `endpoint`, stays, and `route`
+changes. New streams use the new way. Open ones stay on the old way until they
+end, which is closed after the last. A link that fails ends as a whole: its
+streams are cut and the next link has a new socket. A network address that fails
+within a minute of being taken is left alone for 5 minutes, unless the server
+has just been reached there again, and connecting tries it only when nothing
+else works. `servers.retry`, turning the row on and a link to another server run
+end that early.
 
 A row with an SSH profile is turned off after about 10 minutes of failed
 reconnects, and records `remote_server.reconnect_gave_up`. One with a network

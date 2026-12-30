@@ -6,36 +6,56 @@ import (
 	"time"
 )
 
-// monitor checks a connected link, and moves it from a VPN to the local network when that passes,
-// until it fails. It returns why, or "" when it is stopped or asked to reconnect.
+// monitor checks a connected link until it fails. A network link moves to another route when its
+// own stops answering, and from a VPN to the local network when that passes.
+// It returns why, or "" when it is stopped or asked to reconnect.
 func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *Row, retry, kick <-chan struct{}, link *Link) string {
 	checks := time.NewTicker(remoteProbePeriod)
 	defer checks.Stop()
 	looks := time.NewTicker(r.timing.look)
 	defer looks.Stop()
 	since := time.Now() // when the route in use was taken
-	probed, looked := make(chan string, 1), make(chan *Link, 1)
-	var stopProbe, stopLook context.CancelFunc
+	probed, looked, raced := make(chan string, 1), make(chan *Link, 1), make(chan *Link, 1)
+	var stopProbe, stopLook, stopRace context.CancelFunc
 	again := false // a kick arrived during a look
+	// About the last check of a network link.
+	var slow <-chan time.Time // when to race it, until that has begun
+	var before uint64         // what the app's streams had received when it began
+	failed := ""              // how it ended, while a race decides
+	late := false             // it has been raced
 	cancelProbe := func() {
 		if stopProbe != nil {
 			stopProbe()
 			<-probed
 			stopProbe = nil
 		}
+		slow = nil
+	}
+	// drain ends a look or a race, and closes what it found.
+	drain := func(stop *context.CancelFunc, result <-chan *Link) {
+		if *stop != nil {
+			(*stop)()
+			if found := <-result; found != nil {
+				found.Close()
+			}
+			*stop = nil
+		}
 	}
 	defer func() {
 		cancelProbe()
-		if stopLook != nil {
-			stopLook()
-			if found := <-looked; found != nil {
-				found.Close()
-			}
-		}
+		drain(&stopLook, looked)
+		drain(&stopRace, raced)
 	}()
 	startProbe := func() {
-		if stopProbe != nil {
+		if stopProbe != nil || stopRace != nil {
 			return
+		}
+		failed, late = "", false
+		switch link.Route {
+		case "lan":
+			before, slow = link.rt.typing.received.Load(), time.After(r.timing.slowLAN)
+		case "vpn":
+			before, slow = link.rt.typing.received.Load(), time.After(r.timing.slowVPN)
 		}
 		probeCtx, cancel := context.WithCancel(ctx)
 		stopProbe = cancel
@@ -47,8 +67,25 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 			probed <- code
 		}()
 	}
+	// startRace connects beside the link, to every address.
+	startRace := func() {
+		drain(&stopRace, raced)
+		drain(&stopLook, looked)
+		slow, again, late = nil, false, true
+		// A silent VPN address must not keep a dead link connected.
+		limit := remoteProbeDeadline
+		if link.Route == "vpn" {
+			limit = vpnLimit
+		}
+		raceCtx, cancel := context.WithTimeout(ctx, limit)
+		stopRace = cancel
+		go func() {
+			found, _ := r.reach(raceCtx, entry, r.saved(entry))
+			raced <- found
+		}()
+	}
 	startLook := func() {
-		if stopLook != nil || link.Route != "vpn" {
+		if stopLook != nil || stopRace != nil || link.Route != "vpn" {
 			return
 		}
 		lookCtx, cancel := context.WithCancel(ctx)
@@ -56,10 +93,20 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 		info := link.Info
 		go func() { looked <- r.look(lookCtx, entry, info) }()
 	}
+	// take moves the link to the route of found.
+	take := func(found *Link) {
+		// A late failure of the old route must not end the link.
+		cancelProbe()
+		link.use(found)
+		since = time.Now()
+		r.learn(ctx, entry, link.Info.Network)
+		row.setConnected(link)
+		r.publish(ctx, entry, *row)
+	}
 	for {
 		// A check in flight answers for the link, so a new reason to check waits for it.
 		suspect := link.Suspect
-		if stopProbe != nil {
+		if stopProbe != nil || stopRace != nil {
 			suspect = nil
 		}
 		code := ""
@@ -75,26 +122,56 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 		case <-suspect:
 			startProbe()
 		case <-kick:
-			startProbe()
+			// The network may have just come back, so a late check is raced again.
+			if late && (stopProbe != nil || stopRace != nil) {
+				startRace()
+			} else {
+				startProbe()
+			}
 			// The network may have changed since a look in flight began.
 			again = stopLook != nil
 			startLook()
 		case <-looks.C:
 			startLook()
+		case <-slow:
+			startRace()
 		case code = <-probed:
 			stopProbe()
 			stopProbe = nil
+			if code == "connection_lost" && (slow != nil || stopRace != nil) {
+				if slow != nil {
+					startRace()
+				}
+				failed, code = code, "" // the race decides
+			} else {
+				slow = nil
+				drain(&stopRace, raced)
+			}
+		case found := <-raced:
+			stopRace()
+			stopRace = nil
+			switch {
+			case found == nil:
+				code = failed // "" while the check still runs
+			case failed == "" && link.rt.typing.received.Load() != before:
+				found.Close() // the link is busy, not dead
+			case found.Info.Epoch != link.Info.Epoch:
+				found.Close()
+				code = "connection_lost"
+			default:
+				// An address the race has just reached is not to blame.
+				if time.Since(since) < r.timing.proven && found.reached != link.reached {
+					r.avoid(entry, link)
+				}
+				old := link.rt
+				take(found) // new streams move first
+				old.cut()
+			}
 		case found := <-looked:
 			stopLook()
 			stopLook = nil
 			if found != nil {
-				// A late failure of the old route must not end the link.
-				cancelProbe()
-				link.use(found)
-				since = time.Now()
-				r.learn(ctx, entry, link.Info.Network)
-				row.setConnected(link)
-				r.publish(ctx, entry, *row)
+				take(found)
 			}
 			if again {
 				again = false
@@ -158,6 +235,7 @@ func (r *Registry) look(ctx context.Context, entry *remoteServerEntry, current P
 // open stay on the old route.
 func (l *Link) use(next *Link) {
 	l.front.use(next.rt)
+	l.rt = next.rt
 	l.Info, l.Route, l.host, l.reached = next.Info, next.Route, next.host, next.reached
 	l.Exited, l.Suspect, l.probe = next.Exited, next.Suspect, next.probe
 }

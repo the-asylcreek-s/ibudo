@@ -157,11 +157,9 @@ func expect(installation string, try attempt) attempt {
 	}
 }
 
-// open connects the way the server was added, and names the reason if that does not work. Over the
-// network it tries every address, the local network first, then VPN, then those being avoided.
+// open connects the way the server was added, and names the reason if that does not work.
 func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row, remoteSocket string) (*Link, string) {
-	saved := row.Network
-	if saved == nil {
+	if row.Network == nil {
 		profile, code := r.loadProfile(ctx, row.ProfileID)
 		row.setProfile(profile)
 		if code != "" {
@@ -172,39 +170,48 @@ func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row,
 		})(ctx)
 		return link, failure.Code
 	}
-	secret := r.secret(row.InstallationID)
-	if secret == "" {
+	if r.secret(row.InstallationID) == "" {
 		return nil, "not_paired"
 	}
-	r.mu.Lock()
-	entry.attempts++
-	r.mu.Unlock()
-	var local, vpn, avoided []attempt
-	for _, candidate := range saved.candidates() {
-		tries, limit := &local, directDialLimit
-		if candidate.Kind == "vpn" || r.tunnelled(candidate.Address) {
-			tries, limit = &vpn, vpnLimit
-		}
-		try := r.over(*saved, secret, candidate.Address, limit)
-		if r.avoiding(entry, candidate.Address) {
-			tries = &avoided
-		} else {
-			try = r.unlessAvoided(entry, try)
-		}
-		*tries = append(*tries, r.noted(entry, candidate.Address, expect(row.InstallationID, try)))
-	}
-	link, failed := race(ctx, &r.workers, stage{tries: local}, stage{r.timing.vpnAfter, vpn}, stage{tries: avoided})
+	link, failed := r.reach(ctx, entry, row.SavedServer)
 	if link == nil {
 		return nil, reason(failed)
 	}
 	if failure := link.serve(); failure.Code != "" {
 		return nil, failure.Code
 	}
-	// The other Mac may have been off when an earlier attempt failed.
-	r.mu.Lock()
-	maps.DeleteFunc(entry.unreachable, func(_ string, attempt int) bool { return attempt != entry.attempts })
-	r.mu.Unlock()
 	return link, ""
+}
+
+// reach returns a checked link that is not served, or why each try failed. It tries every
+// address, the local network first, then VPN, then those being avoided.
+func (r *Registry) reach(ctx context.Context, entry *remoteServerEntry, saved SavedServer) (*Link, []string) {
+	secret := r.secret(saved.InstallationID)
+	r.mu.Lock()
+	entry.attempts++
+	r.mu.Unlock()
+	var local, vpn, avoided []attempt
+	for _, candidate := range saved.Network.candidates() {
+		tries, limit := &local, directDialLimit
+		if candidate.Kind == "vpn" || r.tunnelled(candidate.Address) {
+			tries, limit = &vpn, vpnLimit
+		}
+		try := r.over(*saved.Network, secret, candidate.Address, limit)
+		if r.avoiding(entry, candidate.Address) {
+			tries = &avoided
+		} else {
+			try = r.unlessAvoided(entry, try)
+		}
+		*tries = append(*tries, r.noted(entry, candidate.Address, expect(saved.InstallationID, try)))
+	}
+	link, failed := race(ctx, &r.workers, stage{tries: local}, stage{r.timing.vpnAfter, vpn}, stage{tries: avoided})
+	if link != nil {
+		// The other Mac may have been off when an earlier attempt failed.
+		r.mu.Lock()
+		maps.DeleteFunc(entry.unreachable, func(_ string, attempt int) bool { return attempt != entry.attempts })
+		r.mu.Unlock()
+	}
+	return link, failed
 }
 
 // reason names why no address worked, by what the user can best act on.

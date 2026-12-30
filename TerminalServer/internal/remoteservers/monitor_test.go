@@ -73,22 +73,31 @@ func TestRemoteServersMoveFromAVPNToTheLocalNetworkAndBack(t *testing.T) {
 	echo(t, overVPN, vpnReader, "still open")
 	echo(t, overLAN, lanReader, "also")
 
+	// Without the local network, only the streams on it end.
+	near.refuse()
+	eventually(t, func() bool {
+		reachFor(t, row)
+		return routeIs("vpn")()
+	})
+	if _, err := lanReader.ReadByte(); err == nil {
+		t.Fatal("a stream outlived its route")
+	}
+	echo(t, overVPN, vpnReader, "without the local network")
+	if now := waitForRow(t, registry, "connected", ""); *now.Endpoint != *before.Endpoint {
+		t.Fatalf("the endpoint changed: %+v, %+v", before.Endpoint, now.Endpoint)
+	}
+
+	near.accept()
+	kickUntil(t, registry, routeIs("lan"))
+	overLAN, lanReader = openRemoteStream(t, row)
+	expectLine(t, lanReader, "remote\n")
+
 	// Only the older stream goes with the VPN.
 	far.refuse()
 	if _, err := vpnReader.ReadByte(); err == nil {
 		t.Fatal("the older stream moved")
 	}
 	echo(t, overLAN, lanReader, "on the local network")
-
-	near.refuse()
-	far.accept()
-	eventually(t, func() bool {
-		reachFor(t, row)
-		return routeIs("vpn")()
-	})
-	if _, err := lanReader.ReadByte(); err == nil {
-		t.Fatal("a stream outlived its link")
-	}
 }
 
 func TestRemoteServersLookForTheSameServerOnTheLocalNetwork(t *testing.T) {
@@ -171,6 +180,7 @@ func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 		made.host, made.reached = host, reached
 		made.probe = func(context.Context) (Probe, string) {
 			if fails.Load() {
+				down.Store(true)
 				failures.Add(1)
 				return Probe{}, "connection_lost"
 			}
@@ -196,8 +206,12 @@ func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 	if got := failures.Load(); got != 1 {
 		t.Fatalf("took the failing address %d times, want 1", got)
 	}
+	if !registry.avoiding(registry.entries[0], "10.0.0.1") {
+		t.Fatal("did not avoid the failing address")
+	}
 	// With nothing else left, it is tried after all.
 	lanFails.Store(false)
+	lanDown.Store(false)
 	vpnDown.Store(true)
 	kickUntil(t, registry, routeIs("lan"))
 
@@ -213,6 +227,7 @@ func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 		lanFails.Store(true)
 		kickUntil(t, registry, routeIs("vpn"))
 		lanFails.Store(false)
+		lanDown.Store(false)
 		if code := again(); code != "" {
 			t.Fatal(name, code)
 		}
@@ -343,5 +358,112 @@ func TestRemoteServersCloseWhatALookFindsTooLate(t *testing.T) {
 	registry.Close()
 	if !closed.Load() {
 		t.Fatal("the link a look found was left open")
+	}
+}
+
+func TestRemoteServersKeepALinkThatStillReceives(t *testing.T) {
+	t.Parallel()
+	var connected, dropped atomic.Bool
+	release := make(chan struct{})
+	dials := &fakeDials{}
+	dials.answer = func(ctx context.Context, host string) (*Link, Failure) {
+		if host != "10.0.0.1" {
+			return refuse(ctx, host)
+		}
+		if connected.Load() {
+			return fakeNetworkLink("lan", testRemoteInstallation, func() { dropped.Store(true) }), Failure{}
+		}
+		link := fakeNetworkLink("lan", testRemoteInstallation, func() {})
+		info := link.Info
+		link.probe = func(ctx context.Context) (Probe, string) {
+			link.rt.typing.received.Add(1)
+			select {
+			case <-release:
+				return info, ""
+			case <-ctx.Done():
+				return Probe{}, "connection_lost"
+			}
+		}
+		return link, Failure{}
+	}
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, dials.configure, func(r *Registry) { r.timing.slowLAN = time.Millisecond })
+	t.Cleanup(registry.Close)
+	waitForRow(t, registry, "connected", "")
+	connected.Store(true)
+
+	registry.Kick()
+	// The link the race made is closed, not taken.
+	eventually(t, dropped.Load)
+	close(release)
+	waitForRow(t, registry, "connected", "")
+}
+
+// A wake kicks before the network is back, and the new address kicks again.
+func TestRemoteServersRaceAgainAfterAKickOnALateCheck(t *testing.T) {
+	t.Parallel()
+	var connected, back atomic.Bool
+	dials := &fakeDials{}
+	dials.answer = func(ctx context.Context, host string) (*Link, Failure) {
+		switch {
+		case host == "10.0.0.1" && !connected.Load():
+			link := fakeNetworkLink("lan", testRemoteInstallation, func() {})
+			link.probe = func(ctx context.Context) (Probe, string) {
+				<-ctx.Done()
+				return Probe{}, "connection_lost"
+			}
+			return link, Failure{}
+		case host == "100.64.0.1" && back.Load():
+			return fakeNetworkLink("vpn", testRemoteInstallation, func() {}), Failure{}
+		}
+		return refuse(ctx, host)
+	}
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, dials.configure, func(r *Registry) { r.timing.slowLAN = time.Millisecond })
+	t.Cleanup(registry.Close)
+	waitForRow(t, registry, "connected", "")
+	connected.Store(true)
+
+	registry.Kick()
+	eventually(t, func() bool {
+		rows, _ := registry.List()
+		return slices.Contains(rows[0].Routes, RouteState{"vpn", "100.64.0.1", "unreachable"})
+	})
+	back.Store(true)
+	registry.Kick()
+	eventually(t, func() bool {
+		rows, _ := registry.List()
+		return rows[0].Route == "vpn"
+	})
+}
+
+func TestRemoteServersCloseWhatARaceFindsTooLate(t *testing.T) {
+	t.Parallel()
+	var connected, racing, closed atomic.Bool
+	dials := &fakeDials{}
+	dials.answer = func(ctx context.Context, host string) (*Link, Failure) {
+		if host != "10.0.0.1" {
+			return refuse(ctx, host)
+		}
+		if !connected.Load() {
+			link := fakeNetworkLink("lan", testRemoteInstallation, func() {})
+			link.probe = func(context.Context) (Probe, string) { return Probe{}, "connection_lost" }
+			return link, Failure{}
+		}
+		racing.Store(true)
+		<-ctx.Done()
+		return fakeNetworkLink("lan", testRemoteInstallation, func() { closed.Store(true) }), Failure{}
+	}
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, dials.configure)
+	t.Cleanup(registry.Close)
+	waitForRow(t, registry, "connected", "")
+	connected.Store(true)
+	registry.Kick()
+	eventually(t, racing.Load)
+
+	registry.Close()
+	if !closed.Load() {
+		t.Fatal("the link a race found was left open")
 	}
 }

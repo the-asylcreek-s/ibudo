@@ -86,26 +86,24 @@ func (r *Registry) dialDirect(ctx context.Context, id, secret, key string, port 
 		return nil, Failure{code, phase}
 	}
 
-	// No process ends when a network link is lost. A stream that cannot be opened is the sign.
-	suspect := make(chan struct{}, 1)
+	// No process ends when a network link is lost. A stream that cannot be opened is a sign, and
+	// so is input that gets no answer.
+	rt := &route{end: end, suspect: make(chan struct{}, 1), quiet: r.timing.quiet}
 	var down atomic.Bool
-	rt := &route{end: end, dial: func(ctx context.Context) (channelConn, error) {
+	rt.dial = func(ctx context.Context) (channelConn, error) {
 		conn, err := dial(ctx)
 		if err != nil {
 			// Only the first failure, as ready channels try again every second.
 			if !down.Swap(true) {
-				select {
-				case suspect <- struct{}{}:
-				default:
-				}
+				rt.doubt()
 			}
 			return nil, err
 		}
 		down.Store(false)
 		return conn, nil
-	}}
+	}
 	link := &Link{
-		Info: info, Route: reachedKind(info.Network, reached.AddrPort().Addr()), Suspect: suspect, rt: rt, Close: end,
+		Info: info, Route: reachedKind(info.Network, reached.AddrPort().Addr()), Suspect: rt.suspect, rt: rt, Close: end,
 		host: host, reached: reached.AddrPort().Addr().Unmap().String(),
 		probe: func(ctx context.Context) (Probe, string) {
 			// The first of the two connections is one opened ahead. The open ones can all have

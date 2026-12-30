@@ -28,6 +28,9 @@ type timing struct {
 	vpnAfter   time.Duration // the head start of the local network when connecting
 	firstRetry time.Duration
 	look       time.Duration // between looks for a better route
+	// A check of a network link that has not answered after this long is raced.
+	slowLAN, slowVPN time.Duration
+	quiet            time.Duration // unanswered terminal input asks for a check after this long
 	// A network address that fails within proven of being taken is left alone for avoid.
 	proven, avoid time.Duration
 	// budget bounds a run of failed reconnects. It sums attempt and backoff time rather than
@@ -38,6 +41,7 @@ type timing struct {
 var defaultTiming = timing{
 	vpnAfter: 300 * time.Millisecond, firstRetry: time.Second,
 	look: time.Minute, proven: time.Minute, avoid: 5 * time.Minute, budget: 10 * time.Minute,
+	slowLAN: time.Second, slowVPN: 2500 * time.Millisecond, quiet: time.Second,
 }
 
 // SavedServer is reached either through an SSH profile or over the network.

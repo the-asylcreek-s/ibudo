@@ -198,6 +198,10 @@ type route struct {
 	dial   dialFunc
 	end    func()       // cuts what carries the route; safe to call twice
 	beside func(*route) // over SSH, runs the second forward while the route lasts
+	// Over the network only: where to ask for a check, and how long input may go unanswered
+	// before it does.
+	suspect chan struct{}
+	quiet   time.Duration
 
 	// The front sets the rest when it takes the route on.
 	ctx     context.Context // ends when the route closes
@@ -208,6 +212,52 @@ type route struct {
 	bulk    atomic.Pointer[channelPool] // nil while the second forward is down
 	workers sync.WaitGroup
 	streams sync.WaitGroup // the app's streams it carries
+}
+
+// doubt asks for a check of the link.
+func (rt *route) doubt() {
+	select {
+	case rt.suspect <- struct{}{}:
+	default:
+	}
+}
+
+// cut ends a replaced route at once: its connections may never answer.
+func (rt *route) cut() {
+	rt.end()
+	rt.cancel()
+}
+
+// tap calls seen whenever bytes pass.
+type tap struct {
+	source io.Reader
+	seen   func()
+}
+
+func (t tap) Read(p []byte) (int, error) {
+	n, err := t.source.Read(p)
+	if n > 0 {
+		t.seen()
+	}
+	return n, err
+}
+
+// watch asks for a check when input to a terminal gets nothing back at all. No answer may be
+// right, as at a password prompt, and then it costs one check.
+func (rt *route) watch(input, output io.Reader) (io.Reader, io.Reader, func() bool) {
+	var waiting atomic.Bool
+	late := time.AfterFunc(rt.quiet, func() {
+		if waiting.CompareAndSwap(true, false) {
+			rt.doubt()
+		}
+	})
+	sent := func() {
+		// Not on every input, or steady typing would push the limit away for ever.
+		if waiting.CompareAndSwap(false, true) {
+			late.Reset(rt.quiet)
+		}
+	}
+	return tap{input, sent}, tap{output, func() { waiting.Store(false) }}, late.Stop
 }
 
 func (rt *route) start(parent context.Context) {
@@ -372,6 +422,8 @@ func (f *front) serve(app *net.UnixConn) {
 	// This route carries the whole stream, also when another takes over meanwhile.
 	rt := f.acquire()
 	defer rt.streams.Done()
+	stopRoute := context.AfterFunc(rt.ctx, func() { _ = app.Close() })
+	defer stopRoute()
 	var channel *forwardChannel
 	var err error
 	if op, bulk := classifyRequest(line); op == "hello" {
@@ -386,13 +438,19 @@ func (f *front) serve(app *net.UnixConn) {
 	stopChannel := context.AfterFunc(f.ctx, func() { _ = channel.Close() })
 	defer stopChannel()
 	input := io.MultiReader(bytes.NewReader(line), reader)
+	var output io.Reader = channel.reader
+	if op, _ := classifyRequest(line); op == "attach" && rt.suspect != nil {
+		var stopWatch func() bool
+		input, output, stopWatch = rt.watch(input, output)
+		defer stopWatch()
+	}
 	// Each direction ends on its own: relay streams half-close and still expect the rest.
 	var upload sync.WaitGroup
 	upload.Go(func() {
 		_, _ = io.Copy(channel, input)
 		_ = channel.CloseWrite()
 	})
-	if _, err := io.Copy(app, channel.reader); err != nil {
+	if _, err := io.Copy(app, output); err != nil {
 		// The app may send its last request and close at once. The other server still has
 		// to receive it, and may read no further until its own output is taken. This ends
 		// with the upload, when the channel closes: the other server may never stop sending.
