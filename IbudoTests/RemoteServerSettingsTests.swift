@@ -101,6 +101,11 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
         RemoteServerExplanation(code: code, context: context).message,
         RemoteServerExplanation(code: code).message, code)
     }
+    // Neither the address nor the code was wrong when the check after them fails.
+    XCTAssertEqual(
+      RemoteServerExplanation(
+        code: "network_unreachable", phase: .checkVersion, context: .addByCode
+      ).fix, "Link it again with a new code.")
     // Trying the same code again cannot work once the versions have been compared.
     for code in ["viewer_version_lower", "remote_version_lower", "version_mismatch"] {
       XCTAssertEqual(

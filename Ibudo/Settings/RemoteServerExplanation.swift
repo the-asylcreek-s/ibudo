@@ -47,7 +47,7 @@ struct RemoteServerExplanation: Error {
     remoteName: String? = nil, context: Context = .general
   ) {
     self.phase = phase
-    if let text = Self.networkText(code, context: context) {
+    if let text = Self.networkText(code, phase: phase, context: context) {
       (message, fix) = text
       return
     }
@@ -119,7 +119,9 @@ struct RemoteServerExplanation: Error {
   }
 
   /// The codes of network connections. Nil for the rest.
-  private static func networkText(_ code: String, context: Context) -> (String, String)? {
+  private static func networkText(
+    _ code: String, phase: RemoteServerPhase?, context: Context
+  ) -> (String, String)? {
     switch (code, context) {
     case ("identity_mismatch", .addByCode):
       (
@@ -134,6 +136,11 @@ struct RemoteServerExplanation: Error {
       (
         "That Mac is already in the server list, over SSH.",
         "Remove it from the list, then link it again with a new code."
+      )
+    case ("network_unreachable", .addByCode) where phase == .checkVersion:
+      (
+        "The other Mac accepted the code, then stopped answering.",
+        "Link it again with a new code."
       )
     case ("network_unreachable", _):
       (
