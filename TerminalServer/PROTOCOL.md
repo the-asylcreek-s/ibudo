@@ -2130,17 +2130,18 @@ them is still running. The first try that passes the full check (key, versions
 and installation ID) wins, and the others are cancelled. A `typed` address in
 `100.64.0.0/10` counts as `vpn`, and so does any address this Mac reaches
 through a VPN, which can also carry the addresses of a home network. Each `lan`
-dial has 2.5 seconds, each `vpn` one 10, and the whole attempt 25. When nothing passes, the reason is the first of these that applies:
-`not_paired`, a version code, `identity_mismatch`, and `network_unreachable`.
+dial has 2.5 seconds, each `vpn` one 10, and the whole attempt 25. When nothing
+passes, the reason is the first of these that applies: `not_paired`, a version
+code, `identity_mismatch`, and `network_unreachable`.
 
 A network connection keeps the same local socket and channels opened ahead,
 with one signed-in stream for each and no second forward. It opens few ahead,
 and more once they run out, because each costs a slow VPN relay about 4 KB and
-three round trips. A name is resolved
-once, when connecting. When a stream cannot be opened the link is checked at
-once instead of at the next check. A row that is `not_paired` stays offline
-without retrying, and `servers.kick` does nothing for it:
-`servers.retry`, turning it off and on, or adding it again tries once more.
+three round trips. A name is resolved once, when connecting. When a stream
+cannot be opened the link is checked at once instead of at the next check. A row
+that is `not_paired` stays offline without retrying, and `servers.kick` does
+nothing for it: `servers.retry`, turning it off and on, or adding it again tries
+once more.
 
 While a row is connected over `vpn`, the daemon looks for the Mac on the local
 network every 60 seconds and on `servers.kick`. It tries the `lan` addresses at
