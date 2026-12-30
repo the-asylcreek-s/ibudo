@@ -11,7 +11,8 @@ detaches the viewer; it does not terminate the shell.
   size reports; both are zero without them), optional
   `cwd` and `environment` string dictionary, and optional `appearance` (the
   viewer's resolved theme, see Colour queries; an invalid one fails the attach
-  before anything is created). A new ID creates a
+  before anything is created), and optional `catchUp` (a snapshot may replace
+  old output, described below). A new ID creates a
   PTY. An existing ID reattaches the same PTY. When a terminal has no attached
   viewers, the next attach takes ownership and applies its requested grid.
   Further attachments use the current grid. A successful attach sends a
@@ -313,9 +314,9 @@ reattach and receive a snapshot.
 A viewer that attached with `catchUp: true` catches up sooner: once queued
 output is more than a second old, and a snapshot is less to send than all of it,
 the snapshot replaces the output. The app sends the flag for terminals on another
-Mac. A client that needs all the output, such as a script, leaves it out. Other queued events come before the snapshot,
-in order. After a terminal has exited its queued output is sent as it is, so
-`exited` still comes last.
+Mac. A client that needs all the output, such as a script, leaves it out. Other
+queued events come before the snapshot, in order. After a terminal has exited
+its queued output is sent as it is, so `exited` still comes last.
 
 In `server.log`, successful snapshot writes log their cause and payload size in
 bytes before JSON encoding. The process-wide `resync_count` counts snapshots
@@ -483,9 +484,10 @@ be empty, and neither has control characters. The reply:
 {"installationID":"<32 hex>","name":"mini","secret":"<base64url>","proof":"<base64>"}
 ```
 
-`name` follows the same rules, and one that breaks them is ignored. `secret` is 32 random bytes in unpadded base64url. Both proofs are HMAC-SHA256
-with the key being the code's 12 characters in upper case without dashes, over
-the joined bytes:
+`name` follows the same rules, and one that breaks them is ignored. `secret` is
+32 random bytes in unpadded base64url. Both proofs are HMAC-SHA256 with the key
+being the code's 12 characters in upper case without dashes, over the joined
+bytes:
 
 | Proof | Over |
 | --- | --- |
