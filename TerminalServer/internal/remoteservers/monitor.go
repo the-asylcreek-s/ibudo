@@ -23,7 +23,7 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 	var slow <-chan time.Time // when to race it, until that has begun
 	failed := ""              // how it ended, while a race decides
 	late := false             // it has been raced
-	kicked := false           // a kick came meanwhile, so what was heard before may no longer hold
+	kicked := false           // a kick came since, so what was heard before may no longer hold
 	cancelProbe := func() {
 		if stopProbe != nil {
 			stopProbe()
@@ -133,16 +133,10 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 		case <-suspect:
 			startProbe()
 		case <-kicks:
+			kicked = true
 			if stopProbe != nil {
-				// The network may have just come back.
-				kicked = true
-				startRace()
-				break
+				startRace() // the network may have just come back
 			}
-			startProbe()
-			// The network may have changed since a look in flight began.
-			again = stopLook != nil
-			startLook()
 		case <-looks.C:
 			startLook()
 		case <-slow:
@@ -213,6 +207,9 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 		}
 		if stopProbe == nil && stopRace == nil && kicked {
 			startProbe()
+			// The network may have changed since a look in flight began.
+			again = stopLook != nil
+			startLook()
 		}
 	}
 }

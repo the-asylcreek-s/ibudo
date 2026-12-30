@@ -536,6 +536,54 @@ func TestRemoteServersCheckAgainWhenTheNetworkChangedDuringACheck(t *testing.T) 
 	eventually(t, func() bool { return probes.Load() == 2 })
 }
 
+// The local network comes back during a late check over a VPN, which then passes.
+func TestRemoteServersLookAfterAKickDuringALateCheck(t *testing.T) {
+	t.Parallel()
+	var home atomic.Bool
+	var probes, tries atomic.Int32
+	release := make(chan struct{})
+	dials := &fakeDials{}
+	dials.answer = func(ctx context.Context, host string) (*Link, Failure) {
+		switch {
+		case host == "100.64.0.1" && probes.Load() == 0:
+			link := fakeNetworkLink("vpn", testRemoteInstallation, func() {})
+			link.reached = host
+			link.probe = func(context.Context) (Probe, string) {
+				if probes.Add(1) == 1 {
+					<-release
+				}
+				return link.Info, ""
+			}
+			return link, Failure{}
+		case host == "10.0.0.1" && home.Load():
+			if tries.Add(1) == 1 {
+				<-ctx.Done() // the try of the race, which the check ends
+				return nil, Failure{"network_unreachable", "connect"}
+			}
+			link := fakeNetworkLink("lan", testRemoteInstallation, func() {})
+			link.reached = host
+			return link, Failure{}
+		}
+		return refuse(ctx, host)
+	}
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, dials.configure, func(r *Registry) { r.timing.slowVPN = time.Millisecond })
+	t.Cleanup(registry.Close)
+	waitForRow(t, registry, "connected", "")
+
+	dialed := len(dials.seen())
+	registry.Kick()
+	// The look for the local network, and then the race.
+	eventually(t, func() bool { return len(dials.seen()) >= dialed+3 })
+	home.Store(true)
+	kickUntil(t, registry, func() bool { return tries.Load() == 1 })
+	close(release)
+	eventually(t, func() bool {
+		rows, _ := registry.List()
+		return rows[0].Route == "lan"
+	})
+}
+
 func TestRemoteServersCloseWhatARaceFindsTooLate(t *testing.T) {
 	t.Parallel()
 	var connected, racing, closed atomic.Bool
