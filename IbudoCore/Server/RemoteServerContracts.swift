@@ -36,6 +36,19 @@ public enum RemoteServerRoute: String, Sendable {
   }
 }
 
+public struct RemoteServerRouteState: Hashable, Sendable {
+  public enum Status: String, Sendable {
+    case inUse = "in_use"
+    case ready
+    case unreachable
+  }
+
+  public let kind: RemoteServerRoute
+  /// Nil while the server is off.
+  public let status: Status?
+  public let address: String?
+}
+
 public struct RemoteServerRow: Decodable, Identifiable, Sendable {
   public let id: UUID
   public let profileID: UUID?
@@ -56,16 +69,36 @@ public struct RemoteServerRow: Decodable, Identifiable, Sendable {
   public let endpoint: RemoteServerEndpoint?
   // Kept as text: a route this app does not know must not fail the whole list.
   private let routeName: String?
+  private let listedRoutes: [ListedRoute]?
+
+  private struct ListedRoute: Decodable, Sendable {
+    let kind: String
+    let status: String?
+    let address: String?
+  }
 
   private enum CodingKeys: String, CodingKey {
     case id, profileID, displayName, color, deviceKind, installationID, disabled, status, reason
     case profileLabel, target, hostname, protocolVersion, minimumProtocolVersion, build
     case serverVersion, endpoint
     case routeName = "route"
+    case listedRoutes = "routes"
   }
 
   public var route: RemoteServerRoute? { routeName.flatMap(RemoteServerRoute.init(rawValue:)) }
   public var isEnabled: Bool { disabled != true && status != .off }
+
+  /// In the order the server lists them. One with a kind or status this app does not know is left
+  /// out.
+  public var routes: [RemoteServerRouteState] {
+    (listedRoutes ?? []).compactMap { listed in
+      let status = listed.status.flatMap(RemoteServerRouteState.Status.init(rawValue:))
+      guard let kind = RemoteServerRoute(rawValue: listed.kind),
+        status != nil || listed.status == nil
+      else { return nil }
+      return RemoteServerRouteState(kind: kind, status: status, address: listed.address)
+    }
+  }
 }
 
 public struct RemoteServersSnapshot: Decodable, Sendable {

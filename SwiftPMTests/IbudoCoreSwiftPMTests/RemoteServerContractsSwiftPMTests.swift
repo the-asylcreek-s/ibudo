@@ -84,6 +84,26 @@ final class RemoteServerContractsSwiftPMTests: XCTestCase {
     XCTAssertNil(try row("").route)
   }
 
+  func testRoutesKeepTheirOrderAndAnUnknownOneDropsAlone() throws {
+    let base = #"""
+      "id":"1E21EFD0-BB80-49F4-998A-C24B4CCE2179","displayName":"Mini",
+      "installationID":"installation","status":"connected"
+      """#
+    func routes(_ extra: String) throws -> [RemoteServerRouteState] {
+      try JSONDecoder().decode(RemoteServerRow.self, from: Data("{\(base)\(extra)}".utf8)).routes
+    }
+    let listed = try routes(
+      #"""
+      ,"routes":[{"kind":"vpn","address":"100.67.201.66","status":"in_use"},
+      {"kind":"relay","status":"ready"},{"kind":"lan","address":"10.0.10.10","status":"degraded"},
+      {"kind":"lan","address":"10.0.10.11","status":"unreachable"},{"kind":"ssh"}]
+      """#)
+    XCTAssertEqual(listed.map(\.kind), [.vpn, .lan, .ssh])
+    XCTAssertEqual(listed.map(\.status), [.inUse, .unreachable, nil])
+    XCTAssertEqual(listed.map(\.address), ["100.67.201.66", "10.0.10.11", nil])
+    XCTAssertEqual(try routes(""), [])
+  }
+
   func testTerminalRangeRulesMatchTheServer() {
     XCTAssertEqual(ServerProtocol.terminalRange, 3...3)
     XCTAssertEqual(ServerProtocol.peerTerminalRange(minimum: nil, current: 3), 3...3)
