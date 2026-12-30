@@ -1,6 +1,6 @@
 import Foundation
 
-/// The code a Mac shows under Pair a Device, as typed on the Mac that adds it.
+/// The code a Mac shows under Link a Device, as typed on the Mac that links it.
 public enum PairingCode {
   /// Upper case in groups of four, whatever spaces and dashes were typed.
   public static func grouped(_ text: String) -> String {

@@ -402,7 +402,7 @@ private struct WorkspaceSwitcherMenu: View {
       Divider()
 
       footerButton(
-        "Add Server…", icon: ServerDeviceKind.server.symbolName,
+        "Link a Server…", icon: ServerDeviceKind.server.symbolName,
         entry: .footerAction(.addServer), highlight: highlight
       )
     }

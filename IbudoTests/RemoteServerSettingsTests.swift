@@ -67,7 +67,7 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
     press(element(in: presented.sheet, "servers.sheet.submit"))
 
     try await waitFor { step("Find server", in: presented.sheet) == "Failed" }
-    XCTAssertFalse(texts(in: presented.sheet).contains("Pair"))
+    XCTAssertFalse(texts(in: presented.sheet).contains("Check code"))
     let calls = await stub.calls
     XCTAssertEqual(
       calls, [Call("servers.add", ["profileID": ServersStub.profileID.uuidString])])

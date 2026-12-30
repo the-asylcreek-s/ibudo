@@ -738,7 +738,7 @@ final class LocalServerTerminalSession {
   }
 
   private var reconnectingMessage: String {
-    serverConnection.isLocal ? "Reconnecting to local server…" : "Reconnecting to remote server…"
+    serverConnection.isLocal ? "Reconnecting to local server…" : "Reconnecting to linked server…"
   }
 
   func receive(_ line: Data, delivered: @escaping () -> Void = {}) {

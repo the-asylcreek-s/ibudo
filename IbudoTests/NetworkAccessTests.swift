@@ -6,7 +6,7 @@ import IbudoStorage
 import SwiftUI
 import XCTest
 
-/// The sharing rows of Settings → Servers and the Pair a Device sheet, against a stand-in server.
+/// The sharing rows of Settings → Servers and the Link a Device sheet, against a stand-in server.
 @MainActor
 final class NetworkAccessTests: SettingsViewTestCase {
   private let pasteboard = NSPasteboard.withUniqueName()

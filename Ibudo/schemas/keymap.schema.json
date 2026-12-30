@@ -403,7 +403,7 @@
                     },
                     {
                       "const" : "servers.add",
-                      "description" : "Add Server…"
+                      "description" : "Link a Server…"
                     },
                     {
                       "const" : "settings.open",
@@ -7983,7 +7983,7 @@
                         },
                         {
                           "const" : "servers.add",
-                          "description" : "Add Server…"
+                          "description" : "Link a Server…"
                         },
                         {
                           "const" : "servers.turn_off",

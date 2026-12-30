@@ -139,7 +139,7 @@ def resolve_daemon_socket(args: argparse.Namespace) -> str:
             matches.append(row)
     if not matches:
         available = [r.get("displayName") or r.get("id") for r in listed["result"].get("servers", [])]
-        raise IbudoError(f"Remote server {server_name!r} not found. Available: {available}")
+        raise IbudoError(f"Linked server {server_name!r} not found. Available: {available}")
     if len(matches) > 1:
         ids = [f"{r.get('displayName')} ({r.get('id')})" for r in matches]
         raise IbudoError(f"Ambiguous server {server_name!r}: {ids}")
@@ -148,7 +148,7 @@ def resolve_daemon_socket(args: argparse.Namespace) -> str:
         reason = row.get("reason", {}).get("code", "")
         suffix = f" ({reason})" if reason else ""
         raise IbudoError(
-            f"Remote server {row.get('displayName')!r} is {row.get('status')}{suffix}, not connected."
+            f"Linked server {row.get('displayName')!r} is {row.get('status')}{suffix}, not connected."
         )
     return row["endpoint"]["socketPath"]
 
