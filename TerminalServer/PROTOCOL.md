@@ -377,12 +377,11 @@ name or dates. A connection from a public address is closed before TLS. Accepted
 are IPv4 private ranges, `100.64.0.0/10`, `fc00::/7`, `fe80::/10` and loopback.
 A client that is not signed in has 5 seconds for TLS, 5 seconds for its request
 and 8 KB of headers. At most 32 such connections are open at once; the next one
-waits.
+waits. Any request with an `Origin` header gets 403.
 
 `GET /v1/stream` upgrades to a WebSocket. It signs in with
 `Authorization: Bearer <device id>.<secret>`. A missing or wrong one gets 401
-with `{"code":"not_paired"}`, and any request with an `Origin` header gets 403,
-both before the upgrade.
+with `{"code":"not_paired"}`, before the upgrade.
 
 One WebSocket is one connection, carrying exactly what a Unix socket connection
 carries, in binary messages whose boundaries mean nothing. The exception is an
@@ -403,9 +402,11 @@ overwritten. A broken key is never replaced, and listening fails.
 
 | Method | Payload | Result |
 | --- | --- | --- |
-| `network.read` | `{}` | `{"enabled","listening","port","error","key","addresses","devices"}` |
+| `network.read` | `{}` | `{"enabled","listening","port","error","key","addresses","pairing","devices"}` |
 | `network.setEnabled` | `{"enabled":true}` | `{}`. Turning it off closes every network connection at once. |
 | `network.removeDevice` | `{"id"}` | `{}`. Forgets the device and closes its connections. An unknown ID succeeds. |
+| `network.startPairing` | `{}` | `{"code","address","expiresAt"}`. `code` has no dashes. `address` is macOS's local host name with `.local`. |
+| `network.cancelPairing` | `{}` | `{}`. Succeeds when there is no code. Turning the setting off cancels it too. |
 
 `error` is `port_in_use` or `listen_failed`, left out when listening did not
 fail. The setting stays on, and turning it on again or restarting the server
@@ -415,7 +416,8 @@ tries again. `key` is the SHA-256 of the certificate's public key
 otherwise. Each entry is `{"address","kind"}`, with `kind` `lan` or `vpn`, `lan`
 first. Listed are the private IPv4 addresses, without loopback, of the `en*`,
 `utun*`, `tun*` and `wg*` interfaces that are up. `vpn` means a `utun*`, `tun*`
-or `wg*` interface or an address in `100.64.0.0/10`.
+or `wg*` interface or an address in `100.64.0.0/10`. `pairing` is `{"expiresAt"}`
+while a code is active and left out otherwise.
 
 A device is `{"id","name","deviceKind","addedAt","lastSeenAt","connected",
 "route"}`. `lastSeenAt` is left out until the device first connects. It is set
@@ -423,8 +425,13 @@ when a device connects, at most once a minute, and when its last connection
 ends. `route` is the kind of the local address the device's connections came in
 on, `lan` if any of them is. It is left out while the device is not connected,
 and when that address is loopback or no longer on any interface. Times are RFC
-3339 in UTC. A broken access file fails all three with `network_unavailable`, as
-does a change that cannot be saved.
+3339 in UTC.
+
+`network.startPairing` fails with `network_off` while the setting is off, with
+the `error` above while the server is not listening, and with
+`network_unavailable` when the local host name cannot be read. A broken access
+file fails all five with `network_unavailable`, as does a change that cannot be
+saved.
 
 The `network` change domain fires when anything in the `network.read` reply
 changes, except `addresses`, which are read when asked for.
@@ -433,6 +440,57 @@ While the server is listening, `server.info` also carries
 `"network":{"port","key","addresses":[{"address","kind"}]}`, with the same
 values as `network.read`. Every peer may read it, over either kind of
 connection. It is left out otherwise.
+
+### Pairing
+
+A device gets its secret with a code that the server's owner shows. A code is 12
+characters from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`, shown in groups of four.
+Typed lower case, spaces and dashes are accepted. It works once, expires after
+10 minutes by the wall clock, is cancelled by the fifth wrong try and is kept in
+memory only. There is one at a time, and starting again replaces it.
+
+The device does not know the server's key yet, so it connects with TLS 1.3
+without checking the certificate. Both sides then take `exported`, 32 bytes of
+`ExportKeyingMaterial("EXPORTER-ibudo-pair-v1", nil, 32)` from that connection.
+The device sends `POST /v1/pair`, at most 4 KB:
+
+```json
+{"id":"<32 hex>","name":"book","deviceKind":"laptop","proof":"<base64>"}
+```
+
+`name` is trimmed and then 1 to 255 bytes, `deviceKind` at most 32 bytes and may
+be empty, and neither has control characters. The reply:
+
+```json
+{"installationID":"<32 hex>","hostname":"mini.local","deviceKind":"desktop","secret":"<base64url>","proof":"<base64>"}
+```
+
+`secret` is 32 random bytes in unpadded base64url. Both proofs are HMAC-SHA256
+with the key being the code's 12 characters in upper case without dashes, over
+the joined bytes:
+
+| Proof | Over |
+| --- | --- |
+| device | `"client"`, `exported`, `id` |
+| server | `"server"`, `exported`, `installationID`, `secret` |
+
+The device checks the server's proof before it saves anything, and only then
+trusts the key that this connection showed. Someone in the middle has two TLS
+connections with different `exported` bytes, so neither proof matches. Both
+sides ignore unknown JSON fields.
+
+A refusal is `{"code":...}`, checked in this order:
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | `invalid_request` | The body is not a valid request. Not a try. |
+| 403 | `code_expired` | No code is active. |
+| 403 | `wrong_code` | The proof does not match. Counts as a try. |
+| 403 | `duplicate_server` | `id` is the server's own. The code stays usable. |
+| 500 | `network_unavailable` | The device cannot be saved. The code stays usable. |
+
+A device that pairs again with the same `id` replaces its entry: the old secret
+stops working and its connections are closed at once.
 
 ## Host services v1
 

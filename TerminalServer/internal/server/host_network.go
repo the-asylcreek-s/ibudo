@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
+	"strings"
+	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/network"
@@ -49,6 +53,30 @@ func (h *hostServices) executeNetwork(ctx context.Context, method string, payloa
 			return nil, "invalid_request"
 		}
 		err = h.network.SetEnabled(*request.Enabled)
+	case "network.startPairing":
+		var request struct{}
+		if hostapi.Decode(payload, &request) != nil {
+			return nil, "invalid_request"
+		}
+		name, nameErr := h.localHostName(ctx)
+		if nameErr != nil {
+			return nil, "network_unavailable"
+		}
+		var reply struct {
+			Code      string    `json:"code"`
+			Address   string    `json:"address"`
+			ExpiresAt time.Time `json:"expiresAt"`
+		}
+		if reply.Code, reply.ExpiresAt, err = h.network.StartPairing(); err == nil {
+			reply.Address = name + ".local"
+			return reply, ""
+		}
+	case "network.cancelPairing":
+		var request struct{}
+		if hostapi.Decode(payload, &request) != nil {
+			return nil, "invalid_request"
+		}
+		err = h.network.CancelPairing()
 	default:
 		var request struct {
 			ID string `json:"id"`
@@ -62,4 +90,20 @@ func (h *hostServices) executeNetwork(ctx context.Context, method string, payloa
 		return nil, err.Error()
 	}
 	return struct{}{}, ""
+}
+
+// localHostName is the name other Macs find this one by. The Unix host name can differ from it
+// and may not resolve there.
+func (h *hostServices) localHostName(ctx context.Context) (string, error) {
+	if h.localHostNameForTesting != "" {
+		return h.localHostNameForTesting, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--get", "LocalHostName").Output()
+	name := strings.TrimSpace(string(output))
+	if err == nil && name == "" {
+		err = errors.New("no local host name")
+	}
+	return name, err
 }

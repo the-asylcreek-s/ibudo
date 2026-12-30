@@ -23,6 +23,7 @@ import (
 	"github.com/coder/websocket"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/network"
 )
 
 const (
@@ -49,6 +50,7 @@ func networkServer(t *testing.T, enabled bool) *server {
 	if err := os.WriteFile(filepath.Join(s.dir, "network-access.json"), []byte(saved), 0600); err != nil {
 		t.Fatal(err)
 	}
+	h.localHostNameForTesting = "mini"
 	h.startNetwork(s.dir, "127.0.0.1:0")
 	t.Cleanup(h.network.Close)
 	return s
@@ -114,7 +116,8 @@ func expectCut(t *testing.T, c *wireClient) {
 func TestNetworkMethods(t *testing.T) {
 	t.Parallel()
 	s := networkServer(t, false)
-	for _, method := range []string{"network.read", "network.setEnabled", "network.removeDevice"} {
+	methods := []string{"network.read", "network.setEnabled", "network.removeDevice", "network.startPairing", "network.cancelPairing"}
+	for _, method := range methods {
 		if got := networkCall(s, false, method, `{}`); got.Error == nil || got.Error.Code != "local_owner_required" {
 			t.Fatal(method, got.Error)
 		}
@@ -122,6 +125,7 @@ func TestNetworkMethods(t *testing.T) {
 	for _, test := range [][2]string{
 		{"network.read", `null`}, {"network.read", `{"extra":1}`}, {"network.setEnabled", `{}`},
 		{"network.removeDevice", `{}`}, {"network.removeDevice", `{"id":"short"}`},
+		{"network.startPairing", `{"extra":1}`}, {"network.cancelPairing", `null`},
 	} {
 		if got := networkCall(s, true, test[0], test[1]); got.Error == nil || got.Error.Code != "invalid_request" {
 			t.Fatal(test, got.Error)
@@ -131,7 +135,7 @@ func TestNetworkMethods(t *testing.T) {
 	if err := json.Unmarshal(networkCall(s, true, "server.info", `{}`).Result, &info); err != nil {
 		t.Fatal(err)
 	}
-	for _, method := range []string{"network.read", "network.setEnabled", "network.removeDevice"} {
+	for _, method := range methods {
 		if !slices.Contains(info.Methods, method) {
 			t.Fatal("not advertised:", method)
 		}
@@ -150,6 +154,10 @@ func TestNetworkMethods(t *testing.T) {
 	want := `{"enabled":false,"listening":false,"port":0,"addresses":[],"devices":[` + device(networkLaptop) + `,` + device(networkStudio) + `]}`
 	if got := read(); got != want {
 		t.Fatal(got)
+	}
+
+	if got := networkCall(s, true, "network.startPairing", `{}`); got.Error == nil || got.Error.Code != "network_off" {
+		t.Fatal(got.Error)
 	}
 
 	changes := func(after uint64) {
@@ -172,6 +180,48 @@ func TestNetworkMethods(t *testing.T) {
 	if got := read(); !strings.Contains(got, `"listening":true`) || !strings.Contains(got, `"key":"`) || strings.Contains(got, networkStudio) || strings.Contains(got, "secret") {
 		t.Fatal(got)
 	}
+
+	start := func() (code, expiresAt string) {
+		t.Helper()
+		before := s.host.currentRevision()
+		got := networkCall(s, true, "network.startPairing", `{}`)
+		var reply struct{ Code, Address, ExpiresAt string }
+		if got.Error != nil || got.Revision <= before || json.Unmarshal(got.Result, &reply) != nil {
+			t.Fatal(got.Revision, got.Error)
+		}
+		if len(reply.Code) != 12 || reply.Address != "mini.local" {
+			t.Fatal(len(reply.Code), reply.Address)
+		}
+		return reply.Code, reply.ExpiresAt
+	}
+	_, expiresAt := start()
+	if got := read(); !strings.Contains(got, `"pairing":{"expiresAt":"`+expiresAt+`"}`) {
+		t.Fatal(got)
+	}
+	before = s.host.currentRevision()
+	if got := networkCall(s, true, "network.cancelPairing", `{}`); got.Error != nil || got.Revision <= before {
+		t.Fatal(got.Revision, got.Error)
+	}
+	if got := read(); strings.Contains(got, "pairing") {
+		t.Fatal(got)
+	}
+
+	code, _ := start()
+	conn, err := net.Dial("tcp", networkAddress(t, s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	before = s.host.currentRevision()
+	paired, err := network.Pair(ctx, conn, code, network.Peer{ID: networkStudio, Name: "studio", DeviceKind: "desktop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes(before)
+	if want := (network.Peer{ID: s.host.identity.ServerID, Name: info.Hostname, DeviceKind: info.DeviceKind}); paired.Server != want {
+		t.Fatal(paired.Server, want)
+	}
 }
 
 func TestNetworkMethodsWithABrokenAccessFile(t *testing.T) {
@@ -186,7 +236,8 @@ func TestNetworkMethodsWithABrokenAccessFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.startNetwork(s.dir, "127.0.0.1:0")
-	for method, payload := range map[string]string{"network.read": `{}`, "network.setEnabled": `{"enabled":true}`, "network.removeDevice": `{"id":"` + networkLaptop + `"}`} {
+	h.localHostNameForTesting = "mini"
+	for method, payload := range map[string]string{"network.read": `{}`, "network.setEnabled": `{"enabled":true}`, "network.removeDevice": `{"id":"` + networkLaptop + `"}`, "network.startPairing": `{}`, "network.cancelPairing": `{}`} {
 		if got := networkCall(s, true, method, payload); got.Error == nil || got.Error.Code != "network_unavailable" {
 			t.Fatal(method, got.Error)
 		}

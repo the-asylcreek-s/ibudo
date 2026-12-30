@@ -65,6 +65,7 @@ type hostServices struct {
 	newSessionID              func() (string, error)
 	waitTimeout               time.Duration // changes.wait limit; zero means changesWaitTimeout. Tests set it.
 	homeForTesting            string        // replaces the user's home directory when set. Tests set it.
+	localHostNameForTesting   string        // replaces macOS's local host name when set. Tests set it.
 }
 
 func (h *hostServices) userHomeDir() (string, error) {
@@ -301,7 +302,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick")
 		}
 		if h.network != nil {
-			info.Methods = append(info.Methods, "network.read", "network.setEnabled", "network.removeDevice")
+			info.Methods = append(info.Methods, "network.read", "network.setEnabled", "network.removeDevice", "network.startPairing", "network.cancelPairing")
 			if status, err := h.network.Status(); err == nil && status.Listening {
 				info.Network = &hostapi.NetworkInfo{Port: status.Port, Key: status.Key, Addresses: status.Addresses}
 			}
@@ -334,7 +335,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		if req.Method != "servers.list" {
 			response.Revision = h.currentRevision()
 		}
-	case "network.read", "network.setEnabled", "network.removeDevice":
+	case "network.read", "network.setEnabled", "network.removeDevice", "network.startPairing", "network.cancelPairing":
 		var code string
 		result, code = h.executeNetwork(ctx, req.Method, req.Payload)
 		if code != "" {
