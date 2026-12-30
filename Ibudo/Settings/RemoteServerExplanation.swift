@@ -96,6 +96,8 @@ struct RemoteServerExplanation: Error {
           "Use the existing entry, where you can also add an SSH route, "
             + "or choose the SSH profile for a different Mac."
         )
+      case "name_too_long":
+        ("That name is too long.", "Choose a shorter one.")
       case "connection_lost":
         ("The connection was lost.", "Make sure the other Mac is reachable, then retry.")
       case "registry_unavailable":

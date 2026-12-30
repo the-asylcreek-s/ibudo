@@ -104,7 +104,7 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 		}
 		name := strings.TrimSpace(request.DisplayName)
 		if len(name) > remoteservers.NameLimit {
-			return nil, remoteservers.Failure{Code: "invalid_request"}
+			return nil, remoteservers.Failure{Code: "name_too_long"}
 		}
 		// A profile, or an address with its code.
 		address := strings.TrimSpace(request.Address)
@@ -133,8 +133,11 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 			return nil, remoteservers.Failure{Code: "invalid_request"}
 		}
 		name := strings.TrimSpace(request.DisplayName)
-		if name == "" || len(name) > remoteservers.NameLimit {
+		if name == "" {
 			return nil, remoteservers.Failure{Code: "invalid_request"}
+		}
+		if len(name) > remoteservers.NameLimit {
+			return nil, remoteservers.Failure{Code: "name_too_long"}
 		}
 		return struct{}{}, remoteservers.Failure{Code: h.remoteServers.Rename(request.ID, name)}
 	case "servers.setColor":

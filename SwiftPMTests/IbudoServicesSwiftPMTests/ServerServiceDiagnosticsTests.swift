@@ -88,7 +88,7 @@ import Testing
   @Test func theCallsAndCodesOfNetworkConnectionsAreRecordedByName() {
     for code in [
       "network_unreachable", "wrong_code", "code_expired", "not_paired", "public_address",
-      "last_route",
+      "last_route", "name_too_long",
     ] {
       for method in ["servers.setProfile", "servers.removeProfile"] {
         let failure = ServerServiceFailure(

@@ -88,7 +88,7 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
     let unknown = RemoteServerExplanation(code: "something_new").message
     for code in [
       "network_unreachable", "wrong_code", "code_expired", "not_paired", "public_address",
-      "last_route", "network_unavailable",
+      "last_route", "network_unavailable", "name_too_long",
     ] {
       XCTAssertNotEqual(RemoteServerExplanation(code: code).message, unknown, code)
     }

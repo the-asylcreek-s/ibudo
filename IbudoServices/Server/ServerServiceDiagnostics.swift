@@ -50,7 +50,7 @@ public struct ServerServiceFailure: Sendable {
     "registry_unavailable", "tab_not_found", "id_conflict",
     "network_off", "network_unavailable", "port_in_use", "listen_failed",
     "network_unreachable", "wrong_code", "code_expired", "not_paired", "public_address",
-    "last_route",
+    "last_route", "name_too_long",
     "stale_generation", "stale_session", "helper_unavailable",
     ServerWireVersionMismatch.viewerLower.rawValue, ServerWireVersionMismatch.remoteLower.rawValue,
   ]

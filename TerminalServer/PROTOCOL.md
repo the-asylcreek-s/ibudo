@@ -2113,6 +2113,7 @@ reason codes can appear in a saved row where applicable.
 | `wrong_code` | The code is wrong or malformed. |
 | `code_expired` | The code has expired, was already used, or had too many wrong tries. |
 | `network_unavailable` | The other Mac could not save the pairing. |
+| `name_too_long` | Adding or renaming: the display name is over 255 bytes. |
 | `not_paired` | The other Mac refuses this one's secret, or none is saved. |
 | `identity_mismatch` | A saved server's endpoint or a profile being set on it answered with a different installation ID, or a network address answered with a different key. Adding by code: a Mac claims to be one that is saved, but has a different key. Retry keeps the original pin. |
 | `duplicate_server` | A new profile reached this Mac's installation or one already saved, or another row has the profile. |

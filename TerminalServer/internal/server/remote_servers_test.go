@@ -184,10 +184,11 @@ func TestRemoteServersHostService(t *testing.T) {
 	if unchanged.Revision != renamed.Revision {
 		t.Fatalf("repeating rename invalidated the list: %+v", unchanged)
 	}
-	for _, name := range []string{`"  "`, `"` + strings.Repeat("é", 128) + `"`, "\"\xff\""} {
+	tooLong := `"` + strings.Repeat("é", 128) + `"`
+	for name, code := range map[string]string{`"  "`: "invalid_request", tooLong: "name_too_long", "\"\xff\"": "invalid_request"} {
 		invalid := call(owner, "servers.rename", fmt.Sprintf(`{"id":%q,"displayName":%s}`, row.ID, name))
-		if invalid.Error == nil || invalid.Error.Code != "invalid_request" {
-			t.Errorf("accepted invalid rename %q: %+v", name, invalid)
+		if invalid.Error == nil || invalid.Error.Code != code {
+			t.Errorf("rename to %q: %+v, want %s", name, invalid, code)
 		}
 	}
 	missing := call(owner, "servers.rename", fmt.Sprintf(`{"id":%q,"displayName":"Missing"}`, testRemoteProfileID))
@@ -253,10 +254,10 @@ func TestRemoteServersHostService(t *testing.T) {
 		t.Fatalf("remove was not persisted: %+v, %v", saved, err)
 	}
 
-	for _, name := range []string{`"` + strings.Repeat("é", 128) + `"`, "\"\xff\""} {
+	for name, code := range map[string]string{tooLong: "name_too_long", "\"\xff\"": "invalid_request"} {
 		invalid := call(owner, "servers.add", fmt.Sprintf(`{"profileID":%q,"displayName":%s}`, testRemoteProfileID, name))
-		if invalid.Error == nil || invalid.Error.Code != "invalid_request" {
-			t.Fatalf("accepted invalid add name %q: %+v", name, invalid)
+		if invalid.Error == nil || invalid.Error.Code != code {
+			t.Fatalf("add with name %q: %+v, want %s", name, invalid, code)
 		}
 	}
 	for _, test := range []struct{ input, want string }{{"  Desk Mac  ", "Desk Mac"}, {"  ", "mini"}} {
