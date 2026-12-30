@@ -19,6 +19,7 @@ final class NetworkAccessRuntime {
     /// Each device's `addedAt` when the sheet opened.
     let known: [String: String]
     var step = Step.starting
+    var pickedAddress: String?
     /// Reads started up to this one may have been answered before the code existed.
     var readsAtCode = 0
   }
@@ -157,6 +158,13 @@ final class NetworkAccessRuntime {
     Task { try? await service.cancelPairing(identity: identity) }
   }
 
+  func pickAddress(_ address: String) { pairing?.pickedAddress = address }
+
+  /// The address picked in the sheet while this Mac still has it, else the one the server chose.
+  func address(for code: NetworkPairingCode) -> String {
+    state?.addresses.first { $0.address == pairing?.pickedAddress }?.address ?? code.address
+  }
+
   /// The link is only for pasting into the address field on the other Mac.
   func copyLink() {
     guard case .code(let code) = pairing?.step else { return }
@@ -164,7 +172,7 @@ final class NetworkAccessRuntime {
     link.scheme = "ibudo"
     link.host = "pair"
     link.queryItems = [
-      URLQueryItem(name: "address", value: code.address),
+      URLQueryItem(name: "address", value: address(for: code)),
       URLQueryItem(name: "code", value: code.code),
     ]
     guard let text = link.string else { return }

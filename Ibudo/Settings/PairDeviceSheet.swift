@@ -70,9 +70,45 @@ struct PairDeviceSheet: View {
       .frame(maxWidth: .infinity)
       .background(SettingsStyle.sampleFill, in: .rect(cornerRadius: SettingsStyle.cardRadius))
     LabeledContent("Address") {
-      Text(code.address).textSelection(.enabled)
-        .accessibilityIdentifier("servers.pair.address")
+      let addresses = runtime.state?.addresses ?? []
+      let shown = runtime.address(for: code)
+      if addresses.count > 1, let kind = addresses.first(where: { $0.address == shown })?.kind {
+        addressMenu(addresses, shown: shown, kind: kind)
+      } else {
+        Text(shown).textSelection(.enabled)
+          .accessibilityIdentifier("servers.pair.address")
+      }
     }
+  }
+
+  private func addressMenu(
+    _ addresses: [NetworkAddress], shown: String, kind: RemoteServerRoute
+  ) -> some View {
+    IbudoMenuButton(
+      opensAtSelection: true,
+      items: {
+        addresses.map { address in
+          .action(
+            title: address.address, isSelected: address.address == shown,
+            trailingDetail: address.kind.title
+          ) { runtime.pickAddress(address.address) }
+        }
+      }
+    ) {
+      HStack(spacing: IbudoTheme.scaled(7)) {
+        Text(shown)
+        Text(kind.title).foregroundStyle(IbudoTheme.secondaryText)
+        Image(systemName: "chevron.down")
+          .font(IbudoTheme.iconFont(size: 8, weight: .semibold))
+          .foregroundStyle(IbudoTheme.secondaryText)
+      }
+      .padding(.horizontal, IbudoTheme.scaled(9))
+      .frame(minHeight: IbudoTheme.scaled(27))
+      .background(SettingsStyle.controlFill, in: .rect(cornerRadius: 7))
+    }
+    .accessibilityLabel("Address")
+    .accessibilityValue("\(shown), \(kind.title)")
+    .accessibilityIdentifier("servers.pair.address")
   }
 
   private func timeLeft(_ seconds: Int) -> some View {

@@ -210,7 +210,6 @@ final class NetworkAccessTests: SettingsViewTestCase {
 
     // VoiceOver reads a static text's value, which is where SwiftUI puts its label.
     XCTAssertEqual(text(element(sheet, "servers.pair.code")), "Code: K 7 Q F, 3 M X D, 9 H T R")
-    XCTAssertTrue(texts(sheet).contains("mini.local"))
     XCTAssertEqual(text(element(sheet, "servers.pair.timeLeft")), "Works once, 10 minutes left")
     let shownCode = try XCTUnwrap(code(of: runtime))
     XCTAssertEqual(runtime.secondsLeft(for: shownCode), 9 * 60 + 42)
@@ -227,16 +226,23 @@ final class NetworkAccessTests: SettingsViewTestCase {
     XCTAssertNil(runtime.secondsLeft(for: shownCode))
   }
 
-  func testCopyLinkPutsTheAddressAndCodeOnThePasteboard() async throws {
+  func testCopyLinkFollowsThePickedAddress() async throws {
     let restore = enableAccessibility()
     defer { restore() }
     let runtime = try await runtime(NetworkStub(.sharing))
     runtime.openPairing()
     let sheet = host(PairDeviceSheet(runtime: runtime), width: 440)
     try await waitFor { element(sheet, "servers.pair.copy") != nil }
-    press(element(sheet, "servers.pair.copy"))
-    XCTAssertEqual(
-      pasteboard.string(forType: .string), "ibudo://pair?address=mini.local&code=K7QF3MXD9HTR")
+    for (picked, shown, kind) in [
+      (nil, "10.0.10.10", "Local network"), ("100.90.1.2", "100.90.1.2", "VPN"),
+      ("10.9.9.9", "10.0.10.10", "Local network"),
+    ] {
+      if let picked { runtime.pickAddress(picked) }
+      try await waitFor { text(element(sheet, "servers.pair.address")) == "\(shown), \(kind)" }
+      press(element(sheet, "servers.pair.copy"))
+      XCTAssertEqual(
+        pasteboard.string(forType: .string), "ibudo://pair?address=\(shown)&code=K7QF3MXD9HTR")
+    }
   }
 
   func testAnExpiredCodeOffersANewOne() async throws {
@@ -526,7 +532,7 @@ private actor NetworkStub: ServerServiceTransport {
       case "network.startPairing":
         change { $0.pairingExpiresAt = "2026-12-30T01:09:42Z" }
         reply["result"] = [
-          "code": "K7QF3MXD9HTR", "address": "mini.local", "expiresAt": "2026-12-30T01:09:42Z",
+          "code": "K7QF3MXD9HTR", "address": "10.0.10.10", "expiresAt": "2026-12-30T01:09:42Z",
         ]
       case "network.cancelPairing":
         change { $0.pairingExpiresAt = nil }
