@@ -165,13 +165,13 @@ The Git panel still waits for its calls one after another. That is now most of i
 | --- | --- |
 | Who it is for | Macs first. A web browser, iPhone or iPad should be possible later. |
 | Sign-in | A one-time code shown on the other Mac. |
-| Route | Ibudo picks. HTTP when it works, otherwise SSH. The row says which one is in use. |
-| SSH fallback | Only when that Mac also has an SSH profile. Without one there is no choice to show. |
+| HTTP or SSH | One per Mac: the way it was added. To change it, remove the Mac and add it again. Over HTTP, Ibudo picks between the local network and VPN, and the row says which one is in use. |
 | Networks | Private networks only: home and mesh addresses, never public ones. |
 | Default | Off until "Allow connections over the network" is turned on for that Mac. |
-| A Mac already added over SSH | Gets HTTP by itself once that Mac allows network connections. No code. SSH access already gives full use of the account, so a code would add no protection. |
-| A Mac added with a code | *Add SSH Route…* gives it an SSH profile later. |
-| Where routes show | Under each server in Settings. |
+| A Mac already added over SSH | Stays on SSH until it is removed and added with a code. |
+| Where addresses show | Under each server added with a code, in Settings. |
+
+Until 30 December a Mac could have both, with SSH as the fallback. The owner dropped that: both lead to the same address, so SSH only helped when port 2704 was blocked, or when HTTP failed on its own. It also had to be guarded against a paired Mac that claims to be one saved over SSH.
 
 ## Why HTTP and not QUIC
 
@@ -196,8 +196,6 @@ One shared WebSocket is the trap. It stalls as badly as SSH does today.
 
 A paired device can use the terminals as you, exactly as over SSH. The switch says so.
 
-A Mac that is already connected over SSH skips the code. It asks for a secret over the SSH connection and saves it with the other Mac's key and addresses. Only a connection to the Unix socket may ask, never one from the network, so a paired device cannot pair others. If the owner removes a device, it has to use a code to come back.
-
 Pairing works in one direction, as adding a server does today. For mini to open book, pair the other way too.
 
 ## Choices already made for the builder
@@ -215,19 +213,17 @@ T3 Code does this well, and it needs no mesh-specific code. That is how it finds
 - The server lists its own network addresses and sends them to paired devices while connected. The viewer saves them, so it can still find that Mac after moving to another network.
 - Keep real interfaces (`en*`) and VPN tunnels (`utun*`). Drop bridges and virtual machine networks. On our two Macs this kept the home and NetBird addresses and dropped nine OrbStack ones.
 - Accept private ranges, `100.64.0.0/10` (used by meshes; Go's `IsPrivate` does not include it) and private IPv6. Refuse public addresses in both directions.
-- Prefer the home network, then VPN, then SSH.
-- When connecting, try the home network at once, VPN 300 ms later and SSH 500 ms after that. The last route that worked is not remembered: at home it changes nothing, and away it would save 300 ms.
-- While connected, look for a better route about every minute and after a network change. Connect the better one beside the current one, then move new streams over. Leave a route alone for a few minutes if it keeps failing.
+- Prefer the home network, then VPN.
+- When connecting, try the home network at once and VPN 300 ms later. The last route that worked is not remembered: at home it changes nothing, and away it would save 300 ms.
+- While connected over a VPN, look for the home network about every minute and after a network change. Connect it beside the current one, then move new streams over. Leave an address alone for a few minutes if it keeps failing.
 - Check the other server's key before sending the secret. A private address on another network can belong to someone else's machine.
 
 Changing route does not reload the app, because the socket path and the server ID stay the same. Open panes keep their stream until it ends or its route drops, and then reattach as they do today.
 
 ## One Mac, one row
 
-- A Mac is identified by its installation ID. Adding by code a Mac that is already saved over SSH adds a route to the same row. Today that fails with `duplicate_server`.
-- `remote-servers.json` requires an SSH profile on every row, and one bad row makes the whole file invalid. It needs version 2, with the profile optional and the paired key and addresses added. Existing files are carried forward.
-- *Add SSH Route…* connects with the chosen profile first and refuses it if a different Mac answers.
-- Removing the SSH route from a paired Mac leaves the HTTP route working.
+- A Mac is identified by its installation ID. Adding one that is already saved the other way is refused. Adding by code a Mac that was added by code before keeps its row, name and colour.
+- `remote-servers.json` requires an SSH profile on every row, and one bad row makes the whole file invalid. It needs version 2, where a row has either a profile or the paired key and addresses. Existing files are carried forward.
 
 ## Screens
 
@@ -238,7 +234,7 @@ The owner approved these on a mockup. They follow the look of the Settings resty
 | Settings → Servers → This Mac | Switch "Allow connections over the network", with the addresses under it |
 | Settings → Servers → Paired devices | New list, *Pair a Device…*, and *Remove…* on each device |
 | Add Server | Choice of *Code* or *SSH profile* |
-| Server row | "Connected · Local network", "· VPN" or "· SSH". Opening the row lists the routes, with *Add SSH Route…* when there is no SSH one |
+| Server row | "Connected · Local network", "· VPN" or "· SSH". Opening a row added with a code lists its addresses |
 | Offline messages | Say why: not reachable, no longer paired, or network connections turned off |
 
 ## Code layout

@@ -31,18 +31,18 @@ If the remote Mac has several addresses, such as one at home and one on a VPN, t
 1. Make sure **SSH key login** works to the remote Mac (verify the host key once with `ssh` if needed), and create a saved **SSH profile** for it.
 2. Open **Settings → Servers → Add Server…**, choose **SSH profile**, and pick it.
 
-### Local network, VPN and SSH
+### Code or SSH profile
 
-Each server in **Settings → Servers** shows the route in use, and the arrow beside it lists every route.
+A remote Mac is reached the way you added it. Each server in **Settings → Servers** shows how it is connected.
 
-| Route | What it is |
-| --- | --- |
-| **Local network** | Straight to the remote Mac on your home or office network. The fastest. |
-| **VPN** | Straight to it over a VPN that both Macs are on, such as Tailscale, NetBird or WireGuard. |
-| **SSH** | Through your SSH profile. |
+| Added with | Shows | How it connects |
+| --- | --- | --- |
+| **A code** | **Local network** | Straight to the remote Mac on your home or office network. The fastest. |
+| | **VPN** | Straight to it over a VPN that both Macs are on, such as Tailscale, NetBird or WireGuard. |
+| **An SSH profile** | **SSH** | Through your SSH profile. |
 
-- **ibùdó picks the route.** It uses the best one that works, in the order above, and moves to a better one when it finds it. New terminals use the new route. Open ones stay on theirs until it drops, and then reconnect by themselves.
-- **Have both.** A Mac you added over SSH gets the network routes by itself once it allows connections over the network. For one you added with a code, choose **Add SSH Route…** under it.
+- **With a code, ibùdó moves between your local network and VPN by itself.** It prefers the local network. New terminals use the new route. Open ones stay on theirs until it drops, and then reconnect by themselves. The arrow beside the server lists the addresses it can use.
+- **To change from one to the other,** choose **Remove…** in the server's menu and add it again. You then choose its name and color again. If the remote Mac's firewall blocks port 2704, use an SSH profile.
 - **Private networks only.** Over the network, ibùdó never connects to a public address or accepts a connection from one. It listens on port 2704, and only while **Allow connections over the network** is on.
 - **A paired device can use that Mac's terminals as you**, just as with an SSH login. To take that away, choose **Remove…** next to it under **Paired devices** on the remote Mac. It is cut off from the network at once and needs a new code to come back. If it can log in over SSH, it still can, until you take its key out of `~/.ssh/authorized_keys`.
 
