@@ -255,11 +255,10 @@ func (rt *route) keepSentinel() {
 }
 
 // ping asks the sentinel for a sign of life, and says how that failed. Without a sentinel yet
-// there is nothing to ask.
+// there is nothing to ask, which fails no check but is no answer either.
 func (rt *route) ping(ctx context.Context) string {
 	open := rt.sentinel.Load()
 	if open == nil {
-		rt.answered.Store(true)
 		return ""
 	}
 	// The library keeps a ping waiting after its connection has ended.

@@ -26,10 +26,15 @@ func echo(t *testing.T, app *net.UnixConn, reader *bufio.Reader, line string) {
 // at first, and over a VPN through far.
 func twoWays(t *testing.T) (mac *testMac, near, far *testRelay, registry *Registry, routeIs func(string) func() bool) {
 	t.Helper()
+	return twoWaysFrom(t, (*testRelay).refuse)
+}
+
+func twoWaysFrom(t *testing.T, begin func(near *testRelay)) (mac *testMac, near, far *testRelay, registry *Registry, routeIs func(string) func() bool) {
+	t.Helper()
 	mac = newTestMac(t)
 	saved, secret := mac.pair(t)
 	near, far = mac.relay, startTestRelay(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(mac.server.Status().Port)))
-	near.refuse()
+	begin(near)
 	var direct networkDial
 	dials := &fakeDials{answer: func(ctx context.Context, host string) (*Link, Failure) {
 		relay, route := near, "lan"
@@ -45,6 +50,9 @@ func twoWays(t *testing.T) (mac *testMac, near, far *testRelay, registry *Regist
 		link, failure := direct(ctx, testViewer.ID, secret, saved.Network.Key, uint16(port), "127.0.0.1", directDialLimit)
 		if link != nil {
 			link.Route, link.host, link.reached = route, host, host
+			if relay.brief.Load() {
+				relay.refuse()
+			}
 		}
 		return link, failure
 	}}
@@ -59,6 +67,31 @@ func twoWays(t *testing.T) (mac *testMac, near, far *testRelay, registry *Regist
 		}
 	}
 	return mac, near, far, registry, routeIs
+}
+
+// The local network goes before the sentinel is open, so nothing answers for what is open on it.
+func TestRemoteServersLeaveAWayThatGoesAtOnce(t *testing.T) {
+	t.Parallel()
+	mac, _, _, registry, routeIs := twoWaysFrom(t, func(near *testRelay) { near.brief.Store(true) })
+	eventually(t, routeIs("vpn"))
+	openAttachStream(t, mac, waitForRow(t, registry, "connected", ""))
+}
+
+func TestRemoteServersMoveOnlyNewStreamsFromAWayThatRefusesThem(t *testing.T) {
+	t.Parallel()
+	mac, near, _, registry, routeIs := twoWays(t)
+	eventually(t, routeIs("vpn"))
+	near.accept()
+	kickUntil(t, registry, routeIs("lan"))
+	app, reader := openAttachStream(t, mac, waitForRow(t, registry, "connected", ""))
+	// The stream, the sentinel and every ready channel.
+	near.settle(t, 2*fewChannels+2, 2*manyChannels)
+
+	near.shut()
+	registry.Kick()
+	eventually(t, routeIs("vpn"))
+	openAttachStream(t, mac, waitForRow(t, registry, "connected", ""))
+	echo(t, app, reader, "still open")
 }
 
 func TestRemoteServersMoveFromAVPNToTheLocalNetworkAndBack(t *testing.T) {
@@ -370,23 +403,25 @@ func TestRemoteServersCloseWhatALookFindsTooLate(t *testing.T) {
 }
 
 // A wake kicks before the network is back, and the new address kicks again.
-func TestRemoteServersRaceAgainAfterAKickOnALateCheck(t *testing.T) {
+func TestRemoteServersCheckAnewAfterAKickOnALateCheck(t *testing.T) {
 	t.Parallel()
-	var connected, back atomic.Bool
+	var connected, back, ended atomic.Bool
 	dials := &fakeDials{}
 	dials.answer = func(ctx context.Context, host string) (*Link, Failure) {
-		switch {
-		case host == "10.0.0.1" && !connected.Load():
-			link := fakeNetworkLink("lan", testRemoteInstallation, func() {})
+		if host != "10.0.0.1" || connected.Load() && !back.Load() {
+			return refuse(ctx, host)
+		}
+		link := fakeNetworkLink("lan", testRemoteInstallation, func() {})
+		if !connected.Load() {
+			link.rt.end = func() { ended.Store(true) }
 			link.probe = func(ctx context.Context) (Probe, string) {
+				// The sentinel answered just before the Mac slept.
+				link.rt.answered.Store(!back.Load())
 				<-ctx.Done()
 				return Probe{}, "connection_lost"
 			}
-			return link, Failure{}
-		case host == "100.64.0.1" && back.Load():
-			return fakeNetworkLink("vpn", testRemoteInstallation, func() {}), Failure{}
 		}
-		return refuse(ctx, host)
+		return link, Failure{}
 	}
 	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
 		func() bool { return true }, dials.configure, func(r *Registry) { r.timing.slowLAN = time.Millisecond })
@@ -401,10 +436,8 @@ func TestRemoteServersRaceAgainAfterAKickOnALateCheck(t *testing.T) {
 	})
 	back.Store(true)
 	registry.Kick()
-	eventually(t, func() bool {
-		rows, _ := registry.List()
-		return rows[0].Route == "vpn"
-	})
+	eventually(t, ended.Load)
+	waitForRow(t, registry, "connected", "")
 }
 
 func TestRemoteServersCloseWhatARaceFindsTooLate(t *testing.T) {

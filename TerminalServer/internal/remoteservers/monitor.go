@@ -125,11 +125,15 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 		case <-suspect:
 			startProbe()
 		case <-kick:
-			// The network may have just come back, so a late check is raced again.
-			if late && (stopProbe != nil || stopRace != nil) {
+			raceNow := late && (stopProbe != nil || stopRace != nil)
+			if raceNow {
+				// The network may have just come back, and the sentinel answered before it went.
+				cancelProbe()
+				drain(&stopRace, raced)
+			}
+			startProbe()
+			if raceNow {
 				startRace()
-			} else {
-				startProbe()
 			}
 			// The network may have changed since a look in flight began.
 			again = stopLook != nil
@@ -159,10 +163,12 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 			case found.Info.Epoch != link.Info.Epoch:
 				found.Close()
 				code = "connection_lost"
-			case link.rt.answered.Load():
+			case link.rt.answered.Load() && found.reached == link.reached:
 				// Only the new connection of the check was bad.
 				found.Close()
 				cancelProbe()
+			case link.rt.answered.Load():
+				take(found) // the open streams still work where they are
 			default:
 				// An address the race has just reached is not to blame.
 				if time.Since(since) < r.timing.proven && found.reached != link.reached {

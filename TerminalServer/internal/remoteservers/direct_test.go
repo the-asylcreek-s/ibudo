@@ -34,6 +34,7 @@ type testRelay struct {
 	open     atomic.Int32 // connections the client has not ended
 	delay    atomic.Int64 // before passing on what arrives, in nanoseconds
 	spoil    atomic.Int32 // what becomes of the next connection
+	brief    atomic.Bool  // for twoWays: refuses as soon as a link through it has been made
 	mu       sync.Mutex
 	refusing bool
 	conns    []net.Conn
@@ -74,6 +75,21 @@ func (r *testRelay) shut() {
 
 // mute drops everything on each connection made so far, its end too. New ones work.
 func (r *testRelay) mute() { r.muted.Add(1) }
+
+// settle waits until so many connections stay open, and returns how many do. Those of a check
+// come and go.
+func (r *testRelay) settle(t *testing.T, least, most int32) int32 {
+	t.Helper()
+	open, steady := int32(0), 0
+	eventually(t, func() bool {
+		now := r.open.Load()
+		if steady++; now != open || now < least || now > most {
+			open, steady = now, 0
+		}
+		return steady == 20
+	})
+	return open
+}
 
 // keep tracks the two ends of a connection, unless the relay refuses them.
 func (r *testRelay) keep(client, server net.Conn) bool {
@@ -462,20 +478,18 @@ func TestRemoteServersKeepALinkWhenOnlyTheCheckFails(t *testing.T) {
 			registry := newRegistry(savedDirect(t, saved, secret), testViewer.ID, func() uint64 { return 0 }, nil,
 				testRemoteProfile, nil, func() bool { return true }, shortRace)
 			t.Cleanup(registry.Close)
-			row := waitForRow(t, registry, "connected", "")
-			eventually(t, func() bool { return mac.serving.Load() >= 2*fewChannels+1 })
-			app, reader := openAttachStream(t, mac, row)
-			eventually(t, func() bool { return mac.serving.Load() >= 2*fewChannels+2 })
+			app, reader := openAttachStream(t, mac, waitForRow(t, registry, "connected", ""))
+			// The stream, the sentinel and every ready channel.
+			open := mac.relay.settle(t, 2*fewChannels+2, 2*manyChannels)
 
-			accepted, open := mac.relay.accepted.Load(), mac.relay.open.Load()
+			accepted := mac.relay.accepted.Load()
 			// The answer comes after a closed connection has already failed the check.
 			mac.relay.delay.Store(int64(20 * time.Millisecond))
 			mac.relay.spoil.Store(spoil)
 			registry.Kick()
-			// Those of the check and of the race come and go.
-			eventually(t, func() bool {
-				return mac.relay.accepted.Load() >= accepted+2 && mac.relay.open.Load() == open
-			})
+			eventually(t, func() bool { return mac.relay.accepted.Load() >= accepted+2 })
+			// Those of the check and of the race end.
+			mac.relay.settle(t, open, open)
 			echo(t, app, reader, "typed")
 			waitForRow(t, registry, "connected", "")
 		})

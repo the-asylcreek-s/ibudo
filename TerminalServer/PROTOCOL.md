@@ -1,6 +1,7 @@
 # Local terminal server protocol
 
 Private Unix socket, newline-delimited JSON. Byte payloads (`data`) use base64.
+Linked Macs use the same protocol over the network (see Network connections).
 Each viewer connection attaches to one terminal. A dropped connection only
 detaches the viewer; it does not terminate the shell.
 
@@ -387,10 +388,10 @@ off answers 503 with `{"code":"network_off"}` instead, as 401 means removed.
 One WebSocket is one connection, carrying exactly what a Unix socket connection
 carries, in binary messages whose boundaries mean nothing. The exception is an
 empty binary message, which means "no more input from me": the receiver reads
-end of file and can still write. A normal close (status 1000 or 1001) ends
-input too. There is no compression and no other framing, and neither side sends
-pings. A network peer is never the owner, so owner-only methods answer
-`local_owner_required`.
+end of file and can still write. A normal close (status 1000 or 1001) ends input
+too. There is no compression and no other framing. The connecting side may send
+pings, which the other has to answer (see Saved remote servers). A network peer
+is never the owner, so owner-only methods answer `local_owner_required`.
 
 `network-access.json` in the state directory holds `{"version":1,"enabled",
 "devices":[...]}`. A device has `id` (its installation ID, 32 lowercase hex),
@@ -1960,12 +1961,12 @@ change it, remove the server and add it again.
 | --- | --- | --- |
 | `servers.list` | `{}` | `{"colorPalette":["#3B82F6",...],"local":{"hostname":"book","protocolVersion":3,"minimumProtocolVersion":3,"build":"...","serverVersion":"0.1.0","deviceKind":"mini"},"servers":[row]}`. Minimum protocol version, build, server version and device kind are optional. Only the direct signed owner GUI receives `colorPalette` and row colours; other peers get neither. An empty registry returns `"servers":[]`. |
 | `servers.add` | `{"profileID":"<UUID>","displayName":"Studio Mac"}` or `{"address":"mini.local","code":"ABCD-EFGH-JKLM","displayName":"Studio Mac"}` | A saved row. The optional display name defaults to the probed hostname when omitted or blank. A new Add waits up to 25 seconds, then pins and saves the result. See Adding with an SSH profile and Adding with a code. |
-| `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected forward or wakes an offline row. Retry during an active connection attempt, on an off row, or for an absent row succeeds without starting another attempt. |
+| `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected link or wakes an offline row. Retry during an active connection attempt, on an off row, or for an absent row succeeds without starting another attempt. |
 | `servers.kick` | `{}` | `{}`. Called when this Mac wakes or its network changes. Every running row probes its link now, keeping it when the probe passes, and one connected over a VPN looks for the local network. A row waiting to reconnect retries at once. Off rows stay off, and a kick does not reset the reconnect budget. |
-| `servers.remove` | `{"id":"<row UUID>"}` | `{}`. Saves the removal, withdraws the endpoint, and stops the owned local forward. An absent row succeeds. |
+| `servers.remove` | `{"id":"<row UUID>"}` | `{}`. Saves the removal, withdraws the endpoint, and ends the link. An absent row succeeds. |
 | `servers.setColor` | `{"id":"<row UUID>","color":"#RRGGBB"}` | `{}`. Saves the row's colour (stored upper case) and advances the cursor. An absent row fails with `registry_unavailable`. |
 | `servers.rename` | `{"id":"<row UUID>","displayName":"Studio Mac"}` | `{}`. Saves the name and advances the cursor when the name changes. An absent row fails with `registry_unavailable`. |
-| `servers.setEnabled` | `{"id":"<row UUID>","enabled":true}` | `{}`. Saves the enabled state and advances the cursor when it changes. Turning a row off stops the owned local forward, withdraws its endpoint, clears any offline reason, and stops reconnecting. Turning it on resumes connecting with the same row and installation pin. An absent row fails with `registry_unavailable`. |
+| `servers.setEnabled` | `{"id":"<row UUID>","enabled":true}` | `{}`. Saves the enabled state and advances the cursor when it changes. Turning a row off ends the link, withdraws its endpoint, clears any offline reason, and stops reconnecting. Turning it on resumes connecting with the same row and installation pin. An absent row fails with `registry_unavailable`. |
 
 #### Adding with an SSH profile
 
@@ -2156,18 +2157,19 @@ while every open one has died. An ended or unanswered ping fails the check like
 a lost connection. When a check has not answered after 1 second, or 2.5 over
 `vpn`, or ends with `connection_lost`, the daemon also connects anew, to every
 address, while the old connections stay. It gives this 5 seconds, or 10 over
-`vpn`. If what answers is another server run (installation ID or epoch), the
-link ends. If the ping has been answered by then, only the new connection of the
-check was bad: the link stays as it is and the check has passed. Otherwise the
-link moves to what answered. The ping left first and needs fewer round trips, so
-without packet loss its answer would have come first. The local socket, and so
-the row's `endpoint`, stays, and `route` may change. Streams on the way the link
-leaves are closed, and new ones use the new way. Each check also asks the
-earlier ways that still carry streams: one that neither answers nor delivers
-anything in 1 second, or 2.5 over `vpn`, is closed. A `servers.kick` while a
-check is this late connects anew again. If nothing answers, a failed check ends
-the link, and an unanswered one does so at its own limit unless the app's
-streams still receive data.
+`vpn`. If what answers is another server run (epoch), the link ends. If the ping
+has been answered by then, the open streams are fine: at the same address only
+the new connection of the check was bad, and the link stays as it is; at another
+address new streams go there and the open ones stay. Otherwise the link moves to
+what answered. The ping left first and needs fewer round trips, so without
+packet loss its answer would have come first. The local socket, and so the row's
+`endpoint`, stays, and `route` may change. The streams on the way it leaves are
+then closed, and new ones use the new way. Each check also asks the earlier ways
+that still carry streams: one that neither answers nor delivers anything in 1
+second, or 2.5 over `vpn`, is closed. A `servers.kick` while a check is this
+late begins it again, and connects anew at once. If nothing answers, a failed
+check ends the link, and an unanswered one does so at its own limit unless the
+app's streams still receive data.
 
 While a row is connected over `vpn`, the daemon looks for the Mac on the local
 network every 60 seconds and on `servers.kick`. It tries the `lan` addresses that

@@ -208,7 +208,11 @@ func (r *Registry) reach(ctx context.Context, entry *remoteServerEntry, saved Sa
 	if link != nil {
 		// The other Mac may have been off when an earlier attempt failed.
 		r.mu.Lock()
+		before := len(entry.unreachable)
 		maps.DeleteFunc(entry.unreachable, func(_ string, attempt int) bool { return attempt != entry.attempts })
+		if len(entry.unreachable) != before {
+			r.invalidate()
+		}
 		r.mu.Unlock()
 	}
 	return link, failed
