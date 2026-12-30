@@ -92,7 +92,7 @@ func connectDirect(ctx context.Context, id, secret string, saved SavedNetwork) (
 	// No process ends when a network link is lost. A stream that cannot be opened is the sign.
 	suspect := make(chan struct{}, 1)
 	var down atomic.Bool
-	f, err := startFront(socket, func(ctx context.Context) (channelConn, error) {
+	rt := &route{end: end, dial: func(ctx context.Context) (channelConn, error) {
 		conn, err := dial(ctx)
 		if err != nil {
 			// Only the first failure, as ready channels try again every second.
@@ -106,7 +106,8 @@ func connectDirect(ctx context.Context, id, secret string, saved SavedNetwork) (
 		}
 		down.Store(false)
 		return conn, nil
-	})
+	}}
+	f, err := startFront(socket, rt)
 	if err != nil {
 		end()
 		_ = os.RemoveAll(directory)
@@ -120,11 +121,9 @@ func connectDirect(ctx context.Context, id, secret string, saved SavedNetwork) (
 					return "not_paired"
 				}
 				return ""
-			}, &f.typing.received, info)
+			}, &rt.typing.received, info)
 		},
 		Close: func() {
-			// Cut first, as stopping the front closes its streams politely.
-			end()
 			f.stop()
 			_ = os.RemoveAll(directory)
 		},

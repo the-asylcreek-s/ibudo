@@ -58,7 +58,8 @@ func (c *forwardChannel) idle() bool { return c.Idle() && c.reader.Buffered() ==
 // for one. It keeps two kinds because the other server refuses "service" after a
 // "hello", while a stream that starts with "hello" can save that round trip too.
 type channelPool struct {
-	ctx            context.Context
+	ctx            context.Context // bounds the dials
+	stock          context.Context // ends the channels held ready
 	dial           dialFunc
 	fresh, greeted chan *forwardChannel
 	received       atomic.Uint64 // bytes from the other server, for the health check
@@ -76,8 +77,8 @@ func (r countedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func newChannelPool(ctx context.Context, workers *sync.WaitGroup, dial dialFunc) *channelPool {
-	pool := &channelPool{ctx: ctx, dial: dial, fresh: make(chan *forwardChannel), greeted: make(chan *forwardChannel)}
+func newChannelPool(ctx, stock context.Context, workers *sync.WaitGroup, dial dialFunc) *channelPool {
+	pool := &channelPool{ctx: ctx, stock: stock, dial: dial, fresh: make(chan *forwardChannel), greeted: make(chan *forwardChannel)}
 	for range readyChannels {
 		workers.Go(func() { pool.fill(pool.fresh, false) })
 		workers.Go(func() { pool.fill(pool.greeted, true) })
@@ -108,18 +109,18 @@ func (p *channelPool) open(greet bool) (*forwardChannel, error) {
 
 // fill holds one channel on offer until it is taken.
 func (p *channelPool) fill(ready chan<- *forwardChannel, greet bool) {
-	for p.ctx.Err() == nil {
+	for p.stock.Err() == nil {
 		channel, err := p.open(greet)
 		if err != nil {
 			select {
-			case <-p.ctx.Done():
+			case <-p.stock.Done():
 			case <-time.After(channelRetryDelay):
 			}
 			continue
 		}
 		select {
 		case ready <- channel:
-		case <-p.ctx.Done():
+		case <-p.stock.Done():
 			_ = channel.Close()
 		}
 	}
@@ -143,18 +144,108 @@ func (p *channelPool) take(greet bool) (*forwardChannel, error) {
 	}
 }
 
-// front shares the app's streams between two ssh forwards: large transfers go
-// over the second while it is up, so typing does not queue behind them.
-type front struct {
-	typing   *channelPool
-	bulk     atomic.Pointer[channelPool] // nil while the second forward is down
-	listener net.Listener
-	cancel   context.CancelFunc
-	workers  sync.WaitGroup
+// route is one way to the other server, as a front uses it. It shares the app's streams
+// between two forwards where it has two: large transfers go over the second while it is up, so
+// typing does not queue behind them.
+type route struct {
+	dial   dialFunc
+	end    func()       // cuts what carries the route; safe to call twice
+	beside func(*route) // over SSH, runs the second forward while the route lasts
+
+	// The front sets the rest when it takes the route on.
+	ctx     context.Context // ends when the route closes
+	cancel  context.CancelFunc
+	stock   context.Context // ends when another route takes over: nothing more is held ready
+	retire  context.CancelFunc
+	typing  *channelPool
+	bulk    atomic.Pointer[channelPool] // nil while the second forward is down
+	workers sync.WaitGroup
+	streams sync.WaitGroup // the app's streams it carries
 }
 
-// startFront serves socket from channels that dial opens to the other server.
-func startFront(socket string, dial dialFunc) (*front, error) {
+func (rt *route) start(parent context.Context) {
+	rt.ctx, rt.cancel = context.WithCancel(parent)
+	rt.stock, rt.retire = context.WithCancel(rt.ctx)
+	rt.typing = newChannelPool(rt.ctx, rt.stock, &rt.workers, rt.dial)
+	if rt.beside != nil {
+		rt.workers.Go(func() { rt.beside(rt) })
+	}
+}
+
+func (rt *route) close() {
+	rt.cancel()
+	rt.workers.Wait()
+	rt.end()
+}
+
+// useBulk sends large transfers over the second forward, which dial reaches, until it exits
+// or the route closes. A replaced route keeps it for the transfers it is carrying.
+func (rt *route) useBulk(dial dialFunc, exited <-chan struct{}) {
+	ctx, cancel := context.WithCancel(rt.ctx)
+	stock, retire := context.WithCancel(rt.stock)
+	var workers sync.WaitGroup
+	rt.bulk.Store(newChannelPool(ctx, stock, &workers, dial))
+	select {
+	case <-exited:
+	case <-ctx.Done():
+	}
+	rt.bulk.Store(nil)
+	retire()
+	cancel()
+	workers.Wait()
+}
+
+func (rt *route) take(bulk bool) (*forwardChannel, error) {
+	if pool := rt.bulk.Load(); bulk && pool != nil {
+		if channel, err := pool.take(false); err == nil {
+			return channel, nil
+		}
+	}
+	return rt.typing.take(false)
+}
+
+// greet answers the app's "hello" and reads its next line, which decides the forward.
+func (rt *route) greet(app *net.UnixConn, reader *bufio.Reader) (*forwardChannel, []byte, error) {
+	channel, err := rt.typing.take(true)
+	if err != nil {
+		return nil, nil, err
+	}
+	// The app checks which server run it reached, so it must see this channel's reply.
+	_, _ = app.Write(channel.hello)
+	line, err := reader.ReadBytes('\n')
+	if len(line) == 0 {
+		_ = channel.Close()
+		return nil, nil, err
+	}
+	if pool := rt.bulk.Load(); pool != nil {
+		if op, _ := classifyRequest(line); op == "relay" {
+			if moved, err := pool.take(true); err == nil {
+				// The app has already been told which server run it reached.
+				if bytes.Equal(moved.hello, channel.hello) {
+					_ = channel.Close()
+					return moved, line, nil
+				}
+				_ = moved.Close()
+			}
+		}
+	}
+	return channel, line, nil
+}
+
+// front serves the app's socket over the route in use. A replaced route lasts until its
+// streams have ended.
+type front struct {
+	listener net.Listener
+	ctx      context.Context
+	cancel   context.CancelFunc
+	workers  sync.WaitGroup
+	mu       sync.Mutex
+	current  *route
+	routes   map[*route]bool // every route not closed yet
+}
+
+// startFront serves socket over first.
+func startFront(socket string, first *route) (*front, error) {
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		return nil, err
@@ -164,8 +255,8 @@ func startFront(socket string, dial dialFunc) (*front, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	f := &front{listener: listener, cancel: cancel}
-	f.typing = newChannelPool(ctx, &f.workers, dial)
+	f := &front{listener: listener, ctx: ctx, cancel: cancel, routes: make(map[*route]bool)}
+	f.use(first)
 	f.workers.Go(func() {
 		for {
 			conn, err := listener.Accept()
@@ -178,50 +269,74 @@ func startFront(socket string, dial dialFunc) (*front, error) {
 	return f, nil
 }
 
+// use carries new streams over next. Open ones stay where they are. Only the front's owner may
+// call it, and not once it has stopped the front.
+func (f *front) use(next *route) {
+	next.start(f.ctx)
+	f.mu.Lock()
+	old := f.current
+	f.current, f.routes[next] = next, true
+	f.mu.Unlock()
+	if old == nil {
+		return
+	}
+	old.retire()
+	f.workers.Go(func() {
+		old.streams.Wait()
+		old.close()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		delete(f.routes, old)
+	})
+}
+
+// acquire returns the route in use, counting a stream on it.
+func (f *front) acquire() *route {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.current.streams.Add(1)
+	return f.current
+}
+
 func (f *front) stop() {
+	// Cut first, as closing a stream politely can hold a pending read for seconds.
+	f.mu.Lock()
+	for rt := range f.routes {
+		rt.end()
+	}
+	current := f.current
+	f.mu.Unlock()
 	f.cancel()
 	_ = f.listener.Close()
 	f.workers.Wait()
-}
-
-// useBulk sends large transfers over the second ssh forward, which dial reaches,
-// until its ssh exits or the front stops.
-func (f *front) useBulk(dial dialFunc, exited <-chan struct{}) {
-	ctx, cancel := context.WithCancel(f.typing.ctx)
-	var workers sync.WaitGroup
-	f.bulk.Store(newChannelPool(ctx, &workers, dial))
-	select {
-	case <-exited:
-	case <-ctx.Done():
-	}
-	f.bulk.Store(nil)
-	cancel()
-	workers.Wait()
+	current.close()
 }
 
 // serve carries one stream of the app over a channel chosen by what it asks for.
 func (f *front) serve(app *net.UnixConn) {
 	defer app.Close()
-	ctx := f.typing.ctx
-	stopApp := context.AfterFunc(ctx, func() { _ = app.Close() })
+	stopApp := context.AfterFunc(f.ctx, func() { _ = app.Close() })
 	defer stopApp()
 	reader := bufio.NewReader(app)
 	line, _ := reader.ReadBytes('\n')
 	if len(line) == 0 {
 		return
 	}
+	// This route carries the whole stream, also when another takes over meanwhile.
+	rt := f.acquire()
+	defer rt.streams.Done()
 	var channel *forwardChannel
 	var err error
 	if op, bulk := classifyRequest(line); op == "hello" {
-		channel, line, err = f.greet(app, reader)
+		channel, line, err = rt.greet(app, reader)
 	} else {
-		channel, err = f.take(bulk)
+		channel, err = rt.take(bulk)
 	}
 	if err != nil {
 		return
 	}
 	defer channel.Close()
-	stopChannel := context.AfterFunc(ctx, func() { _ = channel.Close() })
+	stopChannel := context.AfterFunc(f.ctx, func() { _ = channel.Close() })
 	defer stopChannel()
 	input := io.MultiReader(bytes.NewReader(line), reader)
 	// Each direction ends on its own: relay streams half-close and still expect the rest.
@@ -238,43 +353,6 @@ func (f *front) serve(app *net.UnixConn) {
 	}
 	_ = app.CloseWrite()
 	upload.Wait()
-}
-
-func (f *front) take(bulk bool) (*forwardChannel, error) {
-	if pool := f.bulk.Load(); bulk && pool != nil {
-		if channel, err := pool.take(false); err == nil {
-			return channel, nil
-		}
-	}
-	return f.typing.take(false)
-}
-
-// greet answers the app's "hello" and reads its next line, which decides the forward.
-func (f *front) greet(app *net.UnixConn, reader *bufio.Reader) (*forwardChannel, []byte, error) {
-	channel, err := f.typing.take(true)
-	if err != nil {
-		return nil, nil, err
-	}
-	// The app checks which server run it reached, so it must see this channel's reply.
-	_, _ = app.Write(channel.hello)
-	line, err := reader.ReadBytes('\n')
-	if len(line) == 0 {
-		_ = channel.Close()
-		return nil, nil, err
-	}
-	if pool := f.bulk.Load(); pool != nil {
-		if op, _ := classifyRequest(line); op == "relay" {
-			if moved, err := pool.take(true); err == nil {
-				// The app has already been told which server run it reached.
-				if bytes.Equal(moved.hello, channel.hello) {
-					_ = channel.Close()
-					return moved, line, nil
-				}
-				_ = moved.Close()
-			}
-		}
-	}
-	return channel, line, nil
 }
 
 // classifyRequest reports a request's op and whether it can carry a large transfer.

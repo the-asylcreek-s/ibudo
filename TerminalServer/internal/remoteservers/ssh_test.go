@@ -337,8 +337,8 @@ func TestRemoteSSHBulkForwardThatCannotConnectIsNotRetried(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			first := Probe{InstallationID: testRemoteInstallation, Epoch: fixture.epoch}
-			// There is no front: using this forward would crash.
-			keepBulk(ctx, nil, fake, args, socket, first, time.Millisecond)
+			// Using this forward would last until the deadline.
+			keepBulk(&route{ctx: ctx, stock: ctx}, fake, args, socket, first, time.Millisecond)
 			starts := sshStarts(t, fake, "bulk")
 			if ctx.Err() != nil || len(starts) != 1 {
 				t.Fatalf("starts = %d, %v", len(starts), ctx.Err())

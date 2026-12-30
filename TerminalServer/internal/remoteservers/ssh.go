@@ -203,27 +203,27 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile
 		closeLink()
 		return nil, failure
 	}
-	f, err := startFront(socket, dialUnix(sshSocket))
+	// ctx bounds this connect attempt only; the second ssh lives as long as the route.
+	rt := &route{dial: dialUnix(sshSocket), end: process.stop, beside: func(rt *route) {
+		keepBulk(rt, executable, bulkArgs, bulkSocket, info, bulkPause)
+	}}
+	f, err := startFront(socket, rt)
 	if err != nil {
 		closeLink()
 		return nil, Failure{"ssh_failed", "connect"}
 	}
-	// ctx bounds this connect attempt only; the second ssh lives as long as the front.
-	f.workers.Go(func() {
-		keepBulk(f.typing.ctx, f, executable, bulkArgs, bulkSocket, info, bulkPause)
-	})
 	return &Link{
 		Info: info, SocketPath: socket, RemoteSocket: remoteSocket, Exited: process.done,
 		Close: func() {
 			f.stop()
-			closeLink()
+			_ = os.RemoveAll(directory)
 		},
 		// The health check dials ssh itself: it must show that a new channel still opens.
 		probe: func(ctx context.Context) (Probe, string) {
 			process.stderr.reset()
-			return probeLink(ctx, dialUnix(sshSocket), func() string {
+			return probeLink(ctx, rt.dial, func() string {
 				return remoteSSHFailure(process.stderr.text(), "")
-			}, &f.typing.received, info)
+			}, &rt.typing.received, info)
 		},
 	}, Failure{}
 }
@@ -250,27 +250,28 @@ func probeLink(ctx context.Context, dial dialFunc, explain func() string, receiv
 
 // keepBulk runs the second ssh and starts it again when it ends. One that cannot
 // connect is left alone until the next link: some key agents ask the user for every login.
-func keepBulk(ctx context.Context, f *front, executable string, args []string, socket string, first Probe, bulkPause time.Duration) {
+func keepBulk(rt *route, executable string, args []string, socket string, first Probe, bulkPause time.Duration) {
 	for {
 		// A killed ssh leaves its socket behind, and the next one cannot bind over it.
 		_ = os.Remove(socket)
-		process, err := startRemoteSSH(ctx, executable, args, false)
+		// A route that has been replaced gets no new one.
+		process, err := startRemoteSSH(rt.stock, executable, args, false)
 		if err != nil {
 			return
 		}
-		ready, cancel := context.WithTimeout(ctx, remoteAddTimeout)
+		ready, cancel := context.WithTimeout(rt.stock, remoteAddTimeout)
 		info, failure := waitForRemoteSSH(ready, socket, process)
 		cancel()
 		works := failure.Code == "" && info.InstallationID == first.InstallationID && info.Epoch == first.Epoch
 		if works {
-			f.useBulk(dialUnix(socket), process.done)
+			rt.useBulk(dialUnix(socket), process.done)
 		}
 		process.stop()
 		if !works {
 			return
 		}
 		select {
-		case <-ctx.Done():
+		case <-rt.stock.Done():
 			return
 		case <-time.After(bulkPause):
 		}
