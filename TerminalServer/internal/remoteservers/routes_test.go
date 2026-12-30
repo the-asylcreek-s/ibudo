@@ -51,6 +51,12 @@ func TestRemoteServersLearnOnlyFromTheSavedKey(t *testing.T) {
 	}
 	registry.learn(t.Context(), entry, &hostapi.NetworkInfo{Key: "another", Port: 9, Addresses: reported})
 	registry.learn(t.Context(), entry, nil)
+	// A Mac added over SSH reports its addresses too, and stays on SSH.
+	overSSH := &remoteServerEntry{row: Row{SavedServer: SavedServer{ProfileID: testRemoteProfileID}}}
+	registry.learn(t.Context(), overSSH, &hostapi.NetworkInfo{Key: saved.Key, Port: 9, Addresses: reported})
+	if overSSH.row.Network != nil {
+		t.Fatalf("a Mac on SSH got a network part: %+v", overSSH.row.Network)
+	}
 	if !reflect.DeepEqual(entry.row.Network, testSavedNetwork()) || changes.Load() != 0 {
 		t.Fatalf("learnt from another key: %+v", entry.row.Network)
 	}
@@ -159,11 +165,7 @@ func TestRemoteServersSaveTheReportedAddresses(t *testing.T) {
 	})
 
 	// A later check finds an address that is gone, and another port.
-	status, err := mac.server.Status()
-	if err != nil {
-		t.Fatal(err)
-	}
-	next := startTestRelay(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(status.Port)))
+	next := startTestRelay(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(mac.server.Status().Port)))
 	_, other, err := net.SplitHostPort(next.address)
 	if err != nil {
 		t.Fatal(err)

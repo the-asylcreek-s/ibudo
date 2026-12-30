@@ -92,7 +92,7 @@ func TestPairOnceThenAgain(t *testing.T) {
 	typed := strings.ToLower(code[:4] + "-" + code[4:8] + " " + code[8:])
 	first := expectPair(t, server, typed, testBook, nil)
 	await(t, "a used code", changes)
-	got := status(t, server)
+	got := server.Status()
 	if first.Server != testServerPeer || first.Key != got.Key || got.Pairing != nil {
 		t.Fatal(first.Server, first.Key == got.Key, got.Pairing)
 	}
@@ -115,7 +115,7 @@ func TestPairOnceThenAgain(t *testing.T) {
 	if _, _, err := openStream(t, server, second.Secret); err != nil {
 		t.Fatal(err)
 	}
-	if devices := status(t, server).Devices; len(devices) != 1 || devices[0].Name != "book two" {
+	if devices := server.Status().Devices; len(devices) != 1 || devices[0].Name != "book two" {
 		t.Fatal(devices)
 	}
 }
@@ -137,7 +137,7 @@ func TestTwoDevicesCannotShareACode(t *testing.T) {
 	if first != nil {
 		first, second = second, first
 	}
-	if first != nil || !errors.Is(second, ErrCodeExpired) || len(status(t, server).Devices) != 1 {
+	if first != nil || !errors.Is(second, ErrCodeExpired) || len(server.Status().Devices) != 1 {
 		t.Fatal(first, second)
 	}
 }
@@ -153,7 +153,7 @@ func TestFifthWrongTryCancelsTheCode(t *testing.T) {
 	// Neither of these is a try.
 	expectPair(t, server, code[1:], testBook, ErrWrongCode)
 	expectPair(t, server, code, Peer{ID: "short", Name: "book"}, ErrInvalidRequest)
-	if len(changes) != 0 || status(t, server).Pairing == nil {
+	if len(changes) != 0 || server.Status().Pairing == nil {
 		t.Fatal("the code ended early")
 	}
 	expectPair(t, server, wrongCode(code), testBook, ErrWrongCode)
@@ -199,7 +199,7 @@ func TestCodeExpiresByTheWallClock(t *testing.T) {
 	code = startPairing(t, server)
 	// The timer has five minutes left, as after a sleep.
 	passed.Add(int64(5 * time.Minute))
-	if status(t, server).Pairing != nil {
+	if server.Status().Pairing != nil {
 		t.Fatal("an expired code is shown")
 	}
 	for len(changes) > 0 {
@@ -234,7 +234,7 @@ func TestTimerEndsOnlyItsOwnCode(t *testing.T) {
 	}
 	server.expire(current())
 	await(t, "an expired pairing", changes)
-	if status(t, server).Pairing != nil {
+	if server.Status().Pairing != nil {
 		t.Fatal("still there")
 	}
 }
@@ -302,7 +302,7 @@ func TestSomeoneInTheMiddle(t *testing.T) {
 	if paired, err := pairAt(t, middle.Addr().String(), code, testBook); !errors.Is(err, ErrWrongCode) || paired != (Paired{}) {
 		t.Fatal(err)
 	}
-	if len(status(t, server).Devices) != 0 {
+	if len(server.Status().Devices) != 0 {
 		t.Fatal("a device was saved")
 	}
 }

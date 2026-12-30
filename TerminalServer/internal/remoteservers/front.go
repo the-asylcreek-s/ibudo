@@ -179,18 +179,16 @@ func (rt *route) close() {
 }
 
 // useBulk sends large transfers over the second forward, which dial reaches, until it exits
-// or the route closes. A replaced route keeps it for the transfers it is carrying.
+// or the route closes.
 func (rt *route) useBulk(dial dialFunc, exited <-chan struct{}) {
 	ctx, cancel := context.WithCancel(rt.ctx)
-	stock, retire := context.WithCancel(rt.stock)
 	var workers sync.WaitGroup
-	rt.bulk.Store(newChannelPool(ctx, stock, &workers, dial))
+	rt.bulk.Store(newChannelPool(ctx, ctx, &workers, dial))
 	select {
 	case <-exited:
 	case <-ctx.Done():
 	}
 	rt.bulk.Store(nil)
-	retire()
 	cancel()
 	workers.Wait()
 }

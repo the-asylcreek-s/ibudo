@@ -57,9 +57,9 @@ func networkServer(t *testing.T, enabled bool) *server {
 
 func networkAddress(t *testing.T, s *server) string {
 	t.Helper()
-	status, err := s.host.network.Status()
-	if err != nil || !status.Listening {
-		t.Fatal(status, err)
+	status := s.host.network.Status()
+	if !status.Listening {
+		t.Fatal(status)
 	}
 	return net.JoinHostPort("127.0.0.1", strconv.Itoa(status.Port))
 }
@@ -304,10 +304,7 @@ func TestServerInfoSaysWhereToConnect(t *testing.T) {
 		}
 		return info.Network
 	}
-	status, err := s.host.network.Status()
-	if err != nil {
-		t.Fatal(err)
-	}
+	status := s.host.network.Status()
 	// The addresses are this machine's own, so only the name at their end is checked.
 	got := read()
 	if got == nil || got.Port != status.Port || got.Key != status.Key || got.Key == "" || len(got.Addresses) == 0 ||

@@ -103,7 +103,7 @@ func (s *Server) Start() {
 	}
 }
 
-func (s *Server) Status() (Status, error) {
+func (s *Server) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	status := Status{Enabled: s.access.Enabled, Listening: s.listener != nil, Error: s.problem, Addresses: []hostapi.NetworkAddress{}, Devices: []Device{}}
@@ -129,7 +129,7 @@ func (s *Server) Status() (Status, error) {
 		}
 		status.Devices = append(status.Devices, Device{device.deviceRecord, s.streams[device.ID] != nil, route(interfaces, locals)})
 	}
-	return status, nil
+	return status
 }
 
 // ActiveAddress is the address to tell another device, or "" if this Mac has none to list.

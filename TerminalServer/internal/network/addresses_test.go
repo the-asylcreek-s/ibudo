@@ -127,7 +127,7 @@ func TestStatusSaysWhereToConnect(t *testing.T) {
 	server.interfaces = meshMac
 	server.Start()
 	drain()
-	if got := status(t, server); len(got.Addresses) != 3 || got.Devices[0].Route != "" {
+	if got := server.Status(); len(got.Addresses) != 3 || got.Devices[0].Route != "" {
 		t.Fatalf("%+v", got)
 	}
 
@@ -142,7 +142,7 @@ func TestStatusSaysWhereToConnect(t *testing.T) {
 		if !server.attach(testDevice, testSecret, conn) {
 			t.Fatal("refused")
 		}
-		if device := status(t, server).Devices[0]; device.Route != step.route || len(changes) != step.changed {
+		if device := server.Status().Devices[0]; device.Route != step.route || len(changes) != step.changed {
 			t.Fatalf("%+v, %d changes", device, len(changes))
 		}
 		drain()
@@ -152,14 +152,14 @@ func TestStatusSaysWhereToConnect(t *testing.T) {
 		t.Fatal("one of two VPN streams ended, and the route was reported as changed")
 	}
 	server.detach(testDevice, streams[2])
-	if device := status(t, server).Devices[0]; device.Route != "vpn" || len(changes) != 1 {
+	if device := server.Status().Devices[0]; device.Route != "vpn" || len(changes) != 1 {
 		t.Fatalf("%+v, %d changes", device, len(changes))
 	}
 
 	if err := server.SetEnabled(false); err != nil {
 		t.Fatal(err)
 	}
-	if got := status(t, server); got.Addresses == nil || len(got.Addresses) != 0 || got.Devices[0].Route != "" {
+	if got := server.Status(); got.Addresses == nil || len(got.Addresses) != 0 || got.Devices[0].Route != "" {
 		t.Fatalf("%+v", got)
 	}
 }

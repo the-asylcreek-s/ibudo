@@ -22,7 +22,7 @@ func TestDialOpensASignedInStream(t *testing.T) {
 	writeAccess(t, dir, true)
 	server, _ := openTest(t, dir)
 	server.Start()
-	conn, err := Dial(t.Context(), address(t, server), status(t, server).Key, testDevice, testSecret)
+	conn, err := Dial(t.Context(), address(t, server), server.Status().Key, testDevice, testSecret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestDialRefusedByARemovedDevice(t *testing.T) {
 	writeAccess(t, dir, true)
 	server, _ := openTest(t, dir)
 	server.Start()
-	conn, err := Dial(t.Context(), address(t, server), status(t, server).Key, testDevice, "old secret")
+	conn, err := Dial(t.Context(), address(t, server), server.Status().Key, testDevice, "old secret")
 	if conn != nil || !errors.Is(err, ErrNotPaired) {
 		t.Fatal(conn, err)
 	}

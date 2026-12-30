@@ -303,7 +303,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		}
 		if h.network != nil {
 			info.Methods = append(info.Methods, "network.read", "network.setEnabled", "network.removeDevice", "network.startPairing", "network.cancelPairing")
-			if status, err := h.network.Status(); err == nil && status.Listening {
+			if status := h.network.Status(); status.Listening {
 				// The name still leads here after the IPs change. network.read leaves it out, as
 				// its list is shown to people.
 				if name, err := h.localHostName(ctx); err == nil {

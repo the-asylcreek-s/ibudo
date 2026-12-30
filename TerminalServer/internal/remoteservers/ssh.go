@@ -213,7 +213,7 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile
 		return nil, Failure{"ssh_failed", "connect"}
 	}
 	return &Link{
-		Info: info, SocketPath: socket, RemoteSocket: remoteSocket, Exited: process.done, front: f,
+		Info: info, SocketPath: socket, RemoteSocket: remoteSocket, Exited: process.done,
 		Close: func() {
 			f.stop()
 			_ = os.RemoveAll(directory)
@@ -256,12 +256,11 @@ func keepBulk(rt *route, executable string, args []string, socket string, first 
 	for {
 		// A killed ssh leaves its socket behind, and the next one cannot bind over it.
 		_ = os.Remove(socket)
-		// A route that has been replaced gets no new one.
-		process, err := startRemoteSSH(rt.stock, executable, args, false)
+		process, err := startRemoteSSH(rt.ctx, executable, args, false)
 		if err != nil {
 			return
 		}
-		ready, cancel := context.WithTimeout(rt.stock, remoteAddTimeout)
+		ready, cancel := context.WithTimeout(rt.ctx, remoteAddTimeout)
 		info, failure := waitForRemoteSSH(ready, socket, process)
 		cancel()
 		works := failure.Code == "" && info.InstallationID == first.InstallationID && info.Epoch == first.Epoch
@@ -273,7 +272,7 @@ func keepBulk(rt *route, executable string, args []string, socket string, first 
 			return
 		}
 		select {
-		case <-rt.stock.Done():
+		case <-rt.ctx.Done():
 			return
 		case <-time.After(bulkPause):
 		}

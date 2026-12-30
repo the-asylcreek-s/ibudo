@@ -26,11 +26,7 @@ func TestRemoteServersMoveFromAVPNToTheLocalNetworkAndBack(t *testing.T) {
 	t.Parallel()
 	mac := newTestMac(t)
 	saved, secret := mac.pair(t)
-	status, err := mac.server.Status()
-	if err != nil {
-		t.Fatal(err)
-	}
-	near, far := mac.relay, startTestRelay(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(status.Port)))
+	near, far := mac.relay, startTestRelay(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(mac.server.Status().Port)))
 	near.refuse()
 	dials := &fakeDials{answer: func(ctx context.Context, host string) (*Link, Failure) {
 		relay, route := near, "lan"
@@ -197,6 +193,27 @@ func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 	lanFails.Store(false)
 	vpnDown.Store(true)
 	kickUntil(t, registry, routeIs("lan"))
+}
+
+func TestRemoteServersDoNotLookFromTheLocalNetwork(t *testing.T) {
+	t.Parallel()
+	var probes atomic.Int32
+	dials := &fakeDials{answer: func(context.Context, string) (*Link, Failure) {
+		link := fakeNetworkLink("lan", testRemoteInstallation, func() {})
+		info := link.Info
+		link.probe = func(context.Context) (Probe, string) { probes.Add(1); return info, "" }
+		return link, Failure{}
+	}}
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, dials.configure)
+	t.Cleanup(registry.Close)
+	waitForRow(t, registry, "connected", "")
+	// Connecting dials both local addresses, and one of them may still be on its way.
+	eventually(t, func() bool { return len(dials.seen()) == 2 })
+	kickUntil(t, registry, func() bool { return probes.Load() > 3 })
+	if seen := dials.seen(); len(seen) != 2 {
+		t.Fatalf("dialled %q", seen)
+	}
 }
 
 func TestRemoteServersLookAgainAfterAKickDuringALook(t *testing.T) {

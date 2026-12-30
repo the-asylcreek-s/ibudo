@@ -352,17 +352,6 @@ func (r *Registry) save(changed SavedServer) error {
 	return Save(r.path, rows)
 }
 
-// find is called while holding mu.
-func (r *Registry) find(id string) *remoteServerEntry {
-	id = strings.ToUpper(id)
-	for _, entry := range r.entries {
-		if entry.row.ID == id {
-			return entry
-		}
-	}
-	return nil
-}
-
 func (r *Registry) saved(entry *remoteServerEntry) SavedServer {
 	r.mu.Lock()
 	defer r.mu.Unlock()

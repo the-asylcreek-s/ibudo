@@ -55,18 +55,9 @@ func openTest(t *testing.T, dir string) (*Server, <-chan struct{}) {
 	return server, changes
 }
 
-func status(t *testing.T, server *Server) Status {
-	t.Helper()
-	status, err := server.Status()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return status
-}
-
 func address(t *testing.T, server *Server) string {
 	t.Helper()
-	return net.JoinHostPort("127.0.0.1", strconv.Itoa(status(t, server).Port))
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(server.Status().Port))
 }
 
 func bearer(token string) http.Header {
@@ -255,7 +246,7 @@ func TestOffByDefaultThenFollowsTheSavedSetting(t *testing.T) {
 	dir := t.TempDir()
 	server, _ := openTest(t, dir)
 	server.Start()
-	if got := status(t, server); got.Enabled || got.Listening || got.Key != "" || got.Devices == nil || got.Addresses == nil {
+	if got := server.Status(); got.Enabled || got.Listening || got.Key != "" || got.Devices == nil || got.Addresses == nil {
 		t.Fatalf("%+v", got)
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
@@ -265,7 +256,7 @@ func TestOffByDefaultThenFollowsTheSavedSetting(t *testing.T) {
 	if err := server.SetEnabled(true); err != nil {
 		t.Fatal(err)
 	}
-	key := status(t, server).Key
+	key := server.Status().Key
 	if got := servedKey(t, server); got != key {
 		t.Fatal(got, key)
 	}
@@ -281,7 +272,7 @@ func TestOffByDefaultThenFollowsTheSavedSetting(t *testing.T) {
 
 	server, _ = openTest(t, dir)
 	server.Start()
-	if got := status(t, server); !got.Listening || got.Key != key || servedKey(t, server) != key {
+	if got := server.Status(); !got.Listening || got.Key != key || servedKey(t, server) != key {
 		t.Fatalf("%+v", got)
 	}
 	target := address(t, server)
@@ -292,7 +283,7 @@ func TestOffByDefaultThenFollowsTheSavedSetting(t *testing.T) {
 		conn.Close()
 		t.Fatal("still listening")
 	}
-	if got := status(t, server); got.Enabled || got.Listening || got.Key != key {
+	if got := server.Status(); got.Enabled || got.Listening || got.Key != key {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -310,7 +301,7 @@ func TestTakenPortKeepsTheSetting(t *testing.T) {
 	if err := server.SetEnabled(true); err != nil {
 		t.Fatal(err)
 	}
-	if got := status(t, server); !got.Enabled || got.Listening || got.Error != "port_in_use" {
+	if got := server.Status(); !got.Enabled || got.Listening || got.Error != "port_in_use" {
 		t.Fatalf("%+v", got)
 	}
 	if _, _, err := server.StartPairing(); err == nil || err.Error() != "port_in_use" {
@@ -320,7 +311,7 @@ func TestTakenPortKeepsTheSetting(t *testing.T) {
 	if err := server.SetEnabled(true); err != nil {
 		t.Fatal(err)
 	}
-	if got := status(t, server); !got.Listening || got.Error != "" {
+	if got := server.Status(); !got.Listening || got.Error != "" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -334,7 +325,7 @@ func TestADamagedAccessFileLetsNobodyInAndIsReplaced(t *testing.T) {
 	}
 	server, _ := openTest(t, dir)
 	server.Start()
-	if got := status(t, server); got.Enabled || got.Listening || got.Devices == nil || len(got.Devices) != 0 {
+	if got := server.Status(); got.Enabled || got.Listening || got.Devices == nil || len(got.Devices) != 0 {
 		t.Fatalf("%+v", got)
 	}
 	if err := server.SetEnabled(true); err != nil {
@@ -344,7 +335,7 @@ func TestADamagedAccessFileLetsNobodyInAndIsReplaced(t *testing.T) {
 
 	server, _ = openTest(t, dir)
 	server.Start()
-	if got := status(t, server); !got.Listening {
+	if got := server.Status(); !got.Listening {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -360,7 +351,7 @@ func TestBrokenKeyIsNotReplaced(t *testing.T) {
 	if err := server.SetEnabled(true); err != nil {
 		t.Fatal(err)
 	}
-	if got := status(t, server); got.Listening || got.Error != "listen_failed" {
+	if got := server.Status(); got.Listening || got.Error != "listen_failed" {
 		t.Fatalf("%+v", got)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "not a key" {
@@ -389,7 +380,7 @@ func TestConnectedAndLastSeen(t *testing.T) {
 		if len(changes) != 0 {
 			t.Fatal("unexpected change")
 		}
-		device := status(t, server).Devices[0]
+		device := server.Status().Devices[0]
 		want := start.Add(time.Duration(lastSeen) * time.Second)
 		if device.Connected != connected || device.LastSeenAt == nil || *device.LastSeenAt != want {
 			t.Fatalf("connected %t, last seen %v, want %t, %v", device.Connected, device.LastSeenAt, connected, want)

@@ -552,36 +552,3 @@ func TestFrontSwapsRoutesWhileStreamsOpen(t *testing.T) {
 		})
 	}
 }
-
-func TestReplacedRouteKeepsItsSecondForwardForOpenTransfers(t *testing.T) {
-	t.Parallel()
-	const transfer = `{"op":"service","service":{"method":"files.read"}}`
-	socket, front := runTestFront(t, func(int) string { return "run\n" }, func(int, bool, string, *net.UnixConn, io.Reader) {})
-	old := testRoute(namedForward(t, "typing"))
-	bulk, next := namedForward(t, "bulk"), testRoute(namedForward(t, "next"))
-	t.Cleanup(front.stop)
-	front.use(old)
-	exited, used := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(used)
-		old.useBulk(bulk, exited)
-	}()
-	t.Cleanup(func() { close(exited) })
-	eventually(t, func() bool { return old.bulk.Load() != nil })
-	app, reader := dialTestFront(t, socket, transfer+"\n")
-	expectLine(t, reader, "bulk "+transfer+"\n")
-
-	front.use(next)
-	select {
-	case <-used:
-		t.Fatal("the second forward ended under an open transfer")
-	default:
-	}
-	say(t, app, reader, "rest", "bulk")
-	_ = app.Close()
-	select {
-	case <-used:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the second forward outlived the route")
-	}
-}

@@ -135,9 +135,9 @@ func newTestMac(t *testing.T) *testMac {
 	if err := mac.server.SetEnabled(true); err != nil {
 		t.Fatal(err)
 	}
-	status, err := mac.server.Status()
-	if err != nil || !status.Listening {
-		t.Fatal(status, err)
+	status := mac.server.Status()
+	if !status.Listening {
+		t.Fatal(status)
 	}
 	mac.relay = startTestRelay(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(status.Port)))
 	return mac

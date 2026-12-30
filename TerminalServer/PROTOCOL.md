@@ -2000,8 +2000,8 @@ network part, and the Add returns the failure; a new row is not saved. After a
 lost reply, adding again with a new code gives the same row.
 
 Add and Rename trim surrounding whitespace from display names. Invalid UTF-8
-or a trimmed name over 255 bytes fails with `invalid_request`. Rename also
-rejects an empty name.
+fails with `invalid_request`, and a trimmed name over 255 bytes with
+`name_too_long`. Rename also rejects an empty name.
 
 Rows contain `id`, `displayName`, `installationID`, and `status`.
 In `servers.list`, for the direct signed owner GUI only, a server added with a

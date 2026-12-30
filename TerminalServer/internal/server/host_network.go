@@ -45,10 +45,7 @@ func (h *hostServices) executeNetwork(ctx context.Context, method string, payloa
 		if hostapi.Decode(payload, &request) != nil {
 			return nil, "invalid_request"
 		}
-		var status network.Status
-		if status, err = h.network.Status(); err == nil {
-			return status, ""
-		}
+		return h.network.Status(), ""
 	case "network.setEnabled":
 		var request struct {
 			Enabled *bool `json:"enabled"`
