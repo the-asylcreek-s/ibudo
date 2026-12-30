@@ -11,7 +11,7 @@ type keysFile struct {
 }
 
 // loadKeys gives no secrets for a missing or unreadable file, so that servers reached over SSH
-// keep working. Only pairing writes over an unreadable one.
+// keep working. The next secret to be saved writes over an unreadable one.
 func loadKeys(path string) map[string]string {
 	var saved keysFile
 	data, err := readFile(path)
