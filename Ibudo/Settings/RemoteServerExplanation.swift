@@ -127,7 +127,9 @@ struct RemoteServerExplanation: Error {
       ("Another server already uses this profile.", "Choose the SSH profile for \(other).")
     case ("network_unreachable", _):
       (
-        "The other Mac did not answer at that address.",
+        context == .addByCode
+          ? "The other Mac did not answer at that address."
+          : "The other Mac did not answer over the network.",
         "Check that both Macs are on the same network or VPN, "
           + "and that it allows connections over the network."
       )

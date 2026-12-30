@@ -97,6 +97,7 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
       ("duplicate_server", .sshRoute),
       ("duplicate_server", .addByCode),
       ("invalid_request", .addByCode),
+      ("network_unreachable", .addByCode),
     ] {
       XCTAssertNotEqual(
         RemoteServerExplanation(code: code, context: context).message,
