@@ -171,12 +171,14 @@ func TestRemoteServersLookForTheBestRouteNotTheFirst(t *testing.T) {
 func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 	t.Parallel()
 	var lanFails, lanDown, vpnDown atomic.Bool
+	var failures atomic.Int32
 	dials := &fakeDials{}
 	dials.answer = func(ctx context.Context, host string) (*Link, Failure) {
-		route, fails, down := "lan", &lanFails, &lanDown
-		if host == "100.64.0.1" {
-			route, fails, down = "vpn", &vpnDown, &vpnDown
-		} else if host != "10.0.0.1" {
+		route, reached, fails, down := "lan", "10.0.0.1", &lanFails, &lanDown
+		switch host {
+		case "100.64.0.1":
+			route, reached, fails, down = "vpn", host, &vpnDown, &vpnDown
+		case "100.64.0.9":
 			return refuse(ctx, host)
 		}
 		if down.Load() {
@@ -184,9 +186,10 @@ func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 		}
 		made := fakeNetworkLink(route, testRemoteInstallation, func() {})
 		info := made.Info
-		made.host, made.reached = host, host
+		made.host, made.reached = host, reached
 		made.probe = func(context.Context) (Probe, string) {
 			if fails.Load() {
+				failures.Add(1)
 				return Probe{}, "connection_lost"
 			}
 			return info, ""
@@ -203,20 +206,13 @@ func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 			return rows[0].Route == want
 		}
 	}
-	lanDials := func() (count int) {
-		for _, host := range dials.seen() {
-			if host == "10.0.0.1" {
-				count++
-			}
-		}
-		return count
-	}
 	eventually(t, routeIs("lan"))
 
 	lanFails.Store(true)
 	kickUntil(t, registry, routeIs("vpn"))
-	if got := lanDials(); got != 1 {
-		t.Fatalf("dialled the failed address %d times, want 1", got)
+	// The name leads to the same address.
+	if got := failures.Load(); got != 1 {
+		t.Fatalf("took the failing address %d times, want 1", got)
 	}
 	// With nothing else left, it is tried after all.
 	lanFails.Store(false)

@@ -143,7 +143,7 @@ func (r *Registry) look(ctx context.Context, entry *remoteServerEntry, current P
 	var tries []attempt
 	for _, candidate := range saved.Network.candidates() {
 		if routeRank(candidate.Kind) < rank && !r.avoiding(entry, candidate.Address) {
-			try := expect(saved.InstallationID, r.over(*saved.Network, secret, candidate.Address))
+			try := expect(saved.InstallationID, r.unlessAvoided(entry, r.over(*saved.Network, secret, candidate.Address)))
 			tries = append(tries, r.noted(entry, candidate.Address, try))
 		}
 	}
@@ -158,8 +158,8 @@ func (r *Registry) look(ctx context.Context, entry *remoteServerEntry, current P
 		if link == nil {
 			continue
 		}
-		// A name shows its kind, and whether it leads to an avoided address, only once reached.
-		if link.Info.Epoch == current.Epoch && routeRank(link.Route) < rank && !r.avoiding(entry, link.reached) {
+		// A name shows its kind only once reached.
+		if link.Info.Epoch == current.Epoch && routeRank(link.Route) < rank {
 			if best != nil {
 				best.Close()
 			}

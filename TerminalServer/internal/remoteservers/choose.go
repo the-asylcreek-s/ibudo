@@ -128,6 +128,18 @@ func (r *Registry) noted(entry *remoteServerEntry, key string, try attempt) atte
 	}
 }
 
+// unlessAvoided refuses a link whose name led to an address that is being avoided.
+func (r *Registry) unlessAvoided(entry *remoteServerEntry, try attempt) attempt {
+	return func(ctx context.Context) (*Link, Failure) {
+		link, failure := try(ctx)
+		if link != nil && r.avoiding(entry, link.reached) {
+			link.Close()
+			return nil, Failure{"network_unreachable", "connect"}
+		}
+		return link, failure
+	}
+}
+
 func expect(installation string, try attempt) attempt {
 	return func(ctx context.Context) (*Link, Failure) {
 		link, failure := try(ctx)
@@ -155,15 +167,16 @@ func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row,
 			codes = append(codes, "not_paired")
 		} else {
 			for _, candidate := range saved.candidates() {
-				try := r.noted(entry, candidate.Address, expect(row.InstallationID, r.over(*saved, secret, candidate.Address)))
-				switch {
-				case r.avoiding(entry, candidate.Address):
-					avoided = append(avoided, try)
-				case candidate.Kind == "vpn":
-					vpn = append(vpn, try)
-				default:
-					local = append(local, try)
+				try, tries := r.over(*saved, secret, candidate.Address), &local
+				if candidate.Kind == "vpn" {
+					tries = &vpn
 				}
+				if r.avoiding(entry, candidate.Address) {
+					tries = &avoided
+				} else {
+					try = r.unlessAvoided(entry, try)
+				}
+				*tries = append(*tries, r.noted(entry, candidate.Address, expect(row.InstallationID, try)))
 			}
 		}
 	}
