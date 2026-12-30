@@ -26,6 +26,8 @@ Then link it in one of two ways.
 
 If the remote Mac has several addresses, such as one at home and one on a VPN, the menu next to the address offers the others.
 
+macOS may ask whether ibùdó can find devices on your local network. Allow it: without it, ibùdó only reaches the other Mac over a VPN. You can change it later in **System Settings → Privacy & Security → Local Network**.
+
 **With an SSH profile**, when you can already log in to it over SSH:
 
 1. Make sure **SSH key login** works to the remote Mac (verify the host key once with `ssh` if needed), and create a saved **SSH profile** for it.
@@ -44,7 +46,7 @@ A remote Mac is reached the way you linked it. Each server in **Settings → Ser
 - **With a code, ibùdó moves between your local network and VPN by itself.** It prefers the local network. New terminals use the new route. Open ones stay on theirs until it drops, and then reconnect by themselves. The arrow beside the server lists the addresses it can use.
 - **To change from one to the other,** choose **Remove…** in the server's menu and link it again. You then choose its name and color again. If the remote Mac's firewall blocks port 2704, use an SSH profile.
 - **Private networks only.** Over the network, ibùdó never connects to a public address or accepts a connection from one. It listens on port 2704, and only while **Allow connections over the network** is on.
-- **A linked device can use that Mac's terminals as you**, just as with an SSH login. To take that away, choose **Remove…** next to it under **Linked devices** on the remote Mac. It is cut off from the network at once and needs a new code to come back. If it can log in over SSH, it still can, until you take its key out of `~/.ssh/authorized_keys`.
+- **A linked device can use that Mac's terminals as you**, just as with an SSH login. To take that away, choose **Remove…** next to it under **Linked devices** on the remote Mac. This also works while connections are off. Its open connections end at once, and it needs a new code to come back. If it can log in over SSH, it still can, until you take its key out of `~/.ssh/authorized_keys`.
 
 ### Working with linked servers
 

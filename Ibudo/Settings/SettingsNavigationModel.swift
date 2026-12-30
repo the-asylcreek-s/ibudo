@@ -18,6 +18,8 @@ final class SettingsNavigationModel {
   }()
   static let themesAnchor = "appearance.theme"
   var showsAddServer = false
+  /// The closed window keeps its page, and the Servers page watches the server while it is up.
+  var isWindowOpen = false
   private(set) var category = ConfigurationSettingCategory.general.rawValue {
     // Leaving a page removes its fields without a focus change, so the open row saves here.
     didSet { programDraft?.commit() }

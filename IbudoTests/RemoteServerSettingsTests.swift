@@ -101,6 +101,13 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
         RemoteServerExplanation(code: code, context: context).message,
         RemoteServerExplanation(code: code).message, code)
     }
+    // Trying the same code again cannot work once the versions have been compared.
+    for code in ["viewer_version_lower", "remote_version_lower", "version_mismatch"] {
+      XCTAssertEqual(
+        RemoteServerExplanation(code: code, context: .addByCode).fix,
+        "Then link it again with a new code.", code)
+      XCTAssertEqual(RemoteServerExplanation(code: code).fix, "Then retry.", code)
+    }
   }
 
   func testTheSecondLineNamesTheRouteInUseOrWhetherItRetries() throws {
@@ -150,12 +157,13 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
     XCTAssertNil(element(page, "servers.row.routes"))
   }
 
-  func testDetailsOffersRetryOnlyWhenThereIsSomethingToRetry() async throws {
+  func testDetailsNamesTheSSHProfileAndOffersRetryOnlyWhenNeeded() async throws {
     let restore = enableAccessibility()
     defer { restore() }
     // Retry drops a working link, and Return presses the button.
     for (server, enabled) in [
       (Server(route: "lan"), false), (Server(status: "offline", reason: "not_paired"), true),
+      (Server(route: "ssh", profileID: ServersStub.profileID), false),
     ] {
       var world = ServersStub.World()
       world.servers = [server]
@@ -163,6 +171,7 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
         RemoteServerDetailsSheet(runtime: runtime, initialRow: runtime.snapshot!.servers[0])
       }
       XCTAssertEqual(button("Retry", in: presented.sheet)?.isAccessibilityEnabled?(), enabled)
+      XCTAssertEqual(texts(in: presented.sheet).contains("studio"), server.profileID != nil)
       presented.page.window.close()
     }
   }
@@ -336,6 +345,7 @@ private actor ServersStub: ServerServiceTransport {
         row["endpoint"] = ["socketPath": "/fixture/remote.sock", "epoch": "remote"]
       }
       row["profileID"] = profileID?.uuidString
+      row["profileLabel"] = profileID.map { _ in "studio" }
       row["reason"] = reason.map { ["code": $0] }
       row["route"] = route
       return row

@@ -36,15 +36,51 @@ struct PairedDevicesSection: View {
   @State private var removal: PairedDevice?
 
   var body: some View {
-    if let state = runtime.state, state.enabled {
+    // A device can be removed without letting it back in first.
+    if let state = runtime.state, state.enabled || !state.devices.isEmpty {
       Section {
         ForEach(state.devices) { device in
           row(device)
         }
-        pairButton
+        if state.enabled { pairButton }
       } header: {
-        SettingsSectionHeader("Linked devices", help: "They can open this Mac.")
+        header(isEnabled: state.enabled)
       }
+    }
+  }
+
+  // The sheet and alerts hang on the header: on the section, every row would present them.
+  private func header(isEnabled: Bool) -> some View {
+    SettingsSectionHeader(
+      "Linked devices",
+      help: isEnabled
+        ? "They can open this Mac." : "They can open this Mac when you allow connections."
+    )
+    .sheet(
+      isPresented: Binding(
+        get: { runtime.pairing != nil }, set: { if !$0 { runtime.closePairing() } })
+    ) {
+      PairDeviceSheet(runtime: runtime)
+    }
+    .alert(
+      "Remove \(removal?.name ?? "")?",
+      isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+      presenting: removal
+    ) { device in
+      Button("Remove", role: .destructive) { runtime.remove(device) }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text(
+        "It can no longer open this Mac over the network, and needs a new code to come back. "
+          + "If it can log in over SSH, it still can.")
+    }
+    .alert(
+      runtime.removalFailure ?? "",
+      isPresented: Binding(
+        get: { runtime.removalFailure != nil },
+        set: { if !$0 { runtime.removalFailure = nil } })
+    ) {
+      Button("OK", role: .cancel) {}
     }
   }
 
@@ -66,7 +102,6 @@ struct PairedDevicesSection: View {
     .padding(.vertical, 6)
   }
 
-  // The sheet and alerts hang on this one row: on the section, every row would present them.
   private var pairButton: some View {
     Button {
       runtime.openPairing()
@@ -78,31 +113,5 @@ struct PairedDevicesSection: View {
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier("servers.devices.pair")
-    .sheet(
-      isPresented: Binding(
-        get: { runtime.pairing != nil }, set: { if !$0 { runtime.closePairing() } })
-    ) {
-      PairDeviceSheet(runtime: runtime)
-    }
-    .alert(
-      "Remove \(removal?.name ?? "")?",
-      isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
-      presenting: removal
-    ) { device in
-      Button("Remove", role: .destructive) { runtime.remove(device) }
-      Button("Cancel", role: .cancel) {}
-    } message: { _ in
-      Text(
-        "It will be cut off from the network and needs a new code to come back. "
-          + "If it can log in over SSH, it still can.")
-    }
-    .alert(
-      runtime.removalFailure ?? "",
-      isPresented: Binding(
-        get: { runtime.removalFailure != nil },
-        set: { if !$0 { runtime.removalFailure = nil } })
-    ) {
-      Button("OK", role: .cancel) {}
-    }
   }
 }

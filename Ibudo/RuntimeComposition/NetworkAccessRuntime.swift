@@ -11,7 +11,7 @@ final class NetworkAccessRuntime {
     enum Step {
       case starting
       case code(NetworkPairingCode)
-      /// Cancelled, or used up by wrong tries.
+      /// Cancelled, replaced, or used up by wrong tries.
       case used
       case failed(String)
     }
@@ -49,7 +49,10 @@ final class NetworkAccessRuntime {
   var switchFailure: String? {
     if let saveFailure { return saveFailure }
     guard let state, let error = state.error else { return nil }
-    return error == "port_in_use" ? Self.portInUse(state.port) : Self.saveFailure(enabling: true)
+    let reason =
+      error == "port_in_use"
+      ? Self.portInUse(state.port) : "ibùdó could not listen for connections."
+    return "\(reason) Turn this off and on to try again."
   }
 
   /// Runs while the page is up. A server without network connections leaves `state` empty.
@@ -85,7 +88,7 @@ final class NetworkAccessRuntime {
     if pendingEnabled == state.enabled { pendingEnabled = nil }
 
     guard let pairing, case .code(let code) = pairing.step, read > pairing.readsAtCode,
-      state.pairing == nil
+      state.pairing?.expiresAt != code.expiresAt
     else { return }
     if Self.hasPaired(known: pairing.known, devices: Self.addedAt(state.devices)) {
       self.pairing = nil

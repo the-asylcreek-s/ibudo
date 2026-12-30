@@ -37,6 +37,20 @@ final class NetworkAccessTests: SettingsViewTestCase {
       ["network.setEnabled true", "network.setEnabled false"])
   }
 
+  func testClosingSettingsStopsReadingTheServer() async throws {
+    let stub = NetworkStub(.init())
+    let controller = SettingsWindowController(configuration: owner, remoteServers: servers(stub))
+    controller.present(showsServers: true)
+    try await waitFor { await stub.calls.contains("network.read") }
+    controller.close()
+    try await Task.sleep(for: .milliseconds(50))
+    let reads = await stub.calls.count
+    await stub.change { _ in }
+    try await Task.sleep(for: .milliseconds(50))
+    let later = await stub.calls.count
+    XCTAssertEqual(later, reads)
+  }
+
   func testAServerWithoutNetworkConnectionsShowsNothingNew() async throws {
     let restore = enableAccessibility()
     defer { restore() }
@@ -90,7 +104,9 @@ final class NetworkAccessTests: SettingsViewTestCase {
     world.enabled = true
     world.error = "port_in_use"
     let page = try await serversPage(NetworkStub(world))
-    try await waitFor { texts(page).contains("Another app is using port 2704.") }
+    try await waitFor {
+      texts(page).contains("Another app is using port 2704. Turn this off and on to try again.")
+    }
     XCTAssertEqual(isOn(element(page, "servers.network.allow")), true)
   }
 
@@ -117,17 +133,17 @@ final class NetworkAccessTests: SettingsViewTestCase {
     }
   }
 
-  func testRemovingADeviceAsksFirst() async throws {
+  func testRemovingADeviceAsksFirstAndWorksWhileOff() async throws {
     let restore = enableAccessibility()
     defer { restore() }
     var world = NetworkStub.World()
-    world.enabled = true
     world.devices = [.init(id: "1", name: "book")]
     let stub = NetworkStub(world)
     let page = try await serversPage(stub)
     page.window.orderFront(nil)
     try await waitFor { element(page, "servers.devices.remove") != nil }
     XCTAssertEqual(element(page, "servers.devices.remove")?.accessibilityLabel?(), "Remove book")
+    XCTAssertNil(element(page, "servers.devices.pair"))
 
     for answer in ["Cancel", "Remove"] {
       press(element(page, "servers.devices.remove"))
@@ -136,7 +152,7 @@ final class NetworkAccessTests: SettingsViewTestCase {
       let shown = texts(in: alert)
       XCTAssertTrue(shown.contains("Remove book?"), "\(shown)")
       let question =
-        "It will be cut off from the network and needs a new code to come back. "
+        "It can no longer open this Mac over the network, and needs a new code to come back. "
         + "If it can log in over SSH, it still can."
       XCTAssertTrue(shown.contains(question), "\(shown)")
       let asked = await stub.calls
@@ -283,19 +299,22 @@ final class NetworkAccessTests: SettingsViewTestCase {
   func testACodeThatIsGoneUnusedNoLongerWorks() async throws {
     let restore = enableAccessibility()
     defer { restore() }
-    let stub = NetworkStub(.sharing)
-    let runtime = try await runtime(stub)
-    runtime.openPairing()
-    let sheet = host(PairDeviceSheet(runtime: runtime), width: 440)
-    try await waitFor { element(sheet, "servers.pair.code") != nil }
+    // Cancelled, and replaced by another code.
+    for expiry in [nil, "2026-12-30T01:09:59Z"] {
+      let stub = NetworkStub(.sharing)
+      let runtime = try await runtime(stub)
+      runtime.openPairing()
+      let sheet = host(PairDeviceSheet(runtime: runtime), width: 440)
+      try await waitFor { element(sheet, "servers.pair.code") != nil }
 
-    await stub.change { $0.pairingExpiresAt = nil }
-    try await waitFor { texts(sheet).contains("This code no longer works.") }
-    XCTAssertNotNil(element(sheet, "servers.pair.new"))
-    press(element(sheet, "servers.pair.done"))
-    XCTAssertNil(runtime.pairing)
-    let calls = await stub.calls
-    XCTAssertFalse(calls.contains("network.cancelPairing"))
+      await stub.change { $0.pairingExpiresAt = expiry }
+      try await waitFor { texts(sheet).contains("This code no longer works.") }
+      XCTAssertNotNil(element(sheet, "servers.pair.new"))
+      press(element(sheet, "servers.pair.done"))
+      XCTAssertNil(runtime.pairing)
+      let calls = await stub.calls
+      XCTAssertFalse(calls.contains("network.cancelPairing"))
+    }
   }
 
   func testDoneCancelsACodeThatWasNotUsed() async throws {
@@ -501,7 +520,9 @@ private actor NetworkStub: ServerServiceTransport {
     default: calls.append(method)
     }
     let call = calls.count { $0 == method }
-    while world.held.contains(method) || world.held.contains("\(method) \(call)") { try await Task.sleep(for: .milliseconds(2)) }
+    while world.held.contains(method) || world.held.contains("\(method) \(call)") {
+      try await Task.sleep(for: .milliseconds(2))
+    }
 
     var reply: [String: Any] = [
       "version": 1, "id": try XCTUnwrap(service["id"]),
@@ -525,7 +546,8 @@ private actor NetworkStub: ServerServiceTransport {
       case "network.startPairing":
         change { $0.pairingExpiresAt = "2026-12-30T01:09:42Z" }
         reply["result"] = [
-          "code": call > 1 ? "SECNDSECNDSE" : "K7QF3MXD9HTR", "address": "10.0.10.10", "expiresAt": "2026-12-30T01:09:42Z",
+          "code": call > 1 ? "SECNDSECNDSE" : "K7QF3MXD9HTR", "address": "10.0.10.10",
+          "expiresAt": "2026-12-30T01:09:42Z",
         ]
       case "network.cancelPairing":
         change { $0.pairingExpiresAt = nil }

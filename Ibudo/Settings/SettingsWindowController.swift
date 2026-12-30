@@ -62,6 +62,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let previous = NSApp.keyWindowExceptPopup ?? NSApp.mainWindow
     if !Self.owns(previous) { previousWindow = previous }
     if window?.isVisible == false { model.reopenThemePicker() }
+    model.isWindowOpen = true
     showWindow(nil)
     window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
@@ -79,6 +80,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     model.drafts.removeAll()
     model.closeProgram()
     model.showsAddServer = false
+    model.isWindowOpen = false
     model.keybindingFilter = .all
     model.keybindingSearch = ""
     installContent()

@@ -48,9 +48,12 @@ struct AddRemoteServerSheet: View {
       }
       switch way {
       case .code:
-        Text("On the other Mac, open Settings → Servers and choose Link a Device.")
-          .foregroundStyle(IbudoTheme.secondaryText)
-          .fixedSize(horizontal: false, vertical: true)
+        Text(
+          "On the other Mac, open Settings → Servers, allow connections over the network "
+            + "and choose Link a Device."
+        )
+        .foregroundStyle(IbudoTheme.secondaryText)
+        .fixedSize(horizontal: false, vertical: true)
         RemoteServerCodeFields(address: $address, code: $code, name: $name)
           .disabled(attempt != nil)
       case .profile:
@@ -194,7 +197,10 @@ struct RemoteServerDetailsSheet: View {
     VStack(alignment: .leading, spacing: 16) {
       Text("Connection details").font(IbudoTheme.swiftUIFont(size: 14, weight: .semibold))
       LabeledContent("Server", value: row?.displayName ?? initialRow.displayName)
-      // A Mac added with a code has no SSH target.
+      // A Mac added with a code has neither.
+      if let profile = row?.profileLabel ?? initialRow.profileLabel {
+        LabeledContent("SSH profile", value: profile)
+      }
       if let target = row?.target ?? initialRow.target {
         LabeledContent("Target", value: target)
       }

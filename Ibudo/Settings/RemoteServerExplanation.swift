@@ -51,6 +51,9 @@ struct RemoteServerExplanation: Error {
       (message, fix) = text
       return
     }
+    // The versions are compared after the code has been used up.
+    let afterUpdate =
+      context == .addByCode ? "Then link it again with a new code." : "Then retry."
     (message, fix) =
       switch code {
       case "profile_missing":
@@ -79,12 +82,12 @@ struct RemoteServerExplanation: Error {
       case ServerWireVersionMismatch.viewerLower.rawValue:
         (
           viewerName.map { "Update ibùdó on \($0) (this Mac)." } ?? "Update ibùdó on this Mac.",
-          "Then retry."
+          afterUpdate
         )
       case ServerWireVersionMismatch.remoteLower.rawValue:
-        ("Update ibùdó on \(remoteName ?? "the other Mac").", "Then retry.")
+        ("Update ibùdó on \(remoteName ?? "the other Mac").", afterUpdate)
       case "version_mismatch":
-        ("The Macs use different protocol versions. Update ibùdó on the older Mac.", "Then retry.")
+        ("The Macs use different protocol versions. Update ibùdó on the older Mac.", afterUpdate)
       case "identity_mismatch":
         (
           "A different ibùdó installation answered.",
@@ -93,7 +96,7 @@ struct RemoteServerExplanation: Error {
       case "duplicate_server":
         (
           "The profile leads to this Mac, or to a Mac that is already in the server list.",
-          "Use the existing entry, or remove it first and add the Mac again. "
+          "Use the existing entry, or remove it first and link the Mac again. "
             + "If this is the wrong Mac, choose another SSH profile."
         )
       case "name_too_long":

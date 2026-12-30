@@ -217,7 +217,7 @@ T3 Code does this well, and it needs no mesh-specific code. That is how it finds
 - When connecting, try the home network at once and VPN 300 ms later. The last route that worked is not remembered: at home it changes nothing, and away it would save 300 ms.
 - An address counts as VPN when this Mac reaches it through a tunnel, even a home address: a NetBird network can carry those too.
 - Open few channels ahead and more with use, and give a VPN address 10 seconds. Opening 32 at once choked a NetBird relay, and it never connected.
-- While connected over a VPN, look for the home network about every minute and after a network change. Connect it beside the current one, then move new streams over. Leave an address alone for a few minutes if it keeps failing.
+- While connected over a VPN, look for the home network about every minute, and at once when this Mac wakes or its network returns. Connect it beside the current one, then move new streams over. Leave an address alone for a few minutes if it keeps failing.
 - Check the other server's key before sending the secret. A private address on another network can belong to someone else's machine.
 
 Changing route does not reload the app, because the socket path and the server ID stay the same. Open panes keep their stream until it ends or its route drops, and then reattach as they do today.
@@ -234,7 +234,7 @@ The owner approved these on a mockup. They follow the look of the Settings resty
 | Place | Change |
 | --- | --- |
 | Settings → Servers → This Mac | Switch "Allow connections over the network", with the addresses under it |
-| Settings → Servers → Linked devices | New list, *Link a Device…*, and *Remove…* on each device |
+| Settings → Servers → Linked devices | New list, *Link a Device…*, and *Remove…* on each device. While the switch is off, the list stays if it has devices, so one can be removed without letting it back in |
 | Link a Server | Choice of *Code* or *SSH profile* |
 | Server row | "Connected · Local network", "· VPN" or "· SSH". Opening a row added with a code lists its addresses |
 | Offline messages | Say why: not reachable, no longer paired, or network connections turned off |
@@ -275,10 +275,11 @@ Closing a stream must not lose the reply just written. A normal close therefore 
 
 Later, not now: phone app, browser client (it cannot check a saved key, so it needs another way to trust the Mac), QR code, and a list of nearby Macs.
 
-## To check when planning
+## Checked on two Macs
 
-- Whether macOS shows a firewall prompt for the listener, or a Local Network prompt when the viewing Mac's server connects directly.
-- A test from a real network away from home.
+- With macOS's firewall on, a signed build listens and accepts connections without a firewall prompt.
+- macOS can ask for Local Network access when the viewing Mac's server connects to a local address. If that is refused, only VPN addresses work, which the guide says.
+- Over a phone hotspot, the link moves to the VPN, and back to the local network after coming home.
 
 ---
 
