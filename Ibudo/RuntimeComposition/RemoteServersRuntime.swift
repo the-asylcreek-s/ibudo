@@ -268,7 +268,7 @@ final class RemoteServersRuntime {
     else { return nil }
     let isMismatch = RemoteServerExplanation.isVersionMismatch(row.reason?.code ?? "")
     var problem: String?
-    if row.status == .connected || isMismatch || row.reason?.code == "not_paired",
+    if row.status == .connected || isMismatch || row.needsNewCode,
       case .unavailable(let reason) = entries[row.id]?.status
     {
       problem = reason

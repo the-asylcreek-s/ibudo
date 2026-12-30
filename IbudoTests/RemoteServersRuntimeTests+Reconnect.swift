@@ -181,7 +181,8 @@ extension RemoteServersRuntimeTests {
 
     // The server does not try this one again, so the card must not say it does.
     runtime.apply(
-      try listing(savedID, owner: owner, connected: false, reason: "not_paired"),
+      try listing(
+        savedID, owner: owner, connected: false, hasProfile: false, reason: "not_paired"),
       identity: viewer.identity)
     XCTAssertEqual(runtime.offlineNotice?.problem, "The other Mac no longer accepts this one.")
 

@@ -370,15 +370,18 @@ extension RemoteServerStatus {
 }
 
 extension RemoteServerRow {
+  /// Whether the other Mac refuses this one. Only then does the server stop retrying, as long as
+  /// there is no SSH profile to try.
+  var needsNewCode: Bool { reason?.code == "not_paired" && profileID == nil }
+
   /// The second line of the server's row. `isUnavailable`: connected, but its workspace is not.
   func statusLine(isUnavailable: Bool) -> String {
     switch status {
     case .connected:
       if isUnavailable { return "Unavailable" }
       return [status.title, route?.title].compactMap { $0 }.joined(separator: " · ")
-    // The server stops retrying only when the other Mac no longer accepts this one.
     case .offline:
-      return "\(status.title) · \(reason?.code == "not_paired" ? "Not paired" : "Retrying")"
+      return "\(status.title) · \(needsNewCode ? "Not paired" : "Retrying")"
     case .connecting, .off:
       return status.title
     }
