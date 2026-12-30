@@ -90,6 +90,11 @@ func addressKind(name string, address netip.Addr) string {
 	return "lan"
 }
 
+// AddressKind is the kind of an address of another machine, about which no interface name is known.
+func AddressKind(address netip.Addr) string {
+	return addressKind("", address.Unmap())
+}
+
 // route is the kind of the local addresses that streams came in on: "lan" if any is, and ""
 // if none is on an interface other than loopback.
 func route(interfaces []netInterface, locals []netip.Addr) string {

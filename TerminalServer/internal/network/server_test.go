@@ -80,7 +80,7 @@ func connect(t *testing.T, server *Server) *Conn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(conn.abort)
+	t.Cleanup(conn.Abort)
 	expect(t, conn, "hello")
 	return conn
 }
@@ -220,7 +220,7 @@ func TestRefusedBeforeUpgrade(t *testing.T) {
 	} {
 		conn, response, err := dialTest("https://"+address(t, server)+"/v1/stream", test.header)
 		if err == nil {
-			conn.abort()
+			conn.Abort()
 			t.Fatal(name, "was let in")
 		}
 		if response == nil {

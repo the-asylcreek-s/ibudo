@@ -78,7 +78,7 @@ func openStream(t *testing.T, server *Server, secret string) (*Conn, *http.Respo
 	t.Helper()
 	conn, response, err := dialTest("https://"+address(t, server)+"/v1/stream", bearer(testBook.ID+"."+secret))
 	if err == nil {
-		t.Cleanup(conn.abort)
+		t.Cleanup(conn.Abort)
 		expect(t, conn, "hello")
 	}
 	return conn, response, err

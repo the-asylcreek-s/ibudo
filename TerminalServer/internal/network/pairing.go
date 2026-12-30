@@ -288,11 +288,10 @@ func Pair(ctx context.Context, conn net.Conn, code string, self Peer) (Paired, e
 	if !ValidDeviceID(reply.InstallationID) {
 		return Paired{}, ErrUnreachable
 	}
-	key := sha256.Sum256(state.PeerCertificates[0].RawSubjectPublicKeyInfo)
 	return Paired{
 		Server: Peer{reply.InstallationID, reply.Hostname, reply.DeviceKind},
 		Secret: reply.Secret,
-		Key:    base64.RawURLEncoding.EncodeToString(key[:]),
+		Key:    keyFingerprint(state.PeerCertificates[0].RawSubjectPublicKeyInfo),
 	}, nil
 }
 

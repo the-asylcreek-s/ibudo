@@ -266,7 +266,7 @@ func (s *Server) Close() {
 
 func abortAll(streams map[*Conn]struct{}) {
 	for conn := range streams {
-		conn.abort()
+		conn.Abort()
 	}
 }
 
@@ -390,7 +390,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	conn := newConn(ws, r.Context().Value(socketKey{}).(net.Conn))
 	// The device can be removed, or the setting turned off, during the upgrade.
 	if !s.attach(id, secret, conn) {
-		conn.abort()
+		conn.Abort()
 		return
 	}
 	defer s.detach(id, conn)

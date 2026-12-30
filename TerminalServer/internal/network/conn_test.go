@@ -43,8 +43,8 @@ func streams(t *testing.T) func() (server, client *Conn) {
 		}
 		server := <-accepted
 		t.Cleanup(func() {
-			server.abort()
-			client.abort()
+			server.Abort()
+			client.Abort()
 		})
 		return server, client
 	}
@@ -172,7 +172,7 @@ func TestAbortEndsBothSides(t *testing.T) {
 	t.Parallel()
 	server, client := streams(t)()
 	serverRead, clientRead := readAll(server), readAll(client)
-	server.abort()
+	server.Abort()
 	for _, result := range []<-chan readResult{serverRead, clientRead} {
 		if got := await(t, "read after abort", result); got.err == nil {
 			t.Fatal("a cut stream ended as if it were complete")

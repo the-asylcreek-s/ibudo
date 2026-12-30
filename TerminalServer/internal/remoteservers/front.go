@@ -5,14 +5,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net"
 	"os"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
+
+	"ibudo-terminal-server/internal/network"
 )
 
 const (
@@ -34,19 +34,7 @@ type dialFunc func(context.Context) (channelConn, error)
 
 type unixChannel struct{ *net.UnixConn }
 
-// A read deadline cannot answer this: one in the past times out before looking at the socket.
-func (c unixChannel) Idle() bool {
-	raw, err := c.SyscallConn()
-	if err != nil {
-		return false
-	}
-	var peek error
-	err = raw.Read(func(fd uintptr) bool {
-		_, _, peek = syscall.Recvfrom(int(fd), make([]byte, 1), syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
-		return true
-	})
-	return err == nil && errors.Is(peek, syscall.EAGAIN)
-}
+func (c unixChannel) Idle() bool { return network.Idle(c.UnixConn) }
 
 func dialUnix(socket string) dialFunc {
 	return func(ctx context.Context) (channelConn, error) {

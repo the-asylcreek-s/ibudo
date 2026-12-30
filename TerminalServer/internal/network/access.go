@@ -166,9 +166,14 @@ func loadIdentity(path string, create bool) (*identity, error) {
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(public)
 	return &identity{
 		certificate: tls.Certificate{Certificate: [][]byte{certificate}, PrivateKey: key},
-		fingerprint: base64.RawURLEncoding.EncodeToString(sum[:]),
+		fingerprint: keyFingerprint(public),
 	}, nil
+}
+
+// keyFingerprint is what a Mac knows a server's public key by.
+func keyFingerprint(public []byte) string {
+	sum := sha256.Sum256(public)
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }

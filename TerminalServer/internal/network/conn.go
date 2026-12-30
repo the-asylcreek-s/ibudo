@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -94,7 +95,7 @@ func (c *Conn) Close() error {
 		c.socket.SetDeadline(time.Now().Add(closeLimit))
 		// A later deadline call would replace the one above, and the library itself puts no time
 		// limit on skipping the rest of a half-received frame.
-		time.AfterFunc(closeLimit, c.abort)
+		time.AfterFunc(closeLimit, c.Abort)
 		// Closing the socket with input unread would send a reset, which can destroy a reply
 		// still on its way. The close handshake reads that input first.
 		go c.ws.Close(websocket.StatusNormalClosure, "")
@@ -102,8 +103,27 @@ func (c *Conn) Close() error {
 	return nil
 }
 
-// abort cuts the stream at once. Data still on its way may be lost.
-func (c *Conn) abort() {
+// Abort cuts the stream at once. Data still on its way may be lost.
+func (c *Conn) Abort() {
 	// Not ws.CloseNow, which only waits while a Close is running.
 	c.socket.Close()
+}
+
+// Idle reports, without waiting, that the other side has neither closed the stream nor sent
+// anything.
+func (c *Conn) Idle() bool { return Idle(c.socket.(syscall.Conn)) }
+
+// Idle is that question for a socket. A read deadline cannot answer it: one in the past times
+// out before looking at the socket.
+func Idle(socket syscall.Conn) bool {
+	raw, err := socket.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var peek error
+	err = raw.Read(func(fd uintptr) bool {
+		_, _, peek = syscall.Recvfrom(int(fd), make([]byte, 1), syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
+		return true
+	})
+	return err == nil && errors.Is(peek, syscall.EAGAIN)
 }
