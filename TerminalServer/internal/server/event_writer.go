@@ -73,8 +73,8 @@ func snapshotError(err error, code string) event {
 	return event{Type: "error", Code: code, Message: err.Error()}
 }
 
-// pacedWriter cuts a peer that takes nothing for the limit. A limit on a whole history or reply
-// would also cut a peer that is only slow.
+// pacedWriter cuts a peer that does not take the next 32 KB within the limit. A limit on a whole
+// history or reply would also cut a peer that is only slow.
 type pacedWriter struct {
 	net.Conn
 	limit time.Duration

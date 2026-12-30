@@ -119,8 +119,7 @@ func (h *hostServices) sessionSnapshotFrame(ctx context.Context) (sessionStreamS
 }
 
 func (st *sessionStream) writeLine(data []byte) error {
-	st.conn.SetWriteDeadline(time.Now().Add(sessionStreamWriteTimeout))
-	_, err := st.conn.Write(append(data, '\n'))
+	_, err := pacedWriter{st.conn, sessionStreamWriteTimeout}.Write(append(data, '\n'))
 	return err
 }
 

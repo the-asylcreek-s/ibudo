@@ -517,6 +517,45 @@ struct LocalServerTerminalSessionTests {
     #expect(session.acceptsInput)
   }
 
+  @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)))
+  func aHistoryStillArrivingOutlastsTheReplyLimit() async throws {
+    let peer = try ForwardedPeer()
+    let controller = TerminalController()
+    let session = LocalServerTerminalSession(
+      serverConnection: .forwarded(peer.endpoint), terminalID: "slow-history",
+      cwd: nil, environment: [:])
+    session.controller = controller
+    session.forwardedReplyTimeout = .milliseconds(500)
+    defer {
+      session.retire()
+      withExtendedLifetime(controller) {}
+    }
+    try await peer.finishDetachedList()
+    session.attachSurface()
+    session.resizeRequested(
+      TerminalGridMetrics(
+        columns: 80, rows: 24, widthPixels: 800, heightPixels: 480,
+        cellWidthPixels: 10, cellHeightPixels: 20))
+    session.acknowledge(columns: 80, rows: 24)
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    try #require(try await readFrame(fd)?.op == "attach")
+
+    func write(_ text: String) throws {
+      try #require(Darwin.write(fd, text, text.utf8.count) == text.utf8.count)
+    }
+    try write(#"{"type":"snapshot","pid":42,"data":""#)
+    for _ in 0..<16 {
+      try await Task.sleep(for: .milliseconds(50))
+      try write("eHh4")
+    }
+    #expect(!session.acceptsInput)
+    try write("\"}\n")
+    #expect(try await readFrame(fd)?.op == "status")
+    #expect(session.acceptsInput)
+  }
+
   private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
     for _ in 0..<200 where !condition() {
       try await Task.sleep(for: .milliseconds(10))

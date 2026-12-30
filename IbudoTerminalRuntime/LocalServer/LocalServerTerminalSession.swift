@@ -650,8 +650,13 @@ final class LocalServerTerminalSession {
       while let deadline = self?.forwardedDeadline {
         try? await clock.sleep(until: deadline)
         guard !Task.isCancelled, let self, generation == expectedGeneration,
-          let currentDeadline = forwardedDeadline
+          var currentDeadline = forwardedDeadline
         else { return }
+        // A long history is one frame, which a slow link needs more than the limit for.
+        if let partial = connection?.lastPartialFrame {
+          currentDeadline = max(currentDeadline, partial + forwardedReplyTimeout)
+          forwardedDeadline = currentDeadline
+        }
         if clock.now >= currentDeadline {
           forwardedConnectionEnded()
           return
