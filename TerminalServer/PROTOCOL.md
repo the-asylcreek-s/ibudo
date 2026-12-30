@@ -310,6 +310,11 @@ and preserves the order of other deferred events. If the deferred queue would
 exceed 128 events, the server closes that viewer's connection so the client can
 reattach and receive a snapshot.
 
+A viewer that is not the app on the same Mac catches up sooner: once queued
+output is more than a second old, and a snapshot is less to send than all of it,
+the snapshot replaces the output. Other queued events come before the snapshot,
+in order.
+
 In `server.log`, successful snapshot writes log their cause and payload size in
 bytes before JSON encoding. The process-wide `resync_count` counts snapshots
 sent to lagging viewers and in response to explicit or owner resize snapshot

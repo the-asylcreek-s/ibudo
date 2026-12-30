@@ -110,6 +110,7 @@ type event struct {
 	Terminals          []event     `json:"terminals,omitempty"`
 	Context            *vt.Context `json:"context,omitempty"`
 	snapshotCause      string
+	queued             time.Time
 
 	ResizeSnapshotID      string `json:"resizeSnapshotID,omitempty"`
 	InputID               string `json:"inputID,omitempty"`
@@ -120,6 +121,8 @@ const (
 	// Give the writer room to drain bursts of small PTY reads before resyncing.
 	viewerQueueCapacity     = 1024
 	maxDeferredViewerEvents = 128
+	// maxOutputDelay is how old output on its way to another Mac may get before catchUp.
+	maxOutputDelay = time.Second
 )
 
 var (
@@ -147,6 +150,10 @@ type viewer struct {
 	stale    bool
 	overflow bool
 	deferred []event
+	waiting  int // bytes of output in out
+
+	// history is the size of the last snapshot. Only the writer uses it.
+	history int
 
 	// appearance is the viewer's last theme, guarded by term.mu; the terminal applies it
 	// while this viewer is the size owner.
@@ -160,8 +167,12 @@ func (v *viewer) send(e event) {
 		return
 	}
 	if !v.stale {
+		e.queued = time.Now()
 		select {
 		case v.out <- &e:
+			if e.Type == "output" {
+				v.waiting += len(e.Data)
+			}
 			return
 		default:
 		}
@@ -231,6 +242,45 @@ func (v *viewer) resync() ([]event, error) {
 	events = append(events, v.deferred...)
 	v.stale, v.deferred = false, nil
 	return events, nil
+}
+
+// catchUp replaces e, pending and the queue by one snapshot, unless that is more to send than
+// the output it replaces. Nothing is lost, but the viewer's scroll position is, so the app on
+// this Mac, which is never behind for long, does not get it.
+func (v *viewer) catchUp(e event, pending *event) []event {
+	v.mu.Lock()
+	t, waiting := v.term, len(e.Data)+v.waiting
+	v.mu.Unlock()
+	if t == nil || waiting <= v.history || authenticateHostPeer(v.conn).directOwnerGUI {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.emu == nil {
+		return nil
+	}
+	snapshot, err := t.snapshotEvent("lagging_viewer", t.sizeOwner == v, "")
+	if err != nil {
+		return nil
+	}
+	v.history = len(snapshot.Data)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if len(e.Data)+v.waiting <= v.history {
+		return nil
+	}
+	var events []event
+	for next := pending; ; next = <-v.out {
+		if next != nil && next.Type != "output" && next.Type != "snapshot" {
+			events = append(events, *next)
+		}
+		if len(v.out) == 0 {
+			break
+		}
+	}
+	events = append(append(events, snapshot), v.deferred...)
+	v.waiting, v.stale, v.deferred = 0, false, nil
+	return events
 }
 
 type terminal struct {
@@ -1005,12 +1055,28 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 				return
 			}
 		}
+		behind := e.Type == "output" && time.Since(e.queued) > maxOutputDelay
 		e, pending = coalesceOutput(e, v.out)
-		var resynced []event
+		if e.Type == "output" {
+			v.mu.Lock()
+			v.waiting -= len(e.Data)
+			v.mu.Unlock()
+		}
+		var events []event
 		var err error
-		// The held event is still ahead of the snapshot even if the channel is empty.
-		if pending == nil {
-			resynced, err = v.resync()
+		if behind {
+			events = v.catchUp(e, pending)
+		}
+		if events != nil {
+			pending = nil
+		} else {
+			events = []event{e}
+			// The held event is still ahead of the snapshot even if the channel is empty.
+			if pending == nil {
+				var resynced []event
+				resynced, err = v.resync()
+				events = append(events, resynced...)
+			}
 		}
 		if err != nil {
 			log.Printf("viewer resync failed: %v", err)
@@ -1020,12 +1086,12 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 			}
 			return
 		}
-		events := append([]event{e}, resynced...)
 		for _, e := range events {
 			if writeEvent(buffered, e) != nil || buffered.Flush() != nil {
 				return
 			}
 			if e.Type == "snapshot" {
+				v.history = len(e.Data)
 				if e.snapshotCause == "attach" {
 					log.Printf("viewer snapshot sent: terminal=%q sequence=%d cause=%s snapshot_bytes=%d",
 						e.TerminalID, e.Sequence, e.snapshotCause, len(e.Data))

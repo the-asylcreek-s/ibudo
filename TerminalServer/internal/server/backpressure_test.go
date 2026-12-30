@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -186,6 +187,54 @@ func TestViewerWritesHeldEventBeforeResyncAndDeferredEvents(t *testing.T) {
 		events[2].Type != "snapshot" || events[2].Sequence != 3 || !bytes.Contains(events[2].Data, []byte("abc")) ||
 		events[3].Type != "status" || events[4].Type != "context" || events[4].Message != "deferred" {
 		t.Fatalf("expected queued output and context, then a snapshot and ordered deferred events, got %+v", events)
+	}
+}
+
+func TestViewerThatIsBehindGetsTheScreenInsteadOfOldOutput(t *testing.T) {
+	t.Parallel()
+	const updates = 50
+	for _, test := range []struct {
+		name          string
+		age           time.Duration
+		history, room int
+		want          []string
+	}{
+		{"behind", 2 * maxOutputDelay, 0, 100, []string{"context", "status", "snapshot"}},
+		{"behind with a full queue", 2 * maxOutputDelay, 0, 40, []string{"context", "snapshot", "status"}},
+		{"in time", 0, 0, 100, []string{"output", "context", "output", "status"}},
+		{"behind by less than the history", 2 * maxOutputDelay, 1000, 100, []string{"output", "context", "output", "status"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			term := &terminal{id: "a", sequence: updates, cols: 100, rows: 30, emu: measurementEmulator(t, vt.DefaultScrollbackLimit)}
+			for i := range test.history {
+				term.emu.Write(fmt.Appendf(nil, "line %d\r\n", i))
+			}
+			v := &viewer{out: make(chan *event, test.room), term: term}
+			for i := 1; i <= updates; i++ {
+				data := fmt.Appendf(nil, "\rstep %d", i)
+				term.emu.Write(data)
+				v.send(event{Type: "output", TerminalID: "a", Sequence: uint64(i), Data: data})
+				if i == updates/2 {
+					v.send(event{Type: "context"})
+				}
+			}
+			v.send(event{Type: "status"})
+			for range len(v.out) {
+				e := <-v.out
+				e.queued = e.queued.Add(-test.age)
+				v.out <- e
+			}
+			var got []string
+			for _, e := range writtenViewerEvents(t, v) {
+				got = append(got, e.Type)
+				if e.Type == "snapshot" && (e.Sequence != updates || !bytes.Contains(e.Data, fmt.Appendf(nil, "step %d", updates))) {
+					t.Fatalf("the screen is not the latest one: %d %q", e.Sequence, e.Data)
+				}
+			}
+			if !slices.Equal(got, test.want) || v.waiting != 0 {
+				t.Fatalf("got %v with %d bytes left, want %v", got, v.waiting, test.want)
+			}
+		})
 	}
 }
 
