@@ -276,6 +276,9 @@ func (s *Server) httpServer(limited *listener) *http.Server {
 			}
 			mux.ServeHTTP(w, r)
 		}),
+		// Go would answer "OPTIONS *" before the handler sees it.
+		DisableGeneralOptionsHandler: true,
+
 		Protocols:      protocols,
 		ReadTimeout:    s.requestTimeout,
 		WriteTimeout:   s.requestTimeout,

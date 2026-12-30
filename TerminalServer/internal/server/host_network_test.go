@@ -98,11 +98,12 @@ func networkCall(s *server, owner bool, method, payload string) hostapi.Response
 // expectCut fails unless the server ends the stream.
 func expectCut(t *testing.T, c *wireClient) {
 	t.Helper()
-	c.conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	c.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	var e event
 	for {
 		if err := c.decoder.Decode(&e); err != nil {
-			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+			// websocket.NetConn reports its deadline as a cancelled context.
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				t.Fatal("the stream stayed open")
 			}
 			return
