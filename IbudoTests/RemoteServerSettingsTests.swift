@@ -74,6 +74,16 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
       calls, [Call("servers.add", ["profileID": ServersStub.profileID.uuidString])])
   }
 
+  func testAnOlderServerOffersOnlyTheSSHWay() async throws {
+    let restore = enableAccessibility()
+    defer { restore() }
+    let presented = try await present(ServersStub(.init())) { AddRemoteServerSheet(runtime: $0) }
+    XCTAssertNotNil(element(in: presented.sheet, "servers.add.way"))
+    await presented.runtime.networkAccess.observe()
+    try await waitFor { element(in: presented.sheet, "servers.add.way") == nil }
+    try await waitFor { element(in: presented.sheet, "servers.add.profile") != nil }
+  }
+
   func testEveryNewCodeHasItsOwnTextAndSomeDependOnWhereTheyAreRead() {
     let unknown = RemoteServerExplanation(code: "something_new").message
     for code in [

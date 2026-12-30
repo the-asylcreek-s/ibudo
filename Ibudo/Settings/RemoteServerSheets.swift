@@ -7,7 +7,7 @@ struct AddRemoteServerSheet: View {
 
   let runtime: RemoteServersRuntime
   @Environment(\.dismiss) private var dismiss
-  @State private var way = Way.code
+  @State private var chosenWay = Way.code
   @State private var address = ""
   @State private var code = ""
   @State private var list = SSHProfileList()
@@ -22,6 +22,8 @@ struct AddRemoteServerSheet: View {
     _selection = State(initialValue: chosenProfile)
   }
 
+  private var hasNetwork: Bool { !runtime.networkAccess.isUnsupported }
+  private var way: Way { hasNetwork ? chosenWay : .profile }
   private var typedAddress: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   private var isComplete: Bool {
@@ -34,14 +36,16 @@ struct AddRemoteServerSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       Text("Add Server").font(IbudoTheme.swiftUIFont(size: 14, weight: .semibold))
-      SettingsSegments(
-        selection: way, segments: [(Way.code, "Code"), (Way.profile, "SSH profile")],
-        label: "Add using", identifier: "servers.add.way"
-      ) { chosen in
-        way = chosen
-        failure = nil
+      if hasNetwork {
+        SettingsSegments(
+          selection: way, segments: [(Way.code, "Code"), (Way.profile, "SSH profile")],
+          label: "Add using", identifier: "servers.add.way"
+        ) { chosen in
+          chosenWay = chosen
+          failure = nil
+        }
+        .disabled(attempt != nil)
       }
-      .disabled(attempt != nil)
       switch way {
       case .code:
         Text("On the other Mac, open Settings → Servers and choose Pair a Device.")

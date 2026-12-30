@@ -314,6 +314,25 @@ final class NetworkAccessTests: SettingsViewTestCase {
     XCTAssertNil(runtime.pairing)
   }
 
+  func testALateCodeDoesNotReachASheetOpenedAgain() async throws {
+    var world = NetworkStub.World.sharing
+    world.held = ["network.startPairing 1"]
+    let stub = NetworkStub(world)
+    let runtime = try await runtime(stub)
+    runtime.openPairing()
+    try await waitFor { await stub.calls.contains("network.startPairing") }
+    runtime.closePairing()
+    try await waitFor { await stub.calls.contains("network.cancelPairing") }
+    runtime.openPairing()
+    try await waitFor { code(of: runtime)?.code == "SECNDSECNDSE" }
+
+    await stub.release("network.startPairing 1")
+    for _ in 0..<10 {
+      try await Task.sleep(for: .milliseconds(2))
+      XCTAssertEqual(code(of: runtime)?.code, "SECNDSECNDSE")
+    }
+  }
+
   func testARefusedCodeSaysWhyInTheSheet() async throws {
     for (failure, reason) in [
       ("network_off", "Allow connections over the network is off."),
@@ -420,7 +439,7 @@ private actor NetworkStub: ServerServiceTransport {
     var pairingExpiresAt: String?
     /// Error codes by method.
     var failures: [String: String] = [:]
-    /// Methods that do not answer until released.
+    /// Methods that do not answer until released. "method 1" holds only the first call.
     var held: Set<String> = []
 
     static var sharing: World {
@@ -459,7 +478,8 @@ private actor NetworkStub: ServerServiceTransport {
     case "network.removeDevice": calls.append("\(method) \(payload["id"] as? String ?? "")")
     default: calls.append(method)
     }
-    while world.held.contains(method) { try await Task.sleep(for: .milliseconds(2)) }
+    let call = calls.count { $0 == method }
+    while world.held.contains(method) || world.held.contains("\(method) \(call)") { try await Task.sleep(for: .milliseconds(2)) }
 
     var reply: [String: Any] = [
       "version": 1, "id": try XCTUnwrap(service["id"]),
@@ -481,7 +501,7 @@ private actor NetworkStub: ServerServiceTransport {
       case "network.startPairing":
         change { $0.pairingExpiresAt = "2026-12-30T01:09:42Z" }
         reply["result"] = [
-          "code": "K7QF3MXD9HTR", "address": "10.0.10.10", "expiresAt": "2026-12-30T01:09:42Z",
+          "code": call > 1 ? "SECNDSECNDSE" : "K7QF3MXD9HTR", "address": "10.0.10.10", "expiresAt": "2026-12-30T01:09:42Z",
         ]
       case "network.cancelPairing":
         change { $0.pairingExpiresAt = nil }

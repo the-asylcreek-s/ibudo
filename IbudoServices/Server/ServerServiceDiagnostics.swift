@@ -48,7 +48,7 @@ public struct ServerServiceFailure: Sendable {
     "server_not_running",
     "version_mismatch", "identity_mismatch", "duplicate_server", "connection_lost",
     "registry_unavailable", "tab_not_found", "id_conflict",
-    "network_off", "network_unavailable", "port_in_use",
+    "network_off", "network_unavailable", "port_in_use", "listen_failed",
     "network_unreachable", "wrong_code", "code_expired", "not_paired", "public_address",
     "last_route",
     "stale_generation", "stale_session", "helper_unavailable",

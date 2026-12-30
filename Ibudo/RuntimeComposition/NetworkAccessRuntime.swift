@@ -16,6 +16,7 @@ final class NetworkAccessRuntime {
       case failed(String)
     }
 
+    let id = UUID()
     /// Each device's `addedAt` when the sheet opened.
     let known: [String: String]
     var step = Step.starting
@@ -27,6 +28,8 @@ final class NetworkAccessRuntime {
   private let service: NetworkAccessService
   private let pasteboard: NSPasteboard
   private(set) var state: NetworkAccessState?
+  /// Whether the server is from before network connections. False until it has answered.
+  private(set) var isUnsupported = false
   private var identity: ServerIdentity?
   private var pendingEnabled: Bool?
   private var saveFailure: String?
@@ -51,12 +54,14 @@ final class NetworkAccessRuntime {
 
   /// Runs while the page is up. A server without network connections leaves `state` empty.
   func observe() async {
+    saveFailure = nil
     while !Task.isCancelled {
       do {
         reads += 1
         let read = reads
         guard let reading = try await service.read() else {
           state = nil
+          isUnsupported = true
           return
         }
         try Task.checkCancellation()
@@ -76,6 +81,7 @@ final class NetworkAccessRuntime {
   private func apply(_ reading: ServerServiceResult<NetworkAccessState>, read: Int) {
     let state = reading.value
     self.state = state
+    isUnsupported = false
     identity = reading.cursor.identity
     if pendingEnabled == state.enabled { pendingEnabled = nil }
 
@@ -128,16 +134,19 @@ final class NetworkAccessRuntime {
   }
 
   func requestCode() {
-    guard let identity else { return }
+    guard let identity, let id = pairing?.id else { return }
     pairing?.step = .starting
     Task {
       do {
         let code = try await service.startPairing(identity: identity)
         // The sheet was closed while the code was being made.
         guard pairing != nil else { return cancelCode() }
+        // It was opened again since, and has asked for its own code.
+        guard pairing?.id == id else { return }
         pairing?.step = .code(code)
         pairing?.readsAtCode = reads
       } catch {
+        guard pairing?.id == id else { return }
         pairing?.step = .failed(pairingFailure(error))
       }
     }

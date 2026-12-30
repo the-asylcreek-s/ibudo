@@ -49,7 +49,7 @@ struct RemoteServerRouteRows: View {
     // Removing the only route is what removing the server is for.
     let hasMenu =
       routes.contains { $0.kind == .ssh } && routes.contains { $0.kind != .ssh }
-    ForEach(routes, id: \.self) { route in
+    ForEach(routes) { route in
       HStack(spacing: 10) {
         summary(route)
         if hasMenu {

@@ -37,7 +37,7 @@ public enum RemoteServerRoute: String, Sendable {
   }
 }
 
-public struct RemoteServerRouteState: Hashable, Sendable {
+public struct RemoteServerRouteState: Hashable, Identifiable, Sendable {
   public enum Status: String, Sendable {
     case inUse = "in_use"
     case ready
@@ -48,6 +48,7 @@ public struct RemoteServerRouteState: Hashable, Sendable {
   /// Nil while the server is off.
   public let status: Status?
   public let address: String?
+  public var id: [String?] { [kind.rawValue, address] }
 }
 
 public struct RemoteServerRow: Decodable, Identifiable, Sendable {
