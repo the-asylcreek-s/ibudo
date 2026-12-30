@@ -66,7 +66,7 @@ type channelPool struct {
 	stock          context.Context // ends the channels held ready
 	dial           dialFunc
 	fresh, greeted shelf
-	received       atomic.Uint64 // bytes from the other server, for the health check
+	received       atomic.Uint64 // bytes the app's streams got, for the health check
 }
 
 // shelf holds a few channels ready, and one more each time it runs out.
@@ -89,7 +89,7 @@ type countedReader struct {
 	count  *atomic.Uint64
 }
 
-func (r countedReader) Read(p []byte) (int, error) {
+func (r *countedReader) Read(p []byte) (int, error) {
 	n, err := r.source.Read(p)
 	r.count.Add(uint64(n))
 	return n, err
@@ -109,10 +109,13 @@ func (p *channelPool) open(greet bool) (*forwardChannel, error) {
 	if err != nil {
 		return nil, err
 	}
-	channel := &forwardChannel{channelConn: conn, reader: bufio.NewReader(countedReader{conn, &p.received})}
+	counted := &countedReader{conn, &p.received}
+	channel := &forwardChannel{channelConn: conn, reader: bufio.NewReader(counted)}
 	if !greet {
 		return channel, nil
 	}
+	// The reply to this "hello" shows that a new connection works, not that the open ones do.
+	counted.count = new(atomic.Uint64)
 	stop := context.AfterFunc(p.ctx, func() { _ = conn.Close() })
 	defer stop()
 	if _, err = io.WriteString(conn, helloLine); err == nil {
@@ -122,6 +125,7 @@ func (p *channelPool) open(greet bool) (*forwardChannel, error) {
 		_ = conn.Close()
 		return nil, err
 	}
+	counted.count = &p.received
 	return channel, nil
 }
 

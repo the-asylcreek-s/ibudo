@@ -368,13 +368,24 @@ func TestFrontCountsWhatTheFirstForwardReceives(t *testing.T) {
 	reply := strings.Repeat("x", 64<<10)
 	socket, front := runTestFront(t, func(int) string { return "run\n" },
 		func(_ int, _ bool, _ string, conn *net.UnixConn, _ io.Reader) { _, _ = io.WriteString(conn, reply) })
-	before := front.current.typing.received.Load()
-	_, reader := dialTestFront(t, socket, "request\n")
-	if data, err := io.ReadAll(reader); err != nil || len(data) != len(reply) {
-		t.Fatalf("received %d bytes, %v", len(data), err)
+	pool := front.current.typing
+	greeted, err := pool.take(true)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := front.current.typing.received.Load() - before; got < uint64(len(reply)) {
-		t.Fatalf("counted %d of %d bytes", got, len(reply))
+	_ = greeted.Close()
+	if got := pool.received.Load(); got != 0 {
+		t.Fatalf("counted %d bytes of its own greetings", got)
+	}
+	for _, send := range []string{"request\n", helloLine + "request\n"} {
+		before := pool.received.Load()
+		_, reader := dialTestFront(t, socket, send)
+		if data, err := io.ReadAll(reader); err != nil || !strings.HasSuffix(string(data), reply) {
+			t.Fatalf("received %d bytes, %v", len(data), err)
+		}
+		if got := pool.received.Load() - before; got != uint64(len(reply)) {
+			t.Fatalf("counted %d of %d bytes", got, len(reply))
+		}
 	}
 }
 

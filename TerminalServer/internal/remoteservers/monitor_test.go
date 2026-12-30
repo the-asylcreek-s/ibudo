@@ -201,16 +201,23 @@ func TestRemoteServersLeaveAFlappingAddressAlone(t *testing.T) {
 	vpnDown.Store(true)
 	kickUntil(t, registry, routeIs("lan"))
 
-	// Retry gives it another chance too.
+	// Retry gives it another chance too, and so does turning the server off and on.
 	vpnDown.Store(false)
-	lanFails.Store(true)
-	kickUntil(t, registry, routeIs("vpn"))
-	lanFails.Store(false)
 	rows, _ := registry.List()
-	if code := registry.Retry(rows[0].ID); code != "" {
-		t.Fatal(code)
+	for name, again := range map[string]func() string{
+		"retry": func() string { return registry.Retry(rows[0].ID) },
+		"off and on": func() string {
+			return registry.SetEnabled(rows[0].ID, false) + registry.SetEnabled(rows[0].ID, true)
+		},
+	} {
+		lanFails.Store(true)
+		kickUntil(t, registry, routeIs("vpn"))
+		lanFails.Store(false)
+		if code := again(); code != "" {
+			t.Fatal(name, code)
+		}
+		eventually(t, routeIs("lan"))
 	}
-	eventually(t, routeIs("lan"))
 }
 
 func TestRemoteServersDoNotBlameAnAddressForARestart(t *testing.T) {
