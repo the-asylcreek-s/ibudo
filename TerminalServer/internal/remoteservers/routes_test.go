@@ -1,6 +1,7 @@
 package remoteservers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
 )
@@ -65,6 +67,84 @@ func TestRemoteServersLearnOnlyFromTheSavedKey(t *testing.T) {
 	registry.learn(t.Context(), entry, &hostapi.NetworkInfo{Key: saved.Key, Port: 2800, Addresses: []hostapi.NetworkAddress{address("8.8.8.8", "lan")}})
 	if !slices.Equal(entry.row.Network.Addresses, want) || changes.Load() != 1 {
 		t.Fatalf("%+v, %d changes", entry.row.Network, changes.Load())
+	}
+}
+
+func TestRemoteServersListTheRoutes(t *testing.T) {
+	t.Parallel()
+	network := &SavedNetwork{Typed: "mini.lan", Addresses: []hostapi.NetworkAddress{
+		address("100.64.0.3", "vpn"), address("192.168.1.4", "lan"), address("mini.local", "lan"),
+	}}
+	both := SavedServer{ProfileID: testRemoteProfileID, Network: network}
+	failed := map[string]bool{"100.64.0.3": true, "ssh": true}
+	for name, fixture := range map[string]struct {
+		row  Row
+		want []RouteState
+	}{
+		"in use, and what failed": {
+			Row{SavedServer: both, Status: "connected", Route: "lan", address: "192.168.1.4"},
+			[]RouteState{{"lan", "192.168.1.4", "in_use"}, {"vpn", "100.64.0.3", "unreachable"}, {"ssh", "", "unreachable"}},
+		},
+		"over SSH": {
+			Row{SavedServer: both, Status: "connected", Route: "ssh"},
+			[]RouteState{{"lan", "192.168.1.4", "ready"}, {"vpn", "100.64.0.3", "unreachable"}, {"ssh", "", "in_use"}},
+		},
+		"a name that reached an unlisted address": {
+			Row{SavedServer: both, Status: "connected", Route: "lan", address: "10.0.0.9"},
+			[]RouteState{
+				{"lan", "192.168.1.4", "ready"}, {"lan", "10.0.0.9", "in_use"}, {"vpn", "100.64.0.3", "unreachable"},
+				{"ssh", "", "unreachable"},
+			},
+		},
+		"offline": {
+			Row{SavedServer: both, Status: "offline", Route: "", address: "192.168.1.4"},
+			[]RouteState{{"lan", "192.168.1.4", "ready"}, {"vpn", "100.64.0.3", "unreachable"}, {"ssh", "", "unreachable"}},
+		},
+		"off": {
+			Row{SavedServer: both, Status: "off"},
+			[]RouteState{{"lan", "192.168.1.4", ""}, {"vpn", "100.64.0.3", ""}, {"ssh", "", ""}},
+		},
+		"nothing reported yet": {
+			Row{SavedServer: SavedServer{Network: &SavedNetwork{Typed: "100.64.0.9"}}, Status: "connecting"},
+			[]RouteState{{"vpn", "100.64.0.9", "ready"}},
+		},
+		"SSH only": {
+			Row{SavedServer: SavedServer{ProfileID: testRemoteProfileID}, Status: "connecting"},
+			[]RouteState{{"ssh", "", "unreachable"}},
+		},
+	} {
+		if got := routes(&remoteServerEntry{row: fixture.row, unreachable: failed}); !slices.Equal(got, fixture.want) {
+			t.Errorf("%s: %+v, want %+v", name, got, fixture.want)
+		}
+	}
+}
+
+func TestRemoteServersListWhatTheLastTriesFound(t *testing.T) {
+	t.Parallel()
+	var changes atomic.Int32
+	dials := &fakeDials{}
+	dials.answer = func(ctx context.Context, host string) (*Link, Failure) {
+		if host != "100.64.0.1" {
+			return refuse(ctx, host)
+		}
+		link := fakeNetworkLink("vpn", testRemoteInstallation, func() {})
+		link.host, link.reached = host, host
+		return link, Failure{}
+	}
+	registry := newRegistry(savedRoutes(t, true), testViewer.ID, func() uint64 { return uint64(changes.Add(1)) }, nil,
+		testRemoteProfile, nil, func() bool { return true }, dials.configure,
+		func(r *Registry) { r.timing.vpnAfter, r.timing.sshAfter = 100*time.Millisecond, time.Hour })
+	t.Cleanup(registry.Close)
+
+	want := []RouteState{{"lan", "10.0.0.1", "unreachable"}, {"vpn", "100.64.0.1", "in_use"}, {"ssh", "", "ready"}}
+	if row := waitForRow(t, registry, "connected", ""); !slices.Equal(row.Routes, want) {
+		t.Fatalf("routes: %+v, want %+v", row.Routes, want)
+	}
+	// A look that finds the same as before is not a change.
+	before, dialled := changes.Load(), len(dials.seen())
+	kickUntil(t, registry, func() bool { return len(dials.seen()) >= dialled+4 })
+	if got := changes.Load(); got != before {
+		t.Fatalf("%d changes from looks that found nothing new", got-before)
 	}
 }
 

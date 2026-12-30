@@ -143,7 +143,8 @@ func (r *Registry) look(ctx context.Context, entry *remoteServerEntry, current P
 	var tries []attempt
 	for _, candidate := range saved.Network.candidates() {
 		if routeRank(candidate.Kind) < rank && !r.avoiding(entry, candidate.Address) {
-			tries = append(tries, expect(saved.InstallationID, r.over(*saved.Network, secret, candidate.Address)))
+			try := expect(saved.InstallationID, r.over(*saved.Network, secret, candidate.Address))
+			tries = append(tries, r.noted(entry, candidate.Address, try))
 		}
 	}
 	found := make([]*Link, len(tries))

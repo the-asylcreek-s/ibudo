@@ -145,7 +145,7 @@ func TestRemoteServersLookForTheBestRouteNotTheFirst(t *testing.T) {
 		func() bool { return true }, dials.configure)
 	t.Cleanup(registry.Close)
 	registry.secrets[testRemoteInstallation] = "secret"
-	entry := &remoteServerEntry{row: Row{SavedServer: saved}, avoided: map[string]time.Time{}}
+	entry := &remoteServerEntry{row: Row{SavedServer: saved}, avoided: map[string]time.Time{}, unreachable: map[string]bool{}}
 
 	best := registry.look(t.Context(), entry, current, "")
 	if best == nil || best.host != "mini.local" {

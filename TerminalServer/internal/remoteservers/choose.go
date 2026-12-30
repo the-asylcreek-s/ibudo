@@ -3,6 +3,7 @@ package remoteservers
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"sync"
@@ -89,17 +90,43 @@ func (n *SavedNetwork) candidates() []hostapi.NetworkAddress {
 	if n.Typed == "" || slices.ContainsFunc(n.Addresses, listed) {
 		return n.Addresses
 	}
-	kind := "lan"
-	if ip, err := netip.ParseAddr(n.Typed); err == nil {
-		kind = network.AddressKind(ip)
+	return append(slices.Clip(n.Addresses), hostapi.NetworkAddress{Address: n.Typed, Kind: hostKind(n.Typed)})
+}
+
+// hostKind is the kind of an address of which only the name or IP is known.
+func hostKind(host string) string {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return network.AddressKind(ip)
 	}
-	return append(slices.Clip(n.Addresses), hostapi.NetworkAddress{Address: n.Typed, Kind: kind})
+	return "lan"
 }
 
 // over tries one network address.
 func (r *Registry) over(saved SavedNetwork, secret, host string) attempt {
 	return func(ctx context.Context) (*Link, Failure) {
 		return r.dial(ctx, r.installation, secret, saved.Key, saved.Port, host, directDialLimit)
+	}
+}
+
+// noted keeps for the list whether the try of key worked. A cancelled one says nothing.
+func (r *Registry) noted(entry *remoteServerEntry, key string, try attempt) attempt {
+	return func(ctx context.Context) (*Link, Failure) {
+		link, failure := try(ctx)
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return link, failure
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		changed := entry.unreachable[key] != (link == nil)
+		entry.unreachable[key] = link == nil
+		if link != nil && link.reached != "" {
+			changed = changed || entry.unreachable[link.reached]
+			entry.unreachable[link.reached] = false
+		}
+		if changed {
+			r.invalidate()
+		}
+		return link, failure
 	}
 }
 
@@ -131,7 +158,7 @@ func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row,
 			codes = append(codes, "not_paired")
 		} else {
 			for _, candidate := range saved.candidates() {
-				try := expect(row.InstallationID, r.over(*saved, secret, candidate.Address))
+				try := r.noted(entry, candidate.Address, expect(row.InstallationID, r.over(*saved, secret, candidate.Address)))
 				switch {
 				case r.avoiding(entry, candidate.Address):
 					avoided = append(avoided, try)
@@ -146,12 +173,12 @@ func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row,
 	// Read only when nothing passed, and so the SSH try has ended.
 	var sshCode string
 	if row.ProfileID != "" {
-		try := expect(row.InstallationID, func(ctx context.Context) (*Link, Failure) {
+		try := r.noted(entry, "ssh", expect(row.InstallationID, func(ctx context.Context) (*Link, Failure) {
 			if missing != "" {
 				return nil, Failure{missing, "connect"}
 			}
 			return r.connect(ctx, profile, remoteSocket)
-		})
+		}))
 		ssh = append(ssh, func(ctx context.Context) (*Link, Failure) {
 			link, failure := try(ctx)
 			sshCode = failure.Code

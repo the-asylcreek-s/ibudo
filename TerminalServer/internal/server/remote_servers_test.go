@@ -166,8 +166,12 @@ func TestRemoteServersHostService(t *testing.T) {
 	}
 	changed := call(owner, "servers.setColor", colorPayload)
 	wantOK(changed)
-	if changed.Revision <= added.Revision || waitStatus("connected").Color != "#FFFFFF" {
+	colored := waitStatus("connected")
+	if changed.Revision <= added.Revision || colored.Color != "#FFFFFF" {
 		t.Fatalf("color was not published: %+v", changed)
+	}
+	if len(colored.Routes) != 1 || colored.Routes[0] != (remoteservers.RouteState{Kind: "ssh", Status: "in_use"}) {
+		t.Fatalf("routes: %+v", colored.Routes)
 	}
 	renamePayload := fmt.Sprintf(`{"id":%q,"displayName":"  Studio Mac  "}`, row.ID)
 	renamed := call(owner, "servers.rename", renamePayload)
@@ -197,8 +201,8 @@ func TestRemoteServersHostService(t *testing.T) {
 		ColorPalette []string
 	}
 	if json.Unmarshal(peerListing.Result, &peerResult) != nil || len(peerResult.Servers) != 1 ||
-		peerResult.Servers[0].Color != "" || peerResult.ColorPalette != nil {
-		t.Fatalf("peer could read local colors: %s", peerListing.Result)
+		peerResult.Servers[0].Color != "" || peerResult.Servers[0].Routes != nil || peerResult.ColorPalette != nil {
+		t.Fatalf("peer could read local colors or routes: %s", peerListing.Result)
 	}
 
 	close(first.exited)

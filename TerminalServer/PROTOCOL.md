@@ -2023,6 +2023,15 @@ or a trimmed name over 255 bytes fails with `invalid_request`. Rename also
 rejects an empty name.
 
 Rows contain `id`, `displayName`, `installationID`, and `status`.
+In `servers.list`, for the direct signed owner GUI only, a row also has
+`routes`, every way to reach it: `[{"kind","address","status"}]`. `kind` is
+`lan`, `vpn` or `ssh`. The network addresses come first, `lan` before `vpn`,
+and SSH, which has no `address`, comes last. Listed are the IP addresses the
+other Mac reported, the one in use if it is not among them, and, when there is
+nothing else, `typed`. Host names are dialled but not listed. `status` is
+`in_use` for the one in use, `unreachable` when the last try failed and `ready`
+otherwise, also when it was never tried. It is left out while the row is off.
+A route is not tested only to list it.
 `profileID` is absent from a server that is saved without an SSH profile.
 A connected row has `route`, the way it is reached: `lan`, `vpn`, or `ssh`.
 `vpn` is an address in `100.64.0.0/10`; any other network address is `lan`.

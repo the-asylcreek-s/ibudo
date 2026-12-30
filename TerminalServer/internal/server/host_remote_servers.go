@@ -72,8 +72,9 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 		if directOwnerGUI(ctx) {
 			palette = remoteservers.Palette[:]
 		} else {
+			// Nor is how this Mac reaches them their business.
 			for i := range rows {
-				rows[i].Color = ""
+				rows[i].Color, rows[i].Routes = "", nil
 			}
 		}
 		hostname, _ := os.Hostname()

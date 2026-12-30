@@ -86,6 +86,8 @@ type Row struct {
 	Reason       *remoteServerReason   `json:"reason,omitempty"`
 	Endpoint     *remoteServerEndpoint `json:"endpoint,omitempty"`
 	Route        string                `json:"route,omitempty"`
+	Routes       []RouteState          `json:"routes,omitempty"` // List fills it
+	address      string                // the IP a connected network route reached
 }
 
 type Probe struct {
@@ -117,8 +119,9 @@ type remoteServerEntry struct {
 	kick  chan struct{}
 	stop  context.CancelFunc
 	done  chan struct{}
-	// Network addresses to leave alone until a time. It outlasts a reconnect.
-	avoided map[string]time.Time
+	// By network address, and "ssh". They outlast a reconnect.
+	avoided     map[string]time.Time // left alone until then
+	unreachable map[string]bool      // the last try failed
 }
 
 type Failure struct {
@@ -210,6 +213,7 @@ func (r *Registry) List() ([]Row, string) {
 	rows := make([]Row, 0, len(r.entries))
 	for _, entry := range r.entries {
 		row := entry.row
+		row.Routes = routes(entry)
 		// Any peer may list, and another Mac's addresses are not its business.
 		row.Network = nil
 		rows = append(rows, row)
@@ -501,7 +505,7 @@ func (r *Registry) start(row Row, link *Link) {
 // launchSupervisor is called while holding mu.
 func (r *Registry) launchSupervisor(entry *remoteServerEntry, row Row, link *Link) {
 	if entry.avoided == nil {
-		entry.avoided = make(map[string]time.Time)
+		entry.avoided, entry.unreachable = make(map[string]time.Time), make(map[string]bool)
 	}
 	prevDone := entry.done
 	ctx, cancel := context.WithCancel(r.ctx)
@@ -691,7 +695,7 @@ func (row *Row) setConnected(link *Link) {
 	row.Version = link.Info.Version
 	row.Status, row.Reason = "connected", nil
 	row.Endpoint = &remoteServerEndpoint{link.SocketPath, link.Info.Epoch}
-	row.Route = cmp.Or(link.Route, "ssh")
+	row.Route, row.address = cmp.Or(link.Route, "ssh"), link.reached
 }
 
 func (row *Row) setProfile(profile sshprofile.Profile) {
