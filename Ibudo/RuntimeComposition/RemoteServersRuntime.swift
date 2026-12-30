@@ -911,6 +911,12 @@ final class RemoteServersRuntime {
     }
   }
 
+  func add(address: String, code: String, displayName: String?) async throws {
+    let listing = try await service.list()
+    _ = try await service.add(
+      address: address, code: code, displayName: displayName, identity: listing.cursor.identity)
+  }
+
   func rename(_ displayName: String, id: UUID) async throws {
     guard let identity else { throw ServerServiceError.disconnected }
     try await service.rename(displayName, id: id, identity: identity)

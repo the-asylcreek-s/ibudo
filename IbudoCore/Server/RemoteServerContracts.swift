@@ -37,6 +37,7 @@ public enum RemoteServerRoute: String, Sendable {
   }
 }
 
+/// One address of a server that was added with a code.
 public struct RemoteServerRouteState: Hashable, Identifiable, Sendable {
   public enum Status: String, Sendable {
     case inUse = "in_use"
@@ -47,8 +48,8 @@ public struct RemoteServerRouteState: Hashable, Identifiable, Sendable {
   public let kind: RemoteServerRoute
   /// Nil while the server is off.
   public let status: Status?
-  public let address: String?
-  public var id: [String?] { [kind.rawValue, address] }
+  public let address: String
+  public var id: [String] { [kind.rawValue, address] }
 }
 
 public struct RemoteServerRow: Decodable, Identifiable, Sendable {
@@ -95,10 +96,10 @@ public struct RemoteServerRow: Decodable, Identifiable, Sendable {
   public var routes: [RemoteServerRouteState] {
     (listedRoutes ?? []).compactMap { listed in
       let status = listed.status.flatMap(RemoteServerRouteState.Status.init(rawValue:))
-      guard let kind = RemoteServerRoute(rawValue: listed.kind),
+      guard let kind = RemoteServerRoute(rawValue: listed.kind), let address = listed.address,
         status != nil || listed.status == nil
       else { return nil }
-      return RemoteServerRouteState(kind: kind, status: status, address: listed.address)
+      return RemoteServerRouteState(kind: kind, status: status, address: address)
     }
   }
 }

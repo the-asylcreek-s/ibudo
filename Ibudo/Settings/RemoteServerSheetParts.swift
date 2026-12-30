@@ -25,7 +25,6 @@ final class SSHProfileList {
 struct SSHProfileChoice: View {
   let list: SSHProfileList
   let selection: UUID?
-  let identifier: String
   let select: (UUID?) -> Void
 
   var body: some View {
@@ -39,7 +38,7 @@ struct SSHProfileChoice: View {
             selection: list.profile(selection)?.id,
             options: [.option(nil as UUID?, title: "Choose a profile")]
               + profiles.map { .option(Optional($0.id), title: $0.displayName) },
-            label: "SSH profile", identifier: identifier, select: select)
+            label: "SSH profile", identifier: "servers.add.profile", select: select)
         }
       }
     } else if list.failed {

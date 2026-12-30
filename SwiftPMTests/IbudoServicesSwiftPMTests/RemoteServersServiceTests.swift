@@ -36,13 +36,11 @@ final class RemoteServersServiceTests: XCTestCase {
     XCTAssertEqual(row.displayName, "Studio Mac")
   }
 
-  func testAddByCodeAndTheProfileCallsSendExactlyTheirFieldsWithTheLongDeadline() async throws {
+  func testAddByCodeSendsExactlyItsFieldsWithTheLongDeadline() async throws {
     let service = RemoteServersService(client: .init(transport: Stub()))
     let row = try await service.add(
       address: "mini.local", code: "K7QF-3MXD-9HTR", identity: Stub.identity)
     XCTAssertEqual(row.displayName, "Remote")
-    try await service.setProfile(Stub.profileID, id: Stub.rowID, identity: Stub.identity)
-    try await service.removeProfile(id: Stub.rowID, identity: Stub.identity)
   }
 
   func testRenameSendsServerIDAndDisplayName() async throws {
@@ -122,16 +120,6 @@ final class RemoteServersServiceTests: XCTestCase {
           payload as? [String: String], ["address": "mini.local", "code": "K7QF-3MXD-9HTR"])
         XCTAssertEqual(timeout, 30)
         response["result"] = row(named: "Remote")
-      case "servers.setProfile":
-        XCTAssertEqual(
-          payload as? [String: String],
-          ["id": Self.rowID.uuidString, "profileID": Self.profileID.uuidString])
-        XCTAssertEqual(timeout, 30)
-        response["result"] = [String: String]()
-      case "servers.removeProfile":
-        XCTAssertEqual(payload as? [String: String], ["id": Self.rowID.uuidString])
-        XCTAssertEqual(timeout, 30)
-        response["result"] = [String: String]()
       case "servers.add":
         var expectedPayload = ["profileID": Self.profileID.uuidString]
         expectedPayload["displayName"] = expectedAddName

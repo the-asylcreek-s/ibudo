@@ -54,7 +54,7 @@ struct AddRemoteServerSheet: View {
         RemoteServerCodeFields(address: $address, code: $code, name: $name)
           .disabled(attempt != nil)
       case .profile:
-        SSHProfileChoice(list: list, selection: selection, identifier: "servers.add.profile") {
+        SSHProfileChoice(list: list, selection: selection) {
           selection = $0
           failure = nil
         }

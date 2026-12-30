@@ -9,7 +9,6 @@ struct ServersSettingsView: View {
   @State private var details: RemoteServerRow?
   @State private var renaming: RemoteServerRow?
   @State private var removal: RemoteServerRow?
-  @State private var sshRoute: RemoteServerRow?
   @State private var openRoutes: Set<UUID> = []
   @State private var pending: Set<UUID> = []
   @State private var failure: RemoteServerExplanation?
@@ -80,12 +79,7 @@ struct ServersSettingsView: View {
           showDetails: { details = row },
           remove: { removal = row }
         )
-        if isOpen {
-          RemoteServerRouteRows(
-            row: row, isPending: pending.contains(row.id),
-            chooseProfile: { sshRoute = row },
-            removeRoute: { change(row) { try await runtime.removeProfile(for: row.id) } })
-        }
+        if isOpen { RemoteServerRouteRows(routes: row.routes) }
       }
       addServerRow
     } header: {
@@ -111,9 +105,6 @@ struct ServersSettingsView: View {
       RenameRemoteServerSheet(currentName: row.displayName) { displayName in
         change(row) { try await runtime.rename(displayName, id: row.id) }
       }
-    }
-    .sheet(item: $sshRoute) { row in
-      RemoteServerSSHRouteSheet(runtime: runtime, row: row)
     }
     .alert(
       "Remove server?", isPresented: presented($removal), presenting: removal
@@ -370,9 +361,8 @@ extension RemoteServerStatus {
 }
 
 extension RemoteServerRow {
-  /// Whether the other Mac refuses this one. Only then does the server stop retrying, as long as
-  /// there is no SSH profile to try.
-  var needsNewCode: Bool { reason?.code == "not_paired" && profileID == nil }
+  /// Whether the other Mac refuses this one. Only then does the server stop retrying.
+  var needsNewCode: Bool { reason?.code == "not_paired" }
 
   /// The second line of the server's row. `isUnavailable`: connected, but its workspace is not.
   func statusLine(isUnavailable: Bool) -> String {

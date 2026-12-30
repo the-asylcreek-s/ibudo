@@ -792,16 +792,15 @@ final class RemoteServersRuntimeTests: XCTestCase {
   }
 
   func listing(
-    _ id: UUID?, owner: ServerIdentity, connected: Bool = true, hasProfile: Bool = true,
+    _ id: UUID?, owner: ServerIdentity, connected: Bool = true,
     socket: String = "/fixture/first.sock", reason: String? = nil
   ) throws -> RemoteServersSnapshot {
     let servers: [[String: Any]] =
       id.map {
         var row: [String: Any] = [
-          "id": $0.uuidString, "displayName": "Mini",
+          "id": $0.uuidString, "profileID": Stub.profileID.uuidString, "displayName": "Mini",
           "installationID": owner.serverID, "status": connected ? "connected" : "offline",
         ]
-        if hasProfile { row["profileID"] = Stub.profileID.uuidString }
         if connected { row["endpoint"] = ["socketPath": socket, "epoch": owner.epoch] }
         if let reason { row["reason"] = ["code": reason] }
         return [row]

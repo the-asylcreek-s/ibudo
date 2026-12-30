@@ -5,8 +5,7 @@ import IbudoServices
 import SwiftUI
 import XCTest
 
-/// Adding servers, their routes and the SSH route on the Mac that connects, against a stand-in
-/// server.
+/// Adding servers and their routes on the Mac that connects, against a stand-in server.
 @MainActor
 final class RemoteServerSettingsTests: SettingsViewTestCase {
   private typealias Server = ServersStub.Server
@@ -88,14 +87,12 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
     let unknown = RemoteServerExplanation(code: "something_new").message
     for code in [
       "network_unreachable", "wrong_code", "code_expired", "not_paired", "public_address",
-      "last_route", "network_unavailable", "name_too_long",
+      "saved_over_ssh", "network_unavailable", "name_too_long",
     ] {
       XCTAssertNotEqual(RemoteServerExplanation(code: code).message, unknown, code)
     }
     for (code, context) in [
-      ("identity_mismatch", RemoteServerExplanation.Context.sshRoute),
-      ("identity_mismatch", .addByCode),
-      ("duplicate_server", .sshRoute),
+      ("identity_mismatch", RemoteServerExplanation.Context.addByCode),
       ("duplicate_server", .addByCode),
       ("invalid_request", .addByCode),
       ("network_unreachable", .addByCode),
@@ -116,10 +113,6 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
       (Server(status: "connecting"), false, "Connecting"),
       (Server(status: "offline", reason: "network_unreachable"), false, "Offline · Retrying"),
       (Server(status: "offline", reason: "not_paired"), false, "Offline · Not paired"),
-      (
-        Server(status: "offline", reason: "not_paired", profileID: ServersStub.profileID), false,
-        "Offline · Retrying"
-      ),
       (Server(status: "off"), false, "Off"),
     ] {
       let row = try JSONDecoder().decode(
@@ -132,7 +125,7 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
     let restore = enableAccessibility()
     defer { restore() }
     var world = ServersStub.World()
-    world.servers = [Server(route: "lan", profileID: ServersStub.profileID, routes: Server.both)]
+    world.servers = [Server(route: "lan", routes: Server.both)]
     let page = try await serversPage(ServersStub(world))
     try await waitFor { element(page, "servers.row.routes") != nil }
     XCTAssertNil(element(page, "servers.route"))
@@ -141,111 +134,20 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
     try await waitFor { element(page, "servers.route") != nil }
     XCTAssertEqual(
       routes(page),
-      [
-        "Local network, 10.0.10.10, In use", "VPN, 100.67.201.66, Not reachable",
-        "SSH, Profile mini, Ready",
-      ])
-    XCTAssertNil(element(page, "servers.route.add"))
-    XCTAssertTrue(texts(page).contains("Actions for the SSH route to mini"))
+      ["Local network, 10.0.10.10, In use", "VPN, 100.67.201.66, Not reachable"])
 
     press(element(page, "servers.row.routes"))
     try await waitFor { element(page, "servers.route") == nil }
   }
 
-  func testAddSSHRouteAndTheRouteMenuDependOnWhatTheServerHas() async throws {
+  func testOnlyAServerWithAddressesHasTheArrow() async throws {
     let restore = enableAccessibility()
     defer { restore() }
-    let sshOnly = Server.Route(kind: "ssh", status: "ready")
-    let lanOnly = Server.Route(kind: "lan", status: "ready", address: "10.0.10.10")
-    for (server, shown, offersAdd) in [
-      (Server(routes: [lanOnly]), ["Local network, 10.0.10.10, Ready"], true),
-      (
-        Server(profileID: ServersStub.profileID, routes: [sshOnly]), ["SSH, Profile mini, Ready"],
-        false
-      ),
-      // Off: no status, and the profile may not have been loaded.
-      (
-        Server(
-          status: "off", profileID: ServersStub.profileID, profileLabel: nil,
-          routes: [.init(kind: "ssh")]), ["SSH"], false
-      ),
-    ] {
-      var world = ServersStub.World()
-      world.servers = [server]
-      let page = try await serversPage(ServersStub(world))
-      try await waitFor { element(page, "servers.row.routes") != nil }
-      press(element(page, "servers.row.routes"))
-      try await waitFor { element(page, "servers.route") != nil }
-      XCTAssertEqual(routes(page), shown)
-      XCTAssertEqual(element(page, "servers.route.add") != nil, offersAdd, "\(shown)")
-      XCTAssertFalse(texts(page).contains("Actions for the SSH route to mini"), "\(shown)")
-      if offersAdd {
-        page.window.orderFront(nil)
-        press(element(page, "servers.route.add"))
-        try await waitFor {
-          page.window.attachedSheet?.contentView.map {
-            texts(in: $0).contains("Add SSH Route to mini")
-          } == true
-        }
-      }
-      page.window.close()
-    }
-
     var world = ServersStub.World()
-    world.servers = [Server()]
+    world.servers = [Server(route: "ssh", profileID: ServersStub.profileID)]
     let page = try await serversPage(ServersStub(world))
     try await waitFor { texts(page).contains("mini") }
     XCTAssertNil(element(page, "servers.row.routes"))
-  }
-
-  func testAddingAnSSHRouteSendsTheProfileAndADifferentMacKeepsTheSheetOpen() async throws {
-    let restore = enableAccessibility()
-    defer { restore() }
-    var world = ServersStub.World()
-    world.servers = [Server(route: "lan", routes: [])]
-    world.failures = ["servers.setProfile": .init(code: "identity_mismatch", phase: "checkVersion")]
-    let stub = ServersStub(world)
-    let presented = try await present(stub) { runtime in
-      RemoteServerSSHRouteSheet(
-        runtime: runtime, row: runtime.snapshot!.servers[0], chosenProfile: ServersStub.profileID)
-    }
-    try await waitFor { isEnabled(presented.sheet, "servers.sheet.submit") == true }
-    press(element(in: presented.sheet, "servers.sheet.submit"))
-    try await waitFor {
-      texts(in: presented.sheet).contains("This profile leads to a different Mac.")
-    }
-    XCTAssertNotNil(presented.page.window.attachedSheet)
-
-    await stub.change { $0.failures = [:] }
-    press(element(in: presented.sheet, "servers.sheet.submit"))
-    try await waitFor { presented.page.window.attachedSheet == nil }
-    let sent = Call(
-      "servers.setProfile",
-      ["id": world.servers[0].id.uuidString, "profileID": ServersStub.profileID.uuidString])
-    let calls = await stub.calls
-    XCTAssertEqual(calls, [sent, sent])
-  }
-
-  func testChangingTheProfileStartsWithTheCurrentOneAndRemovingTheRouteSendsItsServer()
-    async throws
-  {
-    let restore = enableAccessibility()
-    defer { restore() }
-    var world = ServersStub.World()
-    world.servers = [Server(profileID: ServersStub.profileID, routes: Server.both)]
-    let stub = ServersStub(world)
-    let presented = try await present(stub) { runtime in
-      RemoteServerSSHRouteSheet(runtime: runtime, row: runtime.snapshot!.servers[0])
-    }
-    try await waitFor { element(in: presented.sheet, "servers.route.profile") != nil }
-    XCTAssertEqual(text(element(in: presented.sheet, "servers.route.profile")), "mini")
-    // Nothing to save until another profile is chosen.
-    XCTAssertEqual(isEnabled(presented.sheet, "servers.sheet.submit"), false)
-
-    try await presented.runtime.removeProfile(for: world.servers[0].id)
-    let calls = await stub.calls
-    XCTAssertEqual(
-      calls, [Call("servers.removeProfile", ["id": world.servers[0].id.uuidString])])
   }
 
   func testDetailsOffersRetryOnlyWhenThereIsSomethingToRetry() async throws {
@@ -273,9 +175,7 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
     var world = ServersStub.World()
     world.servers = [
       Server(
-        name: "A Mac with a very long name indeed", route: "lan",
-        profileID: ServersStub.profileID,
-        profileLabel: "A profile with a very long name indeed", routes: Server.both)
+        name: "A Mac with a very long name indeed", route: "lan", routes: Server.both)
     ]
     let page = try await serversPage(ServersStub(world), width: IbudoTheme.scaled(470))
     try await waitFor { element(page, "servers.row.routes") != nil }
@@ -409,14 +309,13 @@ private actor ServersStub: ServerServiceTransport {
   struct Server: Sendable {
     struct Route: Sendable {
       var kind: String
-      var status: String?
-      var address: String?
+      var status: String
+      var address: String
     }
 
     static let both = [
       Route(kind: "lan", status: "in_use", address: "10.0.10.10"),
       Route(kind: "vpn", status: "unreachable", address: "100.67.201.66"),
-      Route(kind: "ssh", status: "ready"),
     ]
 
     var id = UUID()
@@ -425,27 +324,18 @@ private actor ServersStub: ServerServiceTransport {
     var reason: String?
     var route: String?
     var profileID: UUID?
-    var profileLabel: String? = "mini"
     var routes: [Route] = []
 
     var json: [String: Any] {
       var row: [String: Any] = [
         "id": id.uuidString, "displayName": name, "installationID": "remote-\(id)",
         "status": status,
-        "routes": routes.map { route in
-          var listed = ["kind": route.kind]
-          listed["status"] = route.status
-          listed["address"] = route.address
-          return listed
-        },
+        "routes": routes.map { ["kind": $0.kind, "status": $0.status, "address": $0.address] },
       ]
       if status == "connected" {
         row["endpoint"] = ["socketPath": "/fixture/remote.sock", "epoch": "remote"]
       }
-      if let profileID {
-        row["profileID"] = profileID.uuidString
-        row["profileLabel"] = profileLabel
-      }
+      row["profileID"] = profileID?.uuidString
       row["reason"] = reason.map { ["code": $0] }
       row["route"] = route
       return row
@@ -517,15 +407,13 @@ private actor ServersStub: ServerServiceTransport {
             with: JSONEncoder().encode(SSHProfileReadResult.valid(profile)))
         ]
       ]
-    case "servers.add", "servers.setProfile", "servers.removeProfile":
+    case "servers.add":
       let payload = try XCTUnwrap(service["payload"] as? [String: String])
       calls.append(Call(method, payload))
       if let failure = world.failures[method] {
         reply["error"] = ["code": failure.code, "message": failure.code, "phase": failure.phase]
-      } else if method == "servers.add" {
-        reply["result"] = Server().json
       } else {
-        reply["result"] = [String: String]()
+        reply["result"] = Server().json
       }
     default:
       XCTFail("Unexpected method \(method)")

@@ -88,9 +88,9 @@ import Testing
   @Test func theCallsAndCodesOfNetworkConnectionsAreRecordedByName() {
     for code in [
       "network_unreachable", "wrong_code", "code_expired", "not_paired", "public_address",
-      "last_route", "name_too_long",
+      "saved_over_ssh", "name_too_long",
     ] {
-      for method in ["servers.setProfile", "servers.removeProfile"] {
+      for method in ["network.startPairing", "network.removeDevice"] {
         let failure = ServerServiceFailure(
           method: method, requestID: "request",
           error: ServerServiceError.remote(code: code, message: "PRIVATE_DETAIL"), owner: nil,

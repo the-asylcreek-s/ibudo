@@ -96,11 +96,12 @@ final class RemoteServerContractsSwiftPMTests: XCTestCase {
       #"""
       ,"routes":[{"kind":"vpn","address":"100.67.201.66","status":"in_use"},
       {"kind":"relay","status":"ready"},{"kind":"lan","address":"10.0.10.10","status":"degraded"},
-      {"kind":"lan","address":"10.0.10.11","status":"unreachable"},{"kind":"ssh"}]
+      {"kind":"lan","address":"10.0.10.11","status":"unreachable"},
+      {"kind":"lan","address":"10.0.10.12"},{"kind":"lan"}]
       """#)
-    XCTAssertEqual(listed.map(\.kind), [.vpn, .lan, .ssh])
+    XCTAssertEqual(listed.map(\.kind), [.vpn, .lan, .lan])
     XCTAssertEqual(listed.map(\.status), [.inUse, .unreachable, nil])
-    XCTAssertEqual(listed.map(\.address), ["100.67.201.66", "10.0.10.11", nil])
+    XCTAssertEqual(listed.map(\.address), ["100.67.201.66", "10.0.10.11", "10.0.10.12"])
     XCTAssertEqual(try routes(""), [])
   }
 

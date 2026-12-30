@@ -2,7 +2,7 @@ import IbudoCore
 
 struct RemoteServerExplanation: Error {
   /// Where the failure is read, for the codes whose text depends on it.
-  enum Context { case general, addByCode, sshRoute }
+  enum Context { case general, addByCode }
 
   let message: String
   let fix: String
@@ -47,7 +47,7 @@ struct RemoteServerExplanation: Error {
     remoteName: String? = nil, context: Context = .general
   ) {
     self.phase = phase
-    if let text = Self.networkText(code, context: context, other: remoteName ?? "the other Mac") {
+    if let text = Self.networkText(code, context: context) {
       (message, fix) = text
       return
     }
@@ -93,8 +93,7 @@ struct RemoteServerExplanation: Error {
       case "duplicate_server":
         (
           "The profile leads to this Mac, or to a Mac that is already in the server list.",
-          "Use the existing entry, where you can also add an SSH route, "
-            + "or choose the SSH profile for a different Mac."
+          "Use the existing entry or choose the SSH profile for a different Mac."
         )
       case "name_too_long":
         ("That name is too long.", "Choose a shorter one.")
@@ -115,13 +114,9 @@ struct RemoteServerExplanation: Error {
       }
   }
 
-  /// The codes of network connections and routes. Nil for the rest.
-  private static func networkText(
-    _ code: String, context: Context, other: String
-  ) -> (String, String)? {
+  /// The codes of network connections. Nil for the rest.
+  private static func networkText(_ code: String, context: Context) -> (String, String)? {
     switch (code, context) {
-    case ("identity_mismatch", .sshRoute):
-      ("This profile leads to a different Mac.", "Choose the SSH profile for \(other).")
     case ("identity_mismatch", .addByCode):
       (
         "This Mac says it is one that is already in the server list, but its key is different.",
@@ -131,8 +126,11 @@ struct RemoteServerExplanation: Error {
       ("That address is not valid.", "Enter the address the other Mac shows, such as 10.0.10.10.")
     case ("duplicate_server", .addByCode):
       ("That address leads to this Mac.", "Use the other Mac's address.")
-    case ("duplicate_server", .sshRoute):
-      ("Another server already uses this profile.", "Choose the SSH profile for \(other).")
+    case ("saved_over_ssh", _):
+      (
+        "That Mac is already in the server list, over SSH.",
+        "Remove it from the list, then add it again with a new code."
+      )
     case ("network_unreachable", _):
       (
         context == .addByCode
@@ -154,8 +152,6 @@ struct RemoteServerExplanation: Error {
       ("The other Mac no longer accepts this one.", "Add it again with a new code.")
     case ("public_address", _):
       ("ibùdó only connects over private networks.", "Use the Mac's home or VPN address.")
-    case ("last_route", _):
-      ("This is the only route to \(other).", "To forget \(other), choose Remove… in its menu.")
     default:
       nil
     }

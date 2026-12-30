@@ -13,14 +13,12 @@ final class NetworkAccessRuntime {
       case code(NetworkPairingCode)
       /// Cancelled, or used up by wrong tries.
       case used
-      case expired
       case failed(String)
     }
 
     let id = UUID()
-    /// Each device's `addedAt` when the code was last seen unused. A Mac that connects over SSH
-    /// is added without the code.
-    var known: [String: String] = [:]
+    /// Each device's `addedAt` when the sheet opened.
+    let known: [String: String]
     var step = Step.starting
     var pickedAddress: String?
     /// Reads started up to this one may have been answered before the code existed.
@@ -86,16 +84,14 @@ final class NetworkAccessRuntime {
     identity = reading.cursor.identity
     if pendingEnabled == state.enabled { pendingEnabled = nil }
 
-    guard let pairing, case .code(let code) = pairing.step, read > pairing.readsAtCode else {
-      return
-    }
-    let devices = Self.addedAt(state.devices)
-    if state.pairing != nil {
-      self.pairing?.known = devices
-    } else if Self.hasPaired(known: pairing.known, devices: devices) {
+    guard let pairing, case .code(let code) = pairing.step, read > pairing.readsAtCode,
+      state.pairing == nil
+    else { return }
+    if Self.hasPaired(known: pairing.known, devices: Self.addedAt(state.devices)) {
       self.pairing = nil
-    } else {
-      self.pairing?.step = secondsLeft(for: code) == nil ? .expired : .used
+    } else if secondsLeft(for: code) != nil {
+      // An expired code is gone too; the sheet tells that from the clock.
+      self.pairing?.step = .used
     }
   }
 
@@ -130,15 +126,14 @@ final class NetworkAccessRuntime {
   }
 
   func openPairing() {
-    guard state != nil else { return }
-    pairing = Pairing()
+    guard let state else { return }
+    pairing = Pairing(known: Self.addedAt(state.devices))
     requestCode()
   }
 
   func requestCode() {
-    guard let identity, let state, let id = pairing?.id else { return }
+    guard let identity, let id = pairing?.id else { return }
     pairing?.step = .starting
-    pairing?.known = Self.addedAt(state.devices)
     Task {
       do {
         let code = try await service.startPairing(identity: identity)
@@ -160,7 +155,7 @@ final class NetworkAccessRuntime {
     pairing = nil
     switch step {
     case .starting, .code: cancelCode()
-    case .used, .expired, .failed: break
+    case .used, .failed: break
     }
   }
 
