@@ -31,7 +31,7 @@ const (
 func writeAccess(t *testing.T, dir string, enabled bool) {
 	t.Helper()
 	sum := sha256.Sum256([]byte(testSecret))
-	data, err := json.Marshal(accessFile{1, enabled, []savedDevice{{
+	data, err := json.Marshal(accessFile{Version: 1, Enabled: enabled, Devices: []savedDevice{{
 		deviceRecord: deviceRecord{ID: testDevice, Name: "book", DeviceKind: "laptop", AddedAt: time.Date(2026, 12, 30, 1, 2, 3, 0, time.UTC)},
 		SecretHash:   hex.EncodeToString(sum[:]),
 	}}})

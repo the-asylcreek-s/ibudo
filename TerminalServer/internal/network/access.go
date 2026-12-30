@@ -31,6 +31,7 @@ type accessFile struct {
 	Version int           `json:"version"`
 	Enabled bool          `json:"enabled"`
 	Devices []savedDevice `json:"devices"`
+	Removed []string      `json:"removed,omitempty"` // IDs that need a code to get back in
 }
 
 type deviceRecord struct {
