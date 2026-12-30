@@ -7,11 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"ibudo-terminal-server/internal/network"
 	"ibudo-terminal-server/internal/sshprofile"
 )
 
@@ -51,7 +51,7 @@ func TestRemoteServersAddByCode(t *testing.T) {
 
 	added, failure := registry.AddByCode(t.Context(), mac.relay.address, code, "")
 	if failure.Code != "" || added.Status != "connected" || added.Route != "lan" || added.DisplayName != "fixture" ||
-		added.Color != Palette[0] || added.InstallationID != testRemoteInstallation {
+		added.Color != Palette[0] || added.InstallationID != testRemoteInstallation || added.Network != nil {
 		t.Fatalf("add: %+v, %+v", added, failure)
 	}
 	_, reader := openRemoteStream(t, added)
@@ -102,9 +102,13 @@ func TestRemoteServersAddByCodeGivesAVPNNameMoreTime(t *testing.T) {
 		})
 	t.Cleanup(registry.Close)
 	_, port, _ := net.SplitHostPort(mac.relay.address)
-	_, _ = registry.AddByCode(t.Context(), net.JoinHostPort("localhost", port), mac.code(t), "")
+	_, failure := registry.AddByCode(t.Context(), net.JoinHostPort("localhost", port), mac.code(t), "")
 	if limit != vpnLimit {
 		t.Fatalf("checked for up to %v, want %v", limit, vpnLimit)
+	}
+	// Pairing worked, so the address was right.
+	if failure != (Failure{"network_unreachable", "checkVersion"}) {
+		t.Fatalf("failure = %+v", failure)
 	}
 }
 
@@ -178,19 +182,44 @@ func TestRemoteServersAddByCodeTwiceAtOnce(t *testing.T) {
 	mac := newTestMac(t)
 	dir := t.TempDir()
 	registry := codeRegistry(t, dir, nil)
-	code := mac.code(t)
-	var adds sync.WaitGroup
-	failures := make([]string, 2)
-	for i := range failures {
-		adds.Go(func() {
+	checking, release := make(chan struct{}, 2), make(chan struct{})
+	dial := registry.dial
+	registry.dial = func(ctx context.Context, id, secret, key string, port uint16, host string, limit time.Duration) (*Link, Failure) {
+		checking <- struct{}{}
+		if len(checking) == 1 {
+			<-release
+		}
+		return dial(ctx, id, secret, key, port, host, limit)
+	}
+	add := func(code string) <-chan Failure {
+		done := make(chan Failure, 1)
+		go func() {
 			_, failure := registry.AddByCode(t.Context(), mac.relay.address, code, "")
-			failures[i] = failure.Code
-		})
+			done <- failure
+		}()
+		return done
 	}
-	adds.Wait()
-	if failures[0]+failures[1] != "code_expired" || len(savedIn(t, dir)) != 1 {
-		t.Fatalf("failures %q, rows %+v", failures, savedIn(t, dir))
+
+	first := add(mac.code(t))
+	eventually(t, func() bool { return len(checking) == 1 })
+	second := add(mac.code(t))
+	// Long enough for the second to finish, if it did not wait for the first.
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	for _, done := range []<-chan Failure{first, second} {
+		if failure := <-done; failure.Code != "" {
+			t.Fatal(failure)
+		}
 	}
+	rows := savedIn(t, dir)
+	if len(rows) != 1 {
+		t.Fatalf("rows %+v", rows)
+	}
+	conn, err := network.Dial(t.Context(), mac.relay.address, rows[0].Network.Key, testViewer.ID, loadKeys(filepath.Join(dir, keysName))[testRemoteInstallation])
+	if err != nil {
+		t.Fatalf("the saved secret: %v", err)
+	}
+	conn.Abort()
 }
 
 func TestRemoteServersAddByCodeToADifferentVersion(t *testing.T) {

@@ -21,7 +21,7 @@ func (r *Registry) AddByCode(ctx context.Context, address, code, displayName str
 	}
 	ctx, cancel := context.WithTimeout(ctx, remoteAddTimeout)
 	defer cancel()
-	// One at a time: a pairing replaces the secret of the one before, and two must not make two rows.
+	// One at a time: a pairing replaces the secret of the one before, which must not be saved last.
 	select {
 	case r.codes <- struct{}{}:
 		defer func() { <-r.codes }()
@@ -59,13 +59,17 @@ func (r *Registry) AddByCode(ctx context.Context, address, code, displayName str
 	}
 	saved := SavedNetwork{Key: paired.Key, Port: port, Typed: host}
 	// Giving up on this check costs the user the code, so it gets longer than a race allows.
-	link, failure := expect(paired.Server.ID, r.over(saved, paired.Secret, host, limit(reached, remoteProbeDeadline)))(ctx)
+	link, failure := expect(paired.InstallationID, r.over(saved, paired.Secret, host, limit(reached, remoteProbeDeadline)))(ctx)
 	if link != nil {
 		if failure = link.serve(); failure.Code != "" {
 			link = nil
 		}
 	}
-	return r.savePaired(ctx, paired.Server.ID, paired.Secret, &saved, displayName, link, failure)
+	if failure.Code != "" {
+		// The address and the code were right.
+		failure.Phase = "checkVersion"
+	}
+	return r.savePaired(ctx, paired.InstallationID, paired.Secret, &saved, displayName, link, failure)
 }
 
 // savePaired puts a pairing into the registry. link is nil when the check after it failed.
@@ -135,6 +139,7 @@ func (r *Registry) savePaired(ctx context.Context, installation, secret string, 
 	}
 	kept = true
 	r.invalidate()
+	row.Network = nil // as in List
 	return row, failure
 }
 

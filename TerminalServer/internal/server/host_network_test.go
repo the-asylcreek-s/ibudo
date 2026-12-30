@@ -236,8 +236,8 @@ func TestNetworkMethods(t *testing.T) {
 		t.Fatal(err)
 	}
 	changes(before)
-	if want := (network.Peer{ID: s.host.identity.ServerID, Name: info.Hostname, DeviceKind: info.DeviceKind}); paired.Server != want {
-		t.Fatal(paired.Server, want)
+	if paired.InstallationID != s.host.identity.ServerID {
+		t.Fatal(paired.InstallationID)
 	}
 }
 

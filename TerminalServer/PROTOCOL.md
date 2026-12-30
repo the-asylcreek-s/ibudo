@@ -375,7 +375,7 @@ only and HTTP/1.1 only, with a self-signed certificate made from the ECDSA P-256
 key in `network-key.pem`. The other side checks that key, not the certificate's
 name or dates. A connection from a public address is closed before TLS. Accepted
 are IPv4 private ranges, `100.64.0.0/10`, `fc00::/7`, `fe80::/10` and loopback.
-A client that is not signed in has 5 seconds for TLS, 5 seconds for its request
+A client that is not signed in has 10 seconds for TLS, 10 seconds for its request
 and 8 KB of headers. At most 32 such connections are open at once; the next one
 waits. Any request with an `Origin` header gets 403.
 
@@ -470,7 +470,7 @@ The device sends `POST /v1/pair`, at most 4 KB:
 be empty, and neither has control characters. The reply:
 
 ```json
-{"installationID":"<32 hex>","hostname":"mini.local","deviceKind":"desktop","secret":"<base64url>","proof":"<base64>"}
+{"installationID":"<32 hex>","secret":"<base64url>","proof":"<base64>"}
 ```
 
 `secret` is 32 random bytes in unpadded base64url. Both proofs are HMAC-SHA256
@@ -483,9 +483,9 @@ the joined bytes:
 | server | `"server"`, `exported`, `installationID`, `secret` |
 
 The device checks the server's proof before it saves anything, and only then
-trusts the key that this connection showed. Someone in the middle has two TLS
-connections with different `exported` bytes, so neither proof matches. Both
-sides ignore unknown JSON fields.
+trusts the key that this connection showed. It refuses a `secret` of another
+form. Someone in the middle has two TLS connections with different `exported`
+bytes, so neither proof matches. Both sides ignore unknown JSON fields.
 
 A refusal is `{"code":...}`, checked in this order:
 
@@ -1996,8 +1996,9 @@ not the saved one, and with `saved_over_ssh` when the row has an SSH profile.
 
 The other Mac replaces its secret when pairing succeeds. So when the check
 after it fails, a row that is already there still gets the new secret and
-network part, and the Add returns the failure; a new row is not saved. After a
-lost reply, adding again with a new code gives the same row.
+network part, and the Add returns the failure with phase `checkVersion`; a new
+row is not saved. After a lost reply, adding again with a new code gives the
+same row.
 
 Add and Rename trim surrounding whitespace from display names. Invalid UTF-8
 fails with `invalid_request`, and a trimmed name over 255 bytes with

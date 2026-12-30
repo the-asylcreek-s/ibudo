@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -222,6 +223,55 @@ func TestRefusedBeforeUpgrade(t *testing.T) {
 	}
 	if served.Load() {
 		t.Fatal("a refused client reached the handler")
+	}
+}
+
+func TestSilentConnectionsAreClosed(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeAccess(t, dir, true)
+	server, _ := openTest(t, dir)
+	server.requestTimeout = 50 * time.Millisecond
+	server.Start()
+	silent, err := net.Dial("tcp", address(t, server))
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterTLS, err := tls.Dial("tcp", address(t, server), &tls.Config{InsecureSkipVerify: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, conn := range map[string]net.Conn{"before TLS": silent, "after TLS": afterTLS} {
+		t.Cleanup(func() { conn.Close() })
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := io.Copy(io.Discard, conn); errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Error(name, "it stayed open")
+		}
+	}
+}
+
+// Both can happen between the first look at the secret and the end of the upgrade.
+func TestAStreamIsCheckedAgainAfterTheUpgrade(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeAccess(t, dir, true)
+	server, _ := openTest(t, dir)
+	server.Start()
+	conn := connect(t, server)
+	if err := server.SetEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if server.attach(testDevice, testSecret, conn) {
+		t.Error("let in while off")
+	}
+	if err := server.SetEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.RemoveDevice(testDevice); err != nil {
+		t.Fatal(err)
+	}
+	if server.attach(testDevice, testSecret, conn) {
+		t.Error("let in after it was removed")
 	}
 }
 

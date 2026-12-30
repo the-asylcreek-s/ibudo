@@ -25,6 +25,7 @@ const (
 	codeLength      = 12
 	pairingLifetime = 5 * time.Minute
 	pairingTries    = 5
+	secretBytes     = 32
 	requestLimit    = 4 << 10
 	replyLimit      = 64 << 10
 	exporterLabel   = "EXPORTER-ibudo-pair-v1"
@@ -53,9 +54,9 @@ type Peer struct {
 
 // Paired is what the typing side saves.
 type Paired struct {
-	Server Peer
-	Secret string
-	Key    string // as in Status
+	InstallationID string // of the other Mac
+	Secret         string
+	Key            string // as in Status
 }
 
 type pairRequest struct {
@@ -65,8 +66,6 @@ type pairRequest struct {
 
 type pairReply struct {
 	InstallationID string `json:"installationID"`
-	Hostname       string `json:"hostname"`
-	DeviceKind     string `json:"deviceKind"`
 	Secret         string `json:"secret"`
 	Proof          []byte `json:"proof"`
 }
@@ -205,13 +204,13 @@ func (s *Server) redeemLocked(request pairRequest, exported []byte) (pairReply, 
 		return pairReply{}, nil, ErrUnavailable
 	}
 	s.endPairingLocked()
-	return pairReply{s.self.ID, s.self.Name, s.self.DeviceKind, secret, proof(p.code, "server", exported, s.self.ID, secret)}, replaced, nil
+	return pairReply{s.self.ID, secret, proof(p.code, "server", exported, s.self.ID, secret)}, replaced, nil
 }
 
 // addDeviceLocked saves device with a new secret, in place of an entry with the same ID. The
 // caller aborts the returned streams of that entry after unlocking.
 func (s *Server) addDeviceLocked(device Peer) (secret string, replaced map[*Conn]struct{}, err error) {
-	random := make([]byte, 32)
+	random := make([]byte, secretBytes)
 	rand.Read(random)
 	secret = base64.RawURLEncoding.EncodeToString(random)
 	next := s.access
@@ -278,13 +277,15 @@ func Pair(ctx context.Context, conn net.Conn, code string, self Peer) (Paired, e
 		return Paired{}, ErrWrongCode
 	}
 	// The proof joins the ID to the secret, which is only unambiguous for an ID of the right length.
-	if !ValidDeviceID(reply.InstallationID) {
+	// The secret is saved in one file with those of other Macs, so its size matters too.
+	_, err = base64.RawURLEncoding.DecodeString(reply.Secret)
+	if !ValidDeviceID(reply.InstallationID) || err != nil || len(reply.Secret) != base64.RawURLEncoding.EncodedLen(secretBytes) {
 		return Paired{}, ErrUnreachable
 	}
 	return Paired{
-		Server: Peer{reply.InstallationID, reply.Hostname, reply.DeviceKind},
-		Secret: reply.Secret,
-		Key:    keyFingerprint(state.PeerCertificates[0].RawSubjectPublicKeyInfo),
+		InstallationID: reply.InstallationID,
+		Secret:         reply.Secret,
+		Key:            keyFingerprint(state.PeerCertificates[0].RawSubjectPublicKeyInfo),
 	}, nil
 }
 

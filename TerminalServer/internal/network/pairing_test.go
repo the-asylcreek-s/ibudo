@@ -2,6 +2,7 @@ package network
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -93,8 +94,8 @@ func TestPairOnceThenAgain(t *testing.T) {
 	first := expectPair(t, server, typed, testBook, nil)
 	await(t, "a used code", changes)
 	got := server.Status()
-	if first.Server != testServerPeer || first.Key != got.Key || got.Pairing != nil {
-		t.Fatal(first.Server, first.Key == got.Key, got.Pairing)
+	if first.InstallationID != testServerPeer.ID || first.Key != got.Key || got.Pairing != nil {
+		t.Fatal(first.InstallationID, first.Key == got.Key, got.Pairing)
 	}
 	expectPair(t, server, code, testBook, ErrCodeExpired)
 
@@ -311,7 +312,7 @@ func TestServerThatDoesNotKnowTheCode(t *testing.T) {
 	t.Parallel()
 	for name, answer := range map[string]func(pairRequest) pairReply{
 		"makes up a proof": func(pairRequest) pairReply {
-			return pairReply{testServerPeer.ID, "mini", "desktop", "made up", make([]byte, 32)}
+			return pairReply{testServerPeer.ID, "made up", make([]byte, 32)}
 		},
 		"returns the client's proof": func(request pairRequest) pairReply {
 			return pairReply{InstallationID: request.ID, Proof: request.Proof}
@@ -326,6 +327,26 @@ func TestServerThatDoesNotKnowTheCode(t *testing.T) {
 		paired, err := pairAt(t, fake.Listener.Addr().String(), "K7QF-3MXD-9HTR", testBook)
 		if !errors.Is(err, ErrWrongCode) || paired != (Paired{}) {
 			t.Error(name, err)
+		}
+	}
+}
+
+// A secret that is too long could make the file with every Mac's secret unreadable.
+func TestPairRefusesASecretOfAnotherForm(t *testing.T) {
+	t.Parallel()
+	const code = "K7QF3MXD9HTR"
+	for secret, want := range map[string]error{
+		strings.Repeat("A", 43):    nil,
+		strings.Repeat("<", 43):    ErrUnreachable,
+		strings.Repeat("A", 50000): ErrUnreachable,
+	} {
+		fake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			exported, _ := r.TLS.ExportKeyingMaterial(exporterLabel, nil, sha256.Size)
+			json.NewEncoder(w).Encode(pairReply{testServerPeer.ID, secret, proof(code, "server", exported, testServerPeer.ID, secret)})
+		}))
+		t.Cleanup(fake.Close)
+		if _, err := pairAt(t, fake.Listener.Addr().String(), code, testBook); !errors.Is(err, want) {
+			t.Errorf("a secret of %d bytes gave %v, want %v", len(secret), err, want)
 		}
 	}
 }
