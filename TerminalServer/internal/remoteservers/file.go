@@ -23,23 +23,28 @@ type remoteServersFile struct {
 	Servers []SavedServer `json:"servers"`
 }
 
-func Load(path, localInstallation string) ([]SavedServer, error) {
+// readFile reads a saved file, which must be a regular file of a sensible size.
+func readFile(path string) ([]byte, error) {
 	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > remoteServersFileLimit {
-		return nil, errors.New("invalid remote servers file")
+		return nil, errors.New("not a regular file of a sensible size")
 	}
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, remoteServersFileLimit+1))
+	return io.ReadAll(io.LimitReader(file, remoteServersFileLimit+1))
+}
+
+func Load(path, localInstallation string) ([]SavedServer, error) {
+	data, err := readFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -74,13 +79,17 @@ func validSavedNetwork(network *SavedNetwork) bool {
 		return false
 	}
 	for _, saved := range network.Addresses {
-		_, err := netip.ParseAddr(saved.Address)
-		if len(saved.Address) > 253 || err != nil && !hostName.MatchString(saved.Address) ||
-			saved.Kind != "lan" && saved.Kind != "vpn" {
+		if !validHost(saved.Address) || saved.Kind != "lan" && saved.Kind != "vpn" {
 			return false
 		}
 	}
 	return true
+}
+
+// validHost reports whether host is an IP address or a host name.
+func validHost(host string) bool {
+	_, err := netip.ParseAddr(host)
+	return len(host) <= 253 && (err == nil || hostName.MatchString(host))
 }
 
 func Save(path string, rows []SavedServer) error {
@@ -88,6 +97,11 @@ func Save(path string, rows []SavedServer) error {
 	if err != nil {
 		return err
 	}
+	return writeFile(path, data)
+}
+
+// writeFile replaces path in one step. os.CreateTemp makes the file 0600.
+func writeFile(path string, data []byte) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".remote-servers-*")
 	if err != nil {
 		return err

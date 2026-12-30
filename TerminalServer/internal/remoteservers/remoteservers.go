@@ -1,6 +1,7 @@
 package remoteservers
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"math/rand/v2"
@@ -36,15 +37,10 @@ type SavedServer struct {
 }
 
 type SavedNetwork struct {
-	Key        string         `json:"key"` // SHA-256 of the server's public key, base64url
-	Port       uint16         `json:"port"`
-	Addresses  []SavedAddress `json:"addresses"`
-	LastWorked string         `json:"lastWorked,omitempty"`
-}
-
-type SavedAddress struct {
-	Address string `json:"address"`
-	Kind    string `json:"kind"` // "lan" or "vpn"
+	Key        string                   `json:"key"` // SHA-256 of the server's public key, base64url
+	Port       uint16                   `json:"port"`
+	Addresses  []hostapi.NetworkAddress `json:"addresses"`
+	LastWorked string                   `json:"lastWorked,omitempty"`
 }
 
 type remoteServerEndpoint struct {
@@ -85,9 +81,11 @@ type Probe struct {
 type Link struct {
 	Info       Probe
 	SocketPath string
+	Route      string // "lan" or "vpn"; empty over SSH
 	// RemoteSocket is the other Mac's socket path, reused to skip discovery on reconnect.
 	RemoteSocket string
 	Exited       <-chan struct{}
+	Suspect      <-chan struct{} // a reason to check the link at once
 	probe        func(context.Context) (Probe, string)
 	Close        func()
 }
@@ -115,6 +113,7 @@ type remoteServerAdd struct {
 
 type Registry struct {
 	path         string
+	keysPath     string
 	installation string
 	loadProfile  func(context.Context, string) (sshprofile.Profile, string)
 	connect      remoteServerConnect
@@ -126,6 +125,7 @@ type Registry struct {
 	mu           sync.Mutex
 	workers      sync.WaitGroup
 	entries      []*remoteServerEntry
+	secrets      map[string]string // of network servers, by installation ID
 	adding       map[string]*remoteServerAdd
 	unavailable  bool
 }
@@ -137,11 +137,12 @@ func New(dir, installation string, invalidate func() uint64, record func(activit
 func newRegistry(dir, installation string, invalidate func() uint64, record func(activity.Event), loadProfile func(context.Context, string) (sshprofile.Profile, string), connect remoteServerConnect, networkUp func() bool) *Registry {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Registry{
-		path: filepath.Join(dir, "remote-servers.json"), installation: installation, invalidate: invalidate, record: record,
+		path: filepath.Join(dir, "remote-servers.json"), keysPath: filepath.Join(dir, keysName), installation: installation, invalidate: invalidate, record: record,
 		loadProfile: loadProfile, connect: connect, networkUp: networkUp, ctx: ctx, cancel: cancel, adding: make(map[string]*remoteServerAdd),
 	}
 	saved, err := Load(r.path, installation)
 	r.unavailable = err != nil
+	r.secrets = loadKeys(r.keysPath)
 	r.mu.Lock()
 	for _, entry := range saved {
 		if entry.Disabled {
@@ -408,6 +409,11 @@ func (r *Registry) Remove(id string) string {
 			r.mu.Unlock()
 			return "registry_unavailable"
 		}
+		if _, ok := r.secrets[entry.row.InstallationID]; ok {
+			delete(r.secrets, entry.row.InstallationID)
+			// A secret left behind does no harm, so this does not fail the removal.
+			_ = saveKeys(r.keysPath, r.secrets)
+		}
 		r.entries = append(r.entries[:i], r.entries[i+1:]...)
 		stop, done := entry.stop, entry.done
 		entry.stop = nil
@@ -510,6 +516,12 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 	backoff := time.Second
 	var failing time.Duration
 	var remoteSocket string
+	// The saved row can change while this runs, so it is read again when it matters.
+	saved := func() SavedServer {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return entry.row.SavedServer
+	}
 	for {
 		if ctx.Err() != nil {
 			if link != nil {
@@ -521,22 +533,17 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 		if link == nil {
 			started := time.Now()
 			attempt, cancel := context.WithTimeout(ctx, remoteAddTimeout)
-			profile, profileCode := r.loadProfile(attempt, row.ProfileID)
-			row.setProfile(profile)
-			code = profileCode
-			if code == "" {
-				var failure Failure
-				link, failure = r.connect(attempt, profile, remoteSocket)
-				code = failure.Code
-				if link != nil && link.Info.InstallationID != row.InstallationID {
-					link.Close()
-					link, code, remoteSocket = nil, "identity_mismatch", ""
-				}
+			row.SavedServer = saved()
+			link, code = r.open(attempt, &row, remoteSocket)
+			if link != nil && link.Info.InstallationID != row.InstallationID {
+				link.Close()
+				link, code, remoteSocket = nil, "identity_mismatch", ""
 			}
 			cancel()
 			if link == nil {
 				// Time spent offline says nothing about the other Mac, so it does not count.
-				if r.networkUp() {
+				// Neither does having been removed from it.
+				if code != "not_paired" && r.networkUp() {
 					failing += min(time.Since(started), remoteAddTimeout)
 				}
 			} else {
@@ -572,13 +579,19 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 		if code != "" {
 			delay := min(backoff+rand.N(backoff/10), 30*time.Second)
 			timer := time.NewTimer(delay)
+			expired, kicked := timer.C, kick
+			// A Mac that no longer accepts this one, and has no other way in, waits for the
+			// user: Retry, turning it off and on, or adding it again.
+			if code == "not_paired" && saved().ProfileID == "" {
+				expired, kicked = nil, nil
+			}
 			select {
 			case <-ctx.Done():
 			case <-retry:
 				backoff, failing = time.Second, 0
-			case <-kick:
+			case <-kicked:
 				backoff = time.Second
-			case <-timer.C:
+			case <-expired:
 				backoff = min(2*backoff, 30*time.Second)
 				if r.networkUp() {
 					failing += delay
@@ -600,6 +613,37 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 	}
 }
 
+// open connects over the network, or failing that over SSH, and names the reason if neither works.
+func (r *Registry) open(ctx context.Context, row *Row, remoteSocket string) (*Link, string) {
+	var profile sshprofile.Profile
+	var missing string
+	if row.ProfileID != "" {
+		profile, missing = r.loadProfile(ctx, row.ProfileID)
+		row.setProfile(profile)
+	}
+	if row.Network != nil {
+		link, failure := connectDirect(ctx, r.installation, r.secret(row.InstallationID), *row.Network)
+		// The advice that goes with public_address only helps while adding.
+		if failure.Code == "public_address" {
+			failure.Code = "network_unreachable"
+		}
+		if link != nil || row.ProfileID == "" {
+			return link, failure.Code
+		}
+	}
+	if missing != "" {
+		return nil, missing
+	}
+	link, failure := r.connect(ctx, profile, remoteSocket)
+	return link, failure.Code
+}
+
+func (r *Registry) secret(installation string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.secrets[installation]
+}
+
 func monitorRemoteServer(ctx context.Context, retry, kick <-chan struct{}, link *Link) string {
 	ticker := time.NewTicker(remoteProbePeriod)
 	defer ticker.Stop()
@@ -619,6 +663,11 @@ func monitorRemoteServer(ctx context.Context, retry, kick <-chan struct{}, link 
 		go func() { result <- checkRemoteServer(probeCtx, link) }()
 	}
 	for {
+		// A check in flight answers for the link, so a new reason to check waits for it.
+		suspect := link.Suspect
+		if tick == nil {
+			suspect = nil
+		}
 		select {
 		case <-ctx.Done():
 			return ""
@@ -627,6 +676,8 @@ func monitorRemoteServer(ctx context.Context, retry, kick <-chan struct{}, link 
 		case <-link.Exited:
 			return "connection_lost"
 		case <-tick:
+			startProbe()
+		case <-suspect:
 			startProbe()
 		case <-kick:
 			// A probe already in flight answers for the link.
@@ -662,7 +713,7 @@ func (row *Row) setConnected(link *Link) {
 	row.Version = link.Info.Version
 	row.Status, row.Reason = "connected", nil
 	row.Endpoint = &remoteServerEndpoint{link.SocketPath, link.Info.Epoch}
-	row.Route = "ssh"
+	row.Route = cmp.Or(link.Route, "ssh")
 }
 
 func (row *Row) setProfile(profile sshprofile.Profile) {

@@ -407,7 +407,8 @@ func TestProbeLinkTakesArrivingDataAsAlive(t *testing.T) {
 			})
 			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 			defer cancel()
-			info, code := probeLink(ctx, listener.Addr().String(), stderr, &received, pinned)
+			explain := func() string { return remoteSSHFailure(stderr.text(), "") }
+			info, code := probeLink(ctx, dialUnix(listener.Addr().String()), explain, &received, pinned)
 			if code != fixture.code || code == "" && info != pinned {
 				t.Fatalf("probe = %+v %q, want %q", info, code, fixture.code)
 			}

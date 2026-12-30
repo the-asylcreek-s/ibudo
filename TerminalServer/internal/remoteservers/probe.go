@@ -117,22 +117,23 @@ func probeRemoteServer(ctx context.Context, dial dialFunc) (Probe, string) {
 }
 
 func remoteServerExchange(ctx context.Context, dial dialFunc, request string, reply any) string {
-	conn, err := dial(ctx)
-	if err != nil {
-		return remoteProbeUnavailable
-	}
-	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	}
 	// A timeout can be a busy link that is still alive. A connection that ended is not.
 	unanswered := func(err error) string {
 		if ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded) {
 			return remoteProbeTimedOut
 		}
 		return remoteProbeUnavailable
+	}
+	conn, err := dial(ctx)
+	if err != nil {
+		// Over the network the dial is the slow part, and can time out on a busy link too.
+		return unanswered(err)
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
 	}
 	if _, err := io.WriteString(conn, request); err != nil {
 		return unanswered(err)

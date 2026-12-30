@@ -220,21 +220,24 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile
 		},
 		// The health check dials ssh itself: it must show that a new channel still opens.
 		probe: func(ctx context.Context) (Probe, string) {
-			return probeLink(ctx, sshSocket, &process.stderr, &f.typing.received, info)
+			process.stderr.reset()
+			return probeLink(ctx, dialUnix(sshSocket), func() string {
+				return remoteSSHFailure(process.stderr.text(), "")
+			}, &f.typing.received, info)
 		},
 	}, Failure{}
 }
 
 // probeLink checks a connection. Its answer can wait behind a large transfer
 // past the deadline, so data still arriving there also shows that it is alive.
-func probeLink(ctx context.Context, socket string, stderr *remoteSSHOutput, received *atomic.Uint64, pinned Probe) (Probe, string) {
+// explain names the reason for a failed check, if it is known.
+func probeLink(ctx context.Context, dial dialFunc, explain func() string, received *atomic.Uint64, pinned Probe) (Probe, string) {
 	before := received.Load()
-	stderr.reset()
-	info, code := probeRemoteServer(ctx, dialUnix(socket))
+	info, code := probeRemoteServer(ctx, dial)
 	switch code {
 	case "", remoteViewerVersionLower, remoteServerVersionLower:
 	case remoteProbeUnavailable, remoteProbeTimedOut:
-		explained := remoteSSHFailure(stderr.text(), "")
+		explained := explain()
 		if explained == "" && code == remoteProbeTimedOut && received.Load() != before {
 			return pinned, ""
 		}

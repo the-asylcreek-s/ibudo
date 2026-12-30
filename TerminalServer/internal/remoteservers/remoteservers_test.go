@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
 )
 
@@ -58,7 +59,9 @@ func TestRemoteServersFileRoundTrip(t *testing.T) {
 func testSavedNetwork() *SavedNetwork {
 	return &SavedNetwork{
 		Key: base64.RawURLEncoding.EncodeToString(make([]byte, 32)), Port: 2704,
-		Addresses: []SavedAddress{{"10.0.10.10", "lan"}, {"fd00::1", "vpn"}, {"mini.local", "lan"}}, LastWorked: "10.0.10.10",
+		Addresses: []hostapi.NetworkAddress{
+			{Address: "10.0.10.10", Kind: "lan"}, {Address: "fd00::1", Kind: "vpn"}, {Address: "mini.local", Kind: "lan"},
+		}, LastWorked: "10.0.10.10",
 	}
 }
 
