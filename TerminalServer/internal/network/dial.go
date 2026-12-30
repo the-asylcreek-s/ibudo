@@ -111,7 +111,7 @@ func Dial(ctx context.Context, address, key, id, secret string) (*Conn, error) {
 	case response.StatusCode == http.StatusServiceUnavailable:
 		return nil, ErrRefused
 	}
-	return nil, ErrNotIbudo
+	return nil, ErrUnreachable
 }
 
 // unanswered is why an open connection gave no answer.

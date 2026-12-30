@@ -90,8 +90,8 @@ struct RemoteServerExplanation: Error {
         ("The Macs use different protocol versions. Update ibùdó on the older Mac.", afterUpdate)
       case "identity_mismatch":
         (
-          "A different ibùdó installation answered.",
-          "If you intended to connect to it, remove the server and link it again."
+          "Something other than the linked ibùdó answered.",
+          "If ibùdó was set up anew on the other Mac, remove the server and link it again."
         )
       case "duplicate_server":
         (

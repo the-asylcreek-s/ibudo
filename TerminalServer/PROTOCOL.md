@@ -2055,7 +2055,7 @@ reason codes can appear in a saved row where applicable.
 | `network_refused` | Nothing accepts connections at the network address (`ECONNREFUSED`), or the server answered 503 `network_off`. |
 | `network_silent` | TCP connected, then no TLS or HTTP answer came in time. |
 | `name_not_found` | The host name did not resolve, which for a `.local` name is a timeout. |
-| `not_ibudo` | Another program answered: its bytes are not TLS, or its HTTP answer is not an ibùdó server's. |
+| `not_ibudo` | Another program answered: its bytes are not TLS or, when adding by code, its HTTP answer is not an ibùdó server's. A saved server sees `identity_mismatch` when that program speaks TLS. |
 | `public_address` | Adding only: the address is not private. A saved row whose name now resolves to a public address reports `network_unreachable`. |
 | `wrong_code` | The code is wrong or malformed. |
 | `code_expired` | The code has expired, was already used, or had too many wrong tries. |

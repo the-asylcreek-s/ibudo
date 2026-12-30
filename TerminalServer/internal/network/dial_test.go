@@ -182,7 +182,7 @@ func TestDialRefusesANameThatResolvesToAPublicAddress(t *testing.T) {
 	}
 	_, port, _ := net.SplitHostPort(listener.Addr().String())
 	listener.Close()
-	// With a private address among them, that one's refusal counts.
+	// With a private address among them, that one's refusal counts, as it is tried first.
 	conn, err = dialTCP(ctx, resolverFor("203.0.113.7", "127.0.0.1"), "mac.example.:"+port)
 	if conn != nil || !errors.Is(err, ErrRefused) {
 		t.Fatal(conn, err)
@@ -238,30 +238,30 @@ func TestDialAndPairSayWhyNothingAnswered(t *testing.T) {
 		<-r.Context().Done()
 	})))
 	plain, _ := web(httptest.NewServer(http.NotFoundHandler()))
-	otherSite, otherSiteKey := web(httptest.NewTLSServer(http.NotFoundHandler()))
+	otherSite, _ := web(httptest.NewTLSServer(http.NotFoundHandler()))
 	off, offKey := web(httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		refuse(w, http.StatusServiceUnavailable, ErrOff.Error())
 	})))
 	for _, test := range []struct {
 		name, address, key string
-		want               error
+		dial, pair         error
 	}{
-		{"nothing listens", closed.Addr().String(), "", ErrRefused},
-		{"no TLS", mute, "", ErrSilent},
-		{"no HTTP answer", noAnswer, noAnswerKey, ErrSilent},
-		{"another protocol", otherProtocol, "", ErrNotIbudo},
-		{"plain HTTP", plain, "", ErrNotIbudo},
-		{"another website", otherSite, otherSiteKey, ErrNotIbudo},
-		{"turning off", off, offKey, ErrRefused},
-		{"hangs up", hangsUp, "", ErrUnreachable},
+		{"nothing listens", closed.Addr().String(), "", ErrRefused, ErrRefused},
+		{"no TLS", mute, "", ErrSilent, ErrSilent},
+		{"no HTTP answer", noAnswer, noAnswerKey, ErrSilent, ErrSilent},
+		{"another protocol", otherProtocol, "", ErrNotIbudo, ErrNotIbudo},
+		{"plain HTTP", plain, "", ErrNotIbudo, ErrNotIbudo},
+		{"another website", otherSite, "", ErrWrongKey, ErrNotIbudo},
+		{"turning off", off, offKey, ErrRefused, ErrRefused},
+		{"hangs up", hangsUp, "", ErrUnreachable, ErrUnreachable},
 	} {
 		limit := 10 * time.Second
-		if test.want == ErrSilent {
+		if test.dial == ErrSilent {
 			limit = 500 * time.Millisecond
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), limit)
-		if _, err := Dial(ctx, test.address, test.key, testDevice, testSecret); !errors.Is(err, test.want) {
-			t.Errorf("%s: Dial gave %v, want %v", test.name, err, test.want)
+		if _, err := Dial(ctx, test.address, test.key, testDevice, testSecret); !errors.Is(err, test.dial) {
+			t.Errorf("%s: Dial gave %v, want %v", test.name, err, test.dial)
 		}
 		cancel()
 		ctx, cancel = context.WithTimeout(t.Context(), limit)
@@ -269,8 +269,8 @@ func TestDialAndPairSayWhyNothingAnswered(t *testing.T) {
 		if err == nil {
 			_, err = Pair(ctx, conn, "K7QF-3MXD-9HTR", testBook)
 		}
-		if !errors.Is(err, test.want) {
-			t.Errorf("%s: pairing gave %v, want %v", test.name, err, test.want)
+		if !errors.Is(err, test.pair) {
+			t.Errorf("%s: pairing gave %v, want %v", test.name, err, test.pair)
 		}
 		cancel()
 	}
