@@ -509,6 +509,10 @@ func (r *Registry) publish(ctx context.Context, entry *remoteServerEntry, row Ro
 			_ = r.saveColor(entry, r.nextColor())
 		}
 		row.SavedServer = entry.row.SavedServer
+		// So may the profile, which the supervisor loads only for its next attempt.
+		if row.ProfileLabel == "" {
+			row.ProfileLabel, row.Target = entry.row.ProfileLabel, entry.row.Target
+		}
 		entry.row = row
 		r.invalidate()
 	}

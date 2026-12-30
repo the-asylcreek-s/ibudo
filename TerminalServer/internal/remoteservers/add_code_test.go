@@ -241,6 +241,18 @@ func TestRemoteServersAddAProfileForANetworkMac(t *testing.T) {
 	}
 }
 
+func TestRemoteServersAProfileAddedWhileConnectingKeepsItsLabel(t *testing.T) {
+	t.Parallel()
+	registry := directRegistry(t, t.TempDir(), nil)
+	entry := &remoteServerEntry{row: Row{SavedServer: SavedServer{ProfileID: testRemoteProfileID, Color: "#2288AA"}}}
+	entry.row.setProfile(sshprofile.Profile{DisplayName: "Mini", Address: "mini.test"})
+	// The supervisor began before the profile was added.
+	registry.publish(t.Context(), entry, Row{Status: "connected"})
+	if entry.row.Status != "connected" || entry.row.ProfileLabel != "Mini" || entry.row.Target != "mini.test" {
+		t.Fatalf("row: %+v", entry.row)
+	}
+}
+
 func TestRemoteServersAProfileGivesARemovedMacAWayIn(t *testing.T) {
 	t.Parallel()
 	mac := newTestMac(t)
