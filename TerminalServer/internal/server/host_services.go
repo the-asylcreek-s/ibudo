@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"ibudo-remote/portscan"
@@ -67,7 +66,6 @@ type hostServices struct {
 	waitTimeout               time.Duration // changes.wait limit; zero means changesWaitTimeout. Tests set it.
 	homeForTesting            string        // replaces the user's home directory when set. Tests set it.
 	localHostNameForTesting   string        // replaces macOS's local host name when set. Tests set it.
-	localName                 atomic.Pointer[string]
 }
 
 func (h *hostServices) userHomeDir() (string, error) {

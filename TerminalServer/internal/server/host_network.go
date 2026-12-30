@@ -116,13 +116,10 @@ func (h *hostServices) executeNetwork(ctx context.Context, method string, payloa
 }
 
 // localHostName is the name other Macs find this one by. The Unix host name can differ from it
-// and may not resolve there. The first one read is kept, as server.info is asked for often.
+// and may not resolve there.
 func (h *hostServices) localHostName(ctx context.Context) (string, error) {
 	if h.localHostNameForTesting != "" {
 		return h.localHostNameForTesting, nil
-	}
-	if name := h.localName.Load(); name != nil {
-		return *name, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -130,9 +127,6 @@ func (h *hostServices) localHostName(ctx context.Context) (string, error) {
 	name := strings.TrimSpace(string(output))
 	if err == nil && name == "" {
 		err = errors.New("no local host name")
-	}
-	if err == nil {
-		h.localName.Store(&name)
 	}
 	return name, err
 }
