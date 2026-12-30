@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
 	"sync/atomic"
 	"time"
 
+	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/network"
 )
 
@@ -100,7 +102,7 @@ func dialDirect(ctx context.Context, id, secret, key string, port uint16, host s
 		return conn, nil
 	}}
 	return &Link{
-		Info: info, Route: network.AddressKind(reached.AddrPort().Addr()), Suspect: suspect, rt: rt, Close: end,
+		Info: info, Route: reachedKind(info.Network, reached.AddrPort().Addr()), Suspect: suspect, rt: rt, Close: end,
 		host: host, reached: reached.AddrPort().Addr().Unmap().String(),
 		probe: func(ctx context.Context) (Probe, string) {
 			return probeLink(ctx, check, func() string {
@@ -111,6 +113,19 @@ func dialDirect(ctx context.Context, id, secret, key string, port uint16, host s
 			}, &rt.typing.received, info)
 		},
 	}, Failure{}
+}
+
+// reachedKind is what the other Mac says of the address it answered at: only it can tell that a
+// private address belongs to a VPN.
+func reachedKind(reported *hostapi.NetworkInfo, ip netip.Addr) string {
+	if reported != nil {
+		for _, a := range learnable(reported.Addresses) {
+			if a.Address == ip.Unmap().String() {
+				return a.Kind
+			}
+		}
+	}
+	return network.AddressKind(ip)
 }
 
 // serve puts a network link behind a socket of its own. An SSH link has one already.

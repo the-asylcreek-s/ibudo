@@ -2034,7 +2034,8 @@ otherwise, also when it was never tried. It is left out while the row is off.
 A route is not tested only to list it.
 `profileID` is absent from a server that is saved without an SSH profile.
 A connected row has `route`, the way it is reached: `lan`, `vpn`, or `ssh`.
-`vpn` is an address in `100.64.0.0/10`; any other network address is `lan`.
+A network address is of the kind the other Mac reports for it. One it does not
+report is `vpn` in `100.64.0.0/10` and `lan` otherwise.
 Optional fields are `color` (`#RRGGBB`, owner GUI only), `disabled` (`true`
 when turned off; omitted when enabled), `profileLabel` and
 `target` from the most recently loaded SSH profile, and `hostname`,
@@ -2126,7 +2127,8 @@ malformed or unreadable file leaves this registry unavailable.
 and `port` are saved whenever a check, over any route, shows the saved `key`
 and something new. Only private IP addresses and names ending in `.local` are
 kept, and an address that is no longer reported is dropped. A list with none to
-keep, or another `key`, changes nothing. `typed` is never replaced by a report.
+keep leaves the saved ones, and another `key` changes nothing. `typed` is never
+replaced by a report.
 
 The secrets are in `remote-server-keys.json` beside it, mode 0600:
 

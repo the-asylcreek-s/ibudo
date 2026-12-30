@@ -154,13 +154,16 @@ func TestRemoteServersSaveTheReportedAddresses(t *testing.T) {
 	saved, secret := mac.pair(t)
 	port := saved.Network.Port
 	saved.Network.Typed = "127.0.0.1"
-	mac.report(t, saved.Network.Key, port, address("127.0.0.1", "lan"), address("::1", "vpn"))
+	mac.report(t, saved.Network.Key, port, address("127.0.0.1", "vpn"), address("::1", "vpn"))
 	dir := savedDirect(t, saved, secret)
 	registry := directRegistry(t, dir, nil)
-	waitForRow(t, registry, "connected", "")
+	// Only the other Mac can tell that this address belongs to a VPN.
+	if row := waitForRow(t, registry, "connected", ""); row.Route != "vpn" {
+		t.Fatalf("row: %+v", row)
+	}
 	savedNetwork := func() SavedNetwork { return *savedIn(t, dir)[0].Network }
 	eventually(t, func() bool {
-		return slices.Equal(savedNetwork().Addresses, []hostapi.NetworkAddress{address("127.0.0.1", "lan"), address("::1", "vpn")})
+		return slices.Equal(savedNetwork().Addresses, []hostapi.NetworkAddress{address("127.0.0.1", "vpn"), address("::1", "vpn")})
 	})
 
 	// A later check finds an address that is gone, and another port.
@@ -172,7 +175,7 @@ func TestRemoteServersSaveTheReportedAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mac.report(t, saved.Network.Key, uint16(moved), address("127.0.0.1", "lan"))
+	mac.report(t, saved.Network.Key, uint16(moved), address("127.0.0.1", "vpn"))
 	kickUntil(t, registry, func() bool {
 		now := savedNetwork()
 		return now.Port == uint16(moved) && len(now.Addresses) == 1 && now.Typed == "127.0.0.1"
