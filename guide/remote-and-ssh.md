@@ -11,14 +11,40 @@ ibùdó supports two distinct remote workflows:
 
 ## Remote Mac workspaces
 
-Connect over SSH to another Mac running ibùdó's server so its workspaces, persistent terminal sessions, file trees, Git repos, and notifications appear natively in your window alongside your local workspaces.
+Connect to another Mac running ibùdó's server, over your own network or over SSH, so its workspaces, persistent terminal sessions, file trees, Git repos, and notifications appear natively in your window alongside your local workspaces.
 
 ### Setup
 
-1. **On the remote Mac:** install ibùdó (same release/protocol version as your laptop).
-   - Enable **Settings (`⌘,`) → Servers → Start ibùdó server at login** so your laptop can connect after login even when the ibùdó window is closed (approve ibùdó in macOS **System Settings → General → Login Items & Extensions** if prompted).
-2. **On this Mac:** make sure **SSH key login** works to the remote Mac (verify the host key once with `ssh` if needed), and create a saved **SSH profile** for it.
-3. Open **Settings (`⌘,`) → Servers → Add Server…**, pick that SSH profile, and optionally set a display name.
+**On the remote Mac**, install ibùdó (same release/protocol version as your laptop) and enable **Settings (`⌘,`) → Servers → Start ibùdó server at login**, so your laptop can connect after login even when the ibùdó window is closed (approve ibùdó in macOS **System Settings → General → Login Items & Extensions** if prompted).
+
+Then add it in one of two ways.
+
+**With a code**, when both Macs are on the same network or VPN:
+
+1. On the remote Mac, turn on **Settings → Servers → Allow connections over the network** and choose **Pair a Device…**. It shows an address and a code. The code works once, for 5 minutes.
+2. On this Mac, open **Settings → Servers → Add Server…**, choose **Code**, and enter both. **Copy Link** on the remote Mac copies them together: paste the link into either field.
+
+If the remote Mac has several addresses, such as one at home and one on a VPN, the menu next to the address offers the others.
+
+**With an SSH profile**, when you can already log in to it over SSH:
+
+1. Make sure **SSH key login** works to the remote Mac (verify the host key once with `ssh` if needed), and create a saved **SSH profile** for it.
+2. Open **Settings → Servers → Add Server…**, choose **SSH profile**, and pick it.
+
+### Local network, VPN and SSH
+
+Each server in **Settings → Servers** shows the route in use, and the arrow beside it lists every route.
+
+| Route | What it is |
+| --- | --- |
+| **Local network** | Straight to the remote Mac on your home or office network. The fastest. |
+| **VPN** | Straight to it over a VPN that both Macs are on, such as Tailscale, NetBird or WireGuard. |
+| **SSH** | Through your SSH profile. |
+
+- **ibùdó picks the route.** It uses the best one that works, in the order above, and moves to a better one when it finds it. New terminals use the new route. Open ones stay on theirs until it drops, and then reconnect by themselves.
+- **Have both.** A Mac you added over SSH gets the network routes by itself once it allows connections over the network. For one you added with a code, choose **Add SSH Route…** under it.
+- **Private networks only.** ibùdó never connects to a public address or accepts a connection from one. It listens on port 2704, and only while **Allow connections over the network** is on.
+- **A paired device can use that Mac's terminals as you**, just as with an SSH login. To take that away, choose **Remove…** next to it under **Paired devices** on the remote Mac. It is cut off at once and needs a new code to come back.
 
 ### Working with remote servers
 
