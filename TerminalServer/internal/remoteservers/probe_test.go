@@ -105,12 +105,20 @@ func TestRemoteServerProbe(t *testing.T) {
 
 func serveFakeRemoteProbe(t *testing.T, socket string, reply func() remoteProbeFrames) {
 	t.Helper()
-	listener, err := net.Listen("unix", socket)
+	// ssh creates its socket with the right mode, so this one is only seen once it has it.
+	hidden := socket + "~"
+	listener, err := net.Listen("unix", hidden)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = listener.Close() })
-	if err := os.Chmod(socket, 0600); err != nil {
+	t.Cleanup(func() {
+		_ = listener.Close()
+		_ = os.Remove(socket)
+	})
+	if err := os.Chmod(hidden, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(hidden, socket); err != nil {
 		t.Fatal(err)
 	}
 	go func() {

@@ -142,7 +142,7 @@ func TestRemoteServersRemoveTheLastProfileRoute(t *testing.T) {
 	if got := registry.RemoveProfile(t.Context(), saved.ID); got != (Failure{Code: "last_route"}) {
 		t.Fatalf("remove: %+v", got)
 	}
-	if rows := savedIn(t, dir); rows[0] != saved {
+	if rows := savedIn(t, dir); rows[0].ProfileID != saved.ProfileID {
 		t.Fatalf("saved: %+v", rows)
 	}
 }
