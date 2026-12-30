@@ -834,6 +834,7 @@ targets:
           - KeybindingsSendKeyEditingTests.swift
           - SettingsPageRowsTests.swift
           - SettingsViewTestCase.swift
+          - NetworkAccessTests.swift
           - ConfigurationReloadPassTests.swift
           - SettingsSidebarSelectionTests.swift
           - ThemePickerModelTests.swift
@@ -1274,6 +1275,7 @@ targets:
       - IbudoTests/KeybindingsSendKeyEditingTests.swift
       - IbudoTests/SettingsPageRowsTests.swift
       - IbudoTests/SettingsViewTestCase.swift
+      - IbudoTests/NetworkAccessTests.swift
       - IbudoTests/ConfigurationReloadPassTests.swift
       - IbudoTests/SettingsSidebarSelectionTests.swift
       - IbudoTests/ThemePickerModelTests.swift

@@ -34,8 +34,10 @@ struct ServersSettingsView: View {
       if let loginStartup {
         loginControl(loginStartup)
       }
+      NetworkAccessRows(runtime: runtime.networkAccess)
     } header: {
       SettingsSectionHeader("This Mac")
+        .task(id: runtime.identity) { await runtime.networkAccess.observe() }
     }
     .onAppear {
       if loginStartup == nil {
@@ -48,6 +50,8 @@ struct ServersSettingsView: View {
     { _ in
       loginStartup?.refresh()
     }
+
+    PairedDevicesSection(runtime: runtime.networkAccess)
 
     Section {
       let servers = runtime.snapshot?.servers ?? []
@@ -312,7 +316,7 @@ private struct RemoteServerSettingsRow: View {
   }
 }
 
-@MainActor private func serverDeviceTile(
+@MainActor func serverDeviceTile(
   reportedKind: String?, color: Color? = nil, glyph: Color? = nil
 ) -> some View {
   Image(systemName: ServerDeviceKind(reported: reportedKind).symbolName)
@@ -322,7 +326,7 @@ private struct RemoteServerSettingsRow: View {
     .background(color ?? SettingsStyle.controlFill, in: RoundedRectangle(cornerRadius: 7))
 }
 
-@MainActor private func serverSummary(name: String, metadata: String, statusColor: Color? = nil) -> some View {
+@MainActor func serverSummary(name: String, metadata: String, statusColor: Color? = nil) -> some View {
   VStack(alignment: .leading, spacing: 3) {
     Text(name).font(IbudoTheme.swiftUIFont(size: 13, weight: .semibold)).lineLimit(1).help(name)
     HStack(spacing: 5) {
