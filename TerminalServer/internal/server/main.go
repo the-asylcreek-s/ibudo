@@ -986,7 +986,7 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 		}
 	}()
 	// One buffer for the viewer's whole lifetime, instead of one per large snapshot.
-	buffered := bufio.NewWriterSize(conn, 32<<10)
+	buffered := bufio.NewWriterSize(pacedWriter{conn, 5 * time.Second}, 32<<10)
 	var pending *event
 	for {
 		var e event
@@ -1022,7 +1022,6 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 		}
 		events := append([]event{e}, resynced...)
 		for _, e := range events {
-			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			if writeEvent(buffered, e) != nil || buffered.Flush() != nil {
 				return
 			}

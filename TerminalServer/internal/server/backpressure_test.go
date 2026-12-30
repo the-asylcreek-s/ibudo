@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -196,4 +197,39 @@ func measurementEmulator(t *testing.T, limit uint64) *vt.Emulator {
 	}
 	t.Cleanup(emu.Close)
 	return emu
+}
+
+func TestSlowViewerGetsALongHistoryButASilentOneIsCut(t *testing.T) {
+	t.Parallel()
+	const limit = 500 * time.Millisecond
+	conn, peer := net.Pipe()
+	defer conn.Close()
+	defer peer.Close()
+	history := bytes.Repeat([]byte("history "), 64<<10)
+	written := make(chan error, 1)
+	send := func() { written <- writeEvent(pacedWriter{conn, limit}, event{Type: "snapshot", Data: history}) }
+
+	go send()
+	began := time.Now()
+	for piece := make([]byte, 32<<10); ; {
+		time.Sleep(limit / 8)
+		n, err := peer.Read(piece)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.HasSuffix(piece[:n], []byte("\n")) {
+			break
+		}
+	}
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took < 2*limit {
+		t.Fatalf("the history arrived in %s, too fast to prove anything", took)
+	}
+
+	go send()
+	if err := <-written; !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a viewer that reads nothing: %v", err)
+	}
 }

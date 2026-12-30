@@ -37,6 +37,5 @@ func (s *server) serveHost(conn net.Conn, scan *bufio.Scanner, req *hostapi.Requ
 	if err != nil || len(data) > hostapi.EnvelopeLimit {
 		return
 	}
-	conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	conn.Write(append(data, '\n'))
+	pacedWriter{conn, 5 * time.Second}.Write(append(data, '\n'))
 }
