@@ -51,6 +51,7 @@ final class RemoteServersRuntime {
 
   let service: RemoteServersService
   private let profilesService: ServerSSHService
+  let networkAccess: NetworkAccessRuntime
   private let viewStateLogger = Logger(subsystem: "com.ibudo.app", category: "SessionViewState")
   private(set) var snapshot: RemoteServersSnapshot?
   private(set) var snapshotRevision = 0
@@ -155,7 +156,7 @@ final class RemoteServersRuntime {
     let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {
       return .unavailable(
-        ActionUnavailable(reason: "Missing remote server.", diagnosticCode: "missing_server"))
+        ActionUnavailable(reason: "Missing linked server.", diagnosticCode: "missing_server"))
     }
     if trimmed.caseInsensitiveCompare("local") == .orderedSame {
       return .unavailable(
@@ -166,7 +167,7 @@ final class RemoteServersRuntime {
     guard let rows = snapshot?.servers else {
       return .unavailable(
         ActionUnavailable(
-          reason: "Remote servers are unavailable.",
+          reason: "Linked servers are unavailable.",
           diagnosticCode: "remote_servers_unavailable"))
     }
     let byRowID = rows.filter { $0.id.uuidString.caseInsensitiveCompare(trimmed) == .orderedSame }
@@ -267,7 +268,7 @@ final class RemoteServersRuntime {
     else { return nil }
     let isMismatch = RemoteServerExplanation.isVersionMismatch(row.reason?.code ?? "")
     var problem: String?
-    if row.status == .connected || isMismatch,
+    if row.status == .connected || isMismatch || row.needsNewCode,
       case .unavailable(let reason) = entries[row.id]?.status
     {
       problem = reason
@@ -488,6 +489,7 @@ final class RemoteServersRuntime {
     self.loadLayout = loadLayout
     service = RemoteServersService(client: client)
     profilesService = ServerSSHService(client: client)
+    networkAccess = NetworkAccessRuntime(client: client, pasteboard: pasteboard)
   }
 
   func configureWorkspaceLoading(
@@ -544,7 +546,7 @@ final class RemoteServersRuntime {
     networkWatch = NetworkRecoveryWatch { [weak self] in self?.networkMayHaveChanged() }
   }
 
-  /// Wake or network return: the server checks its links, and workspaces that failed to load try again.
+  /// Wake or a network change: the server checks its links, and workspaces that failed to load try again.
   func networkMayHaveChanged() {
     guard !isQuitting, let identity else { return }
     Task { [service] in try? await service.kick(identity: identity) }
@@ -907,6 +909,12 @@ final class RemoteServersRuntime {
       }
       throw error
     }
+  }
+
+  func add(address: String, code: String, displayName: String?) async throws {
+    let listing = try await service.list()
+    _ = try await service.add(
+      address: address, code: code, displayName: displayName, identity: listing.cursor.identity)
   }
 
   func rename(_ displayName: String, id: UUID) async throws {

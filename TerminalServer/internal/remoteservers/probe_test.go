@@ -75,7 +75,7 @@ func TestRemoteServerProbe(t *testing.T) {
 			t.Cleanup(func() { _ = os.RemoveAll(dir) })
 			socket := filepath.Join(dir, "s")
 			serveFakeRemoteProbe(t, socket, func() remoteProbeFrames { return fixture.frames })
-			probe, code := probeRemoteServer(t.Context(), socket)
+			probe, code := probeRemoteServer(t.Context(), remoteProbeDeadline, dialUnix(socket))
 			if code != fixture.code {
 				t.Fatalf("probe code = %q, want %q", code, fixture.code)
 			}
@@ -105,12 +105,20 @@ func TestRemoteServerProbe(t *testing.T) {
 
 func serveFakeRemoteProbe(t *testing.T, socket string, reply func() remoteProbeFrames) {
 	t.Helper()
-	listener, err := net.Listen("unix", socket)
+	// ssh creates its socket with the right mode, so this one is only seen once it has it.
+	hidden := socket + "~"
+	listener, err := net.Listen("unix", hidden)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = listener.Close() })
-	if err := os.Chmod(socket, 0600); err != nil {
+	t.Cleanup(func() {
+		_ = listener.Close()
+		_ = os.Remove(socket)
+	})
+	if err := os.Chmod(hidden, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(hidden, socket); err != nil {
 		t.Fatal(err)
 	}
 	go func() {
@@ -175,7 +183,7 @@ func TestRemoteServerProbeProtocolRange(t *testing.T) {
 			t.Cleanup(func() { _ = os.RemoveAll(dir) })
 			socket := filepath.Join(dir, "s")
 			serveFakeRemoteProbe(t, socket, func() remoteProbeFrames { return frames })
-			probe, code := probeRemoteServer(t.Context(), socket)
+			probe, code := probeRemoteServer(t.Context(), remoteProbeDeadline, dialUnix(socket))
 			if code != fixture.code {
 				t.Fatalf("probe code = %q, want %q", code, fixture.code)
 			}

@@ -1,6 +1,6 @@
 ---
 name: ibudo
-description: Control Ibudo workspaces, panes, terminals, SSH sessions, and connected remote Ibudo servers over Ibudo's local Unix sockets without using the GUI.
+description: Control Ibudo workspaces, panes, terminals, SSH sessions, and linked Ibudo servers over Ibudo's local Unix sockets without using the GUI.
 ---
 
 # Ibudo
@@ -57,7 +57,7 @@ scripts/ibudo.py ensure
 Hosts, terminals, and headless runs:
 
 ```sh
-scripts/ibudo.py servers                       # local Mac + connected remote Ibudo servers
+scripts/ibudo.py servers                       # this Mac and its linked servers
 scripts/ibudo.py terminals                     # raw live terminals from server.sock
 scripts/ibudo.py --server mini panes           # inspect panes on a connected remote Mac
 scripts/ibudo.py run "git status -sb" --cwd /path/to/repo

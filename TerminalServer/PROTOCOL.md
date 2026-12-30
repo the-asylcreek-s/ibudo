@@ -1,6 +1,7 @@
 # Local terminal server protocol
 
 Private Unix socket, newline-delimited JSON. Byte payloads (`data`) use base64.
+Linked Macs use the same protocol over the network (see Network connections).
 Each viewer connection attaches to one terminal. A dropped connection only
 detaches the viewer; it does not terminate the shell.
 
@@ -364,6 +365,142 @@ luminance. After every applied change, a program that set mode 2031 receives
 palette changed within a scheme. The new colours are in place first, so the
 program's re-query answers with them. An identical update changes nothing.
 
+## Network connections
+
+A server can also let paired devices connect over a private network. This is
+off until the owner turns it on. The setting belongs to the server, because the
+server also runs without the app.
+
+While it is on, the server listens on TCP port 2704 on all interfaces: TLS 1.3
+only and HTTP/1.1 only, with a self-signed certificate made from the ECDSA P-256
+key in `network-key.pem`. The other side checks that key, not the certificate's
+name or dates. A connection from a public address is closed before TLS. Accepted
+are IPv4 private ranges, `100.64.0.0/10`, `fc00::/7`, `fe80::/10` and loopback.
+A client that is not signed in has 10 seconds for TLS, 10 seconds for its request
+and 8 KB of headers. At most 32 such connections are open at once; the next one
+waits. Any request with an `Origin` header gets 403.
+
+`GET /v1/stream` upgrades to a WebSocket. It signs in with
+`Authorization: Bearer <device id>.<secret>`. A missing or wrong one gets 401
+with `{"code":"not_paired"}`, before the upgrade. A server that is just turning
+off answers 503 with `{"code":"network_off"}` instead, as 401 means removed.
+
+One WebSocket is one connection, carrying exactly what a Unix socket connection
+carries, in binary messages whose boundaries mean nothing. The exception is an
+empty binary message, which means "no more input from me": the receiver reads
+end of file and can still write. A normal close (status 1000 or 1001) ends input
+too. There is no compression and no other framing. The connecting side may send
+pings, which the other has to answer (see Saved remote servers). A network peer
+is never the owner, so owner-only methods answer `local_owner_required`.
+
+`network-access.json` in the state directory holds `{"version":1,"enabled",
+"devices":[...]}`. A device has `id` (its installation ID, 32 lowercase hex),
+`name`, `deviceKind`, `secretHash` (lowercase hex SHA-256 of the secret exactly
+as sent), `addedAt` and `lastSeenAt`. Both files are private to the owner. With a
+broken or unreadable access file the feature starts off, with no devices, and the
+next change is saved over the file. A broken key is never replaced, and listening fails.
+
+`server.info.methods` advertises these to every peer. They need the direct signed
+owner GUI.
+
+| Method | Payload | Result |
+| --- | --- | --- |
+| `network.read` | `{}` | `{"enabled","listening","port","error","key","addresses","pairing","devices"}` |
+| `network.setEnabled` | `{"enabled":true}` | `{}`. Turning it off closes every network connection at once. |
+| `network.removeDevice` | `{"id"}` | `{}`. Forgets the device and closes its connections. An unknown ID succeeds. |
+| `network.startPairing` | `{}` | `{"code","address","expiresAt"}`. `code` has no dashes. `address` is the one to type on the other device. |
+| `network.cancelPairing` | `{}` | `{}`. Succeeds when there is no code. Turning the setting off cancels it too. |
+
+`error` is `port_in_use` or `listen_failed`, left out when listening did not
+fail. The setting stays on, and turning it on again or restarting the server
+tries again. `key` is the SHA-256 of the certificate's public key
+(SubjectPublicKeyInfo) in unpadded base64url, left out until a key exists.
+`addresses` lists where the server can be reached while it listens, and is `[]`
+otherwise. Each entry is `{"address","kind"}`, with `kind` `lan` or `vpn`, `lan`
+first. Listed are the private IPv4 addresses, without loopback, of the `en*`,
+`utun*`, `tun*` and `wg*` interfaces that are up. `vpn` means a `utun*`, `tun*`
+or `wg*` interface or an address in `100.64.0.0/10`. `pairing` is `{"expiresAt"}`
+while a code is active and left out otherwise.
+
+The `address` of a new code is the listed one on the interface with the default
+route, else the first listed one. A server with none to list gives macOS's local
+host name with `.local`, which also covers a network with only IPv6.
+
+A device is `{"id","name","deviceKind","addedAt","lastSeenAt","connected",
+"route"}`. `lastSeenAt` is left out until the device first connects. It is set
+when a device connects, at most once a minute, and when its last connection
+ends. `route` is the kind of the local address the device's connections came in
+on, `lan` if any of them is. It is left out while the device is not connected,
+and when that address is loopback or no longer on any interface. Times are RFC
+3339 in UTC.
+
+`network.startPairing` fails with `network_off` while the setting is off, with
+the `error` above while the server is not listening, and with
+`network_unavailable` when it has no address to give. A change that cannot be saved
+fails with `network_unavailable` too.
+
+The `network` change domain fires when anything in the `network.read` reply
+changes, with three exceptions: `addresses`, a `route` whose interface went away,
+and a code that ran out while the Mac slept. Those show when read.
+
+While the server is listening, `server.info` also carries
+`"network":{"port","key","addresses":[{"address","kind"}]}`, with the same
+values as `network.read`, except that `addresses` ends with macOS's local host
+name, as `{"address":"<name>.local","kind":"lan"}`, when the Mac has one. That
+name still leads there after the IP addresses change. Every peer may read
+`network`, over either kind of connection. It is left out otherwise.
+
+### Pairing
+
+A device gets its secret with a code that the server's owner shows.
+A code is 12 characters from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`, shown in groups
+of four. Typed lower case, spaces and dashes are accepted. It works once, expires
+after 5 minutes by the wall clock, is cancelled by the fifth wrong try and is
+kept in memory only. There is one at a time, and starting again replaces it.
+
+The device does not know the server's key yet, so it connects with TLS 1.3
+without checking the certificate. Both sides then take `exported`, 32 bytes of
+`ExportKeyingMaterial("EXPORTER-ibudo-pair-v1", nil, 32)` from that connection.
+The device sends `POST /v1/pair`, at most 4 KB:
+
+```json
+{"id":"<32 hex>","name":"book","deviceKind":"laptop","proof":"<base64>"}
+```
+
+`name` is trimmed and then 1 to 255 bytes, `deviceKind` at most 32 bytes and may
+be empty, and neither has control characters. The reply:
+
+```json
+{"installationID":"<32 hex>","secret":"<base64url>","proof":"<base64>"}
+```
+
+`secret` is 32 random bytes in unpadded base64url. Both proofs are HMAC-SHA256
+with the key being the code's 12 characters in upper case without dashes, over
+the joined bytes:
+
+| Proof | Over |
+| --- | --- |
+| device | `"client"`, `exported`, `id` |
+| server | `"server"`, `exported`, `installationID`, `secret` |
+
+The device checks the server's proof before it saves anything, and only then
+trusts the key that this connection showed. It refuses a `secret` of another
+form. Someone in the middle has two TLS connections with different `exported`
+bytes, so neither proof matches. Both sides ignore unknown JSON fields.
+
+A refusal is `{"code":...}`, checked in this order:
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | `invalid_request` | The body is not a valid request. Not a try. |
+| 403 | `code_expired` | No code is active. |
+| 403 | `wrong_code` | The proof does not match. Counts as a try. |
+| 403 | `duplicate_server` | `id` is the server's own. The code stays usable. |
+| 500 | `network_unavailable` | The device cannot be saved. The code stays usable. |
+
+A device that pairs again with the same `id` replaces its entry: the old secret
+stops working and its connections are closed at once.
+
 ## Host services v1
 
 Host services use the same socket but an independent protocol. The first frame
@@ -470,7 +607,7 @@ operation ID in `confirmationOperationID` and import nothing.
 for example `{"after": revision, "domains": ["session"]}`. With `domains` omitted
 or empty, any newer host revision satisfies the wait. With a nonempty array,
 the wait checks `session`, `snippets`, `sshProfiles`, `sshConnections`, `servers`,
-`activity`, `github`, `storage`, `terminalPolicy`, and `tools` as requested. Unknown
+`activity`, `github`, `storage`, `terminalPolicy`, `network`, and `tools` as requested. Unknown
 names are ignored. `server.info.changeDomains` lists the optional domains a server
 supports (`tools` for an owner, `terminalPolicy` always); clients poll for any it omits.
 The `tools` domain needs `toolsAfter`, the `toolsRevision` from the caller's last
@@ -1811,30 +1948,82 @@ down connections from earlier epochs are pruned.
 ### Saved remote servers
 
 `server.info.methods` advertises `servers.list`, `servers.add`, `servers.retry`,
-`servers.remove`, `servers.setColor`, `servers.rename`, `servers.setEnabled`, and `servers.kick`. All eight require the
+`servers.remove`, `servers.setColor`, `servers.rename`, `servers.setEnabled`, and `servers.kick`.
+All eight require the
 expected local host identity. Any peer can list. The seven mutations require the direct signed
 owner GUI.
 Send these requests to the viewing Mac's local server.
 
+A server is added with an SSH profile or with a code, and is only ever reached that way. To
+change it, remove the server and add it again.
+
 | Method | Payload | Result |
 | --- | --- | --- |
 | `servers.list` | `{}` | `{"colorPalette":["#3B82F6",...],"local":{"hostname":"book","protocolVersion":3,"minimumProtocolVersion":3,"build":"...","serverVersion":"0.1.0","deviceKind":"mini"},"servers":[row]}`. Minimum protocol version, build, server version and device kind are optional. Only the direct signed owner GUI receives `colorPalette` and row colours; other peers get neither. An empty registry returns `"servers":[]`. |
-| `servers.add` | `{"profileID":"<UUID>","displayName":"Studio Mac"}` | A saved row. The optional display name defaults to the probed hostname when omitted or blank. A new Add waits up to 25 seconds for SSH discovery, forwarding, and the wire probe, then pins and saves the result. A repeated Add for a saved profile returns its current row. In-flight Adds for the same profile share the first request's attempt. Disconnect cancels that attempt unless the save commits first. |
-| `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected forward or wakes an offline row. Retry during an active connection attempt, on an off row, or for an absent row succeeds without starting another attempt. |
-| `servers.kick` | `{}` | `{}`. Called when this Mac wakes or its network returns. Every running row probes its link now, keeping it when the probe passes, and a row waiting to reconnect retries at once. Off rows stay off, and a kick does not reset the reconnect budget. |
-| `servers.remove` | `{"id":"<row UUID>"}` | `{}`. Saves the removal, withdraws the endpoint, and stops the owned local forward. An absent row succeeds. |
+| `servers.add` | `{"profileID":"<UUID>","displayName":"Studio Mac"}` or `{"address":"mini.local","code":"ABCD-EFGH-JKLM","displayName":"Studio Mac"}` | A saved row. The optional display name defaults to the probed hostname when omitted or blank. A new Add waits up to 25 seconds, then pins and saves the result. See Adding with an SSH profile and Adding with a code. |
+| `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected link or wakes an offline row. Retry during an active connection attempt, on an off row, or for an absent row succeeds without starting another attempt. |
+| `servers.kick` | `{}` | `{}`. Called when this Mac wakes or its network changes. Every running row probes its link now, keeping it when the probe passes, and one connected over a VPN looks for the local network. A row waiting to reconnect retries at once, and one that is connecting over the network also tries anew, beside what it began. Off rows stay off, and a kick does not reset the reconnect budget. |
+| `servers.remove` | `{"id":"<row UUID>"}` | `{}`. Saves the removal, withdraws the endpoint, and ends the link. An absent row succeeds. |
 | `servers.setColor` | `{"id":"<row UUID>","color":"#RRGGBB"}` | `{}`. Saves the row's colour (stored upper case) and advances the cursor. An absent row fails with `registry_unavailable`. |
 | `servers.rename` | `{"id":"<row UUID>","displayName":"Studio Mac"}` | `{}`. Saves the name and advances the cursor when the name changes. An absent row fails with `registry_unavailable`. |
-| `servers.setEnabled` | `{"id":"<row UUID>","enabled":true}` | `{}`. Saves the enabled state and advances the cursor when it changes. Turning a row off stops the owned local forward, withdraws its endpoint, clears any offline reason, and stops reconnecting. Turning it on resumes connecting with the same row and installation pin. An absent row fails with `registry_unavailable`. |
+| `servers.setEnabled` | `{"id":"<row UUID>","enabled":true}` | `{}`. Saves the enabled state and advances the cursor when it changes. Turning a row off ends the link, withdraws its endpoint, clears any offline reason, and stops reconnecting. Turning it on resumes connecting with the same row and installation pin. An absent row fails with `registry_unavailable`. |
+
+#### Adding with an SSH profile
+
+The Add runs SSH discovery, forwarding, and the wire probe. A repeated Add for a
+saved profile returns its current row. In-flight Adds for the same profile share
+the first request's attempt. Disconnect cancels that attempt unless the save
+commits first. A profile that leads to a Mac that is already saved, either way,
+fails with `duplicate_server`.
+
+#### Adding with a code
+
+The payload has `profileID`, or both `address` and `code`; anything else is
+`invalid_request`. `address` is a host name or IP address with an optional
+port, 2704 by default. An IPv6 address may be in brackets. Only private
+addresses are dialled, whatever a name resolves to. The server connects, pairs
+with the code (see Network connections), then opens a signed-in stream and checks
+versions. It saves the address as typed, without the port, as `typed`. Adds by
+code run one at a time.
+
+A Mac has one row. If it was added with a code before, the row gets the new
+network part and secret, keeps its name and colour (`displayName` is ignored),
+is turned on and reconnects. That is also how a Mac that reports `not_paired` is
+added again. This Mac itself is `duplicate_server`.
+
+The Mac that pairs only claims its installation ID, so it must not take over the
+row of another. The row stays as it is, with `identity_mismatch`, when the key is
+not the saved one, and with `saved_over_ssh` when the row has an SSH profile.
+
+The other Mac replaces its secret when pairing succeeds. So when the check
+after it fails, a row that is already there still gets the new secret and
+network part, and the Add returns the failure with phase `checkVersion`; a new
+row is not saved. After a lost reply, adding again with a new code gives the
+same row.
 
 Add and Rename trim surrounding whitespace from display names. Invalid UTF-8
-or a trimmed name over 255 bytes fails with `invalid_request`. Rename also
-rejects an empty name.
+fails with `invalid_request`, and a trimmed name over 255 bytes with
+`name_too_long`. Rename also rejects an empty name.
 
-Rows contain `id`, `profileID`, `displayName`, `installationID`, and `status`.
+Rows contain `id`, `displayName`, `installationID`, and `status`.
+In `servers.list`, for the direct signed owner GUI only, a server added with a
+code also has `routes`, the addresses it is reached at:
+`[{"kind","address","status"}]`. `kind` is `lan` or `vpn`, `lan` first. Listed
+are the IP addresses the other Mac reported, the one in use if it is not among
+them, and, when there is nothing else, `typed`. Host names are dialled but not
+listed, except one that is in use through an IPv6 address. `status` is
+`in_use` for the one in use, `unreachable` when the last try failed and `ready`
+otherwise, also when it was never tried. A new connection forgets the failures
+of earlier attempts. It is left out while the row is off.
+A route is not tested only to list it.
+`profileID` is absent from a server that was added with a code.
+A connected row has `route`, the way it is reached: `lan`, `vpn`, or `ssh`.
+A network address is of the kind the other Mac reports for it. One it does not
+report is `vpn` in `100.64.0.0/10` and `lan` otherwise.
 Optional fields are `color` (`#RRGGBB`, owner GUI only), `disabled` (`true`
 when turned off; omitted when enabled), `profileLabel` and
-`target` from the most recently loaded SSH profile, and `hostname`,
+`target` from the most recently loaded SSH profile (absent once a reconnect
+finds it deleted), and `hostname`,
 `protocolVersion`, `minimumProtocolVersion`, `build`, `serverVersion`, and `deviceKind` from the last
 verified probe in this process. `local` carries the same optional `minimumProtocolVersion`;
 clients that do not know it ignore it. A row gets the least-used default colour on its first successful
@@ -1849,7 +2038,7 @@ and epoch on the forwarded connection and refresh the list on a mismatch.
 A successful probe with unchanged identity does not advance the cursor.
 
 An Add error has the standard `code` and `message` fields, with `phase` when a
-connection or save step failed. Phases are `connect`, `findServer`, and
+connection or save step failed. Phases are `connect`, `findServer`, `pair`, and
 `checkVersion`. Use the phase to place the error in the Add sheet. The same
 reason codes can appear in a saved row where applicable.
 
@@ -1863,23 +2052,36 @@ reason codes can appear in a saved row where applicable.
 | `viewer_version_lower` | The viewer has the lower version in the first failed comparison. |
 | `remote_version_lower` | The remote has the lower version in the first failed comparison. |
 | `version_mismatch` | Legacy viewer helpers report an undirected terminal protocol mismatch. |
-| `identity_mismatch` | A saved server's endpoint answered with a different installation ID. Retry keeps the original pin. |
-| `duplicate_server` | A new profile reached this Mac's installation or one already saved. |
-| `connection_lost` | An established forward exited, its health probe failed without a specific diagnosis, or its remote epoch changed. |
+| `network_unreachable` | No signed-in stream opened at the network address, or the check on it failed without a more specific diagnosis. That includes no route, a TCP timeout, and a connection reset or closed half way, which a server that is stopping also does. |
+| `network_refused` | Nothing accepts connections at the network address (`ECONNREFUSED`), or the server answered 503 `network_off`. |
+| `network_silent` | TCP connected, then no TLS or HTTP answer came in time. |
+| `name_not_found` | The host name did not resolve, which for a `.local` name is a timeout. |
+| `not_ibudo` | Another program answered: its bytes are not TLS or, when adding by code, its HTTP answer is not an ibùdó server's. A saved server sees `identity_mismatch` when that program speaks TLS. |
+| `public_address` | Adding only: the address is not private. A saved row whose name now resolves to a public address reports `network_unreachable`. |
+| `wrong_code` | The code is wrong or malformed. |
+| `code_expired` | The code has expired, was already used, or had too many wrong tries. |
+| `network_unavailable` | The other Mac could not save the pairing. |
+| `name_too_long` | Adding or renaming: the display name is over 255 bytes. |
+| `not_paired` | The other Mac refuses this one's secret, or none is saved. |
+| `identity_mismatch` | A saved server's endpoint answered with a different installation ID, or a network address answered with a different key. Adding by code: a Mac claims to be one that is saved, but has a different key. Retry keeps the original pin. |
+| `duplicate_server` | Adding reached this Mac's installation or, with a new profile, one already saved. |
+| `saved_over_ssh` | Adding by code: the Mac is already saved with an SSH profile. |
+| `connection_lost` | An established connection ended, its health probe failed without a specific diagnosis, or its remote epoch changed. |
 | `registry_unavailable` | The registry is invalid or unreadable, could not be saved, is stopping, or has reached its 64-row limit. |
 
 The probe accepts overlapping terminal ranges (see Terminal protocol range), checking
 `hello` first, and requires the host envelope version to equal 1 in a framed `server.info`
 reply with the matching request ID. A malformed advertised range fails as `ssh_failed`.
-A successful probe carries the remote's normalised range. Retry and live monitoring use the same comparison. A
+Over the network, a probe that would fail as `ssh_failed` fails as
+`network_unreachable`. A successful probe carries the remote's normalised range. Retry and live monitoring use the same comparison. A
 saved row retains a known mismatch while a new connection attempt is in progress.
 
 Invalid payloads use `invalid_request`. Mutation requests from other peers
 use `local_owner_required`. Standard envelope errors still apply. Errors and
 saved state do not contain SSH output or credentials. List retains the entry
 revision, so a racing publish either appears in the snapshot or wakes the
-next `changes.wait`. After a lost Add reply, refresh and look up the row by
-`profileID` before attempting another Add.
+next `changes.wait`. After a lost reply to an Add by profile, refresh and look
+up the row by `profileID` before attempting another Add.
 
 Discovery uses the owner's normal SSH config, including host aliases, agent
 settings, and proxies. It passes the local daemon socket's path relative to
@@ -1895,17 +2097,106 @@ forced so config cannot block discovery. Discovery clears all forwards. The
 forward forces `ClearAllForwardings=no` to keep its `-L`, so forwards from the
 SSH config also open on it. A socket path containing `:`, `\` or `${` is refused.
 
-The daemon writes version 1 `remote-servers.json` in its state directory.
-It persists only row ID, profile ID, display name, installation ID,
-colour, and disabled state (`disabled: true` when off). A
-malformed or unreadable file leaves this registry unavailable. The daemon
-reloads saved rows at startup, leaves disabled rows off without starting
-connection attempts, and retries enabled rows with increasing delays up to 30
-seconds. While connected, it uses fresh Unix connections for `hello` and
-`server.info` every 15 seconds with a single 5-second deadline. Retry, Remove,
-turning a server off, and graceful shutdown reap the owned SSH children and
-remove their private socket directories. A daemon killed with SIGKILL can leave
-an orphan.
+The daemon writes version 2 `remote-servers.json` in its state directory and
+also reads version 1. It persists only row ID, profile ID, display name,
+installation ID, colour, disabled state (`disabled: true` when off), and, for a
+server added with a code, a `network` part:
+
+```json
+{"key":"<base64url SHA-256, 43 characters>","port":2704,"typed":"10.0.10.10",
+ "addresses":[{"address":"10.0.10.10","kind":"lan"}]}
+```
+
+A row has either a profile ID or a `network` part, and no two rows share a
+profile ID. `network` has `typed`, up to 32 `addresses`, or both. Each is an IP
+address or a host name of at most 253 characters, and an entry of `addresses`
+has a `kind`, `lan` or `vpn`. It holds no secret.
+`servers.list` leaves it out because any peer can list. A
+malformed or unreadable file leaves this registry unavailable.
+
+`addresses` are those the other Mac reports in `server.info`'s `network`. They
+and `port` are saved whenever a check shows the saved `key` and something new. Only private IP addresses and names ending in `.local` are
+kept, and an address that is no longer reported is dropped. A list with none to
+keep leaves the saved ones, and another `key` changes nothing. `typed` is never
+replaced by a report.
+
+The secrets are in `remote-server-keys.json` beside it, mode 0600:
+
+```json
+{"version":1,"secrets":{"<installation ID>":"<secret>"}}
+```
+
+A secret is saved before the row that needs it and deleted after its row. An
+unreadable keys file leaves SSH rows working; network rows are `not_paired`,
+and only pairing writes over the file.
+
+Connecting over the network tries the addresses in stages: first the `lan` ones,
+names and `typed`; 300 ms later the `vpn` ones, or at once when nothing before
+them is still running. The first try that passes the full check (key, versions
+and installation ID) wins, and the others are cancelled. A `typed` address in
+`100.64.0.0/10` counts as `vpn`, and so does any address this Mac reaches
+through a VPN, which can also carry the addresses of a home network. Each `lan`
+dial has 2.5 seconds, each `vpn` one 10, and the whole attempt 25. When nothing
+passes, the reason is the first of these that applies: `not_paired`, a version
+code, `identity_mismatch`, `network_silent`, `network_refused` and `not_ibudo`;
+then `name_not_found` if every try failed that way; else `network_unreachable`.
+
+A network connection keeps the same local socket and channels opened ahead, with
+one signed-in stream for each and no second forward. It opens few ahead, and
+more once they run out, because each costs a slow VPN relay about 4 KB and three
+round trips. A name is resolved once, when connecting. One more connection is
+opened before all of these, as part of the first check, and never again. It
+carries nothing and stands for the others. The link is checked at once, instead
+of at the next check, when that connection ends, when a stream cannot be opened,
+and when something sent on an `attach` stream gets nothing at all back for 1
+second. Nothing is sent again. A row that is `not_paired` stays offline without
+retrying, and `servers.kick` does nothing for it: `servers.retry`, turning it
+off and on, or adding it again tries once more.
+
+Over the network a check also pings that connection, as new connections can work
+while every open one has died. An ended or unanswered ping fails the check like
+a lost connection. When a check has not answered after 1 second, or 2.5 over
+`vpn`, or ends with `connection_lost`, the daemon also connects anew, to every
+address, while the old connections stay. It gives this until 6 seconds after the
+check began, or 12.5 over `vpn`. If what answers is another server run (epoch), the link ends. If the ping
+has been answered by then, the open streams are fine: at the same address only
+the new connection of the check was bad, and the link stays as it is; at another
+address new streams go there and the open ones stay. Otherwise the link moves to
+what answered, and new streams use the new way. The streams on the way it leaves
+are closed: at once at the same address, where the ping left first and needs
+fewer round trips, or once the ping has had its 1 or 2.5 seconds at another,
+which can just be nearer. The local socket, and so the row's `endpoint`, stays,
+and `route` may change. Each check also asks the earlier ways that still carry
+streams: one that neither answers nor delivers anything in 1 second, or 2.5 over
+`vpn`, is closed. A `servers.kick` during this tries every address anew, beside
+what is under way and within the same time, and a new check follows, as the
+network may have gone since the ping was answered. If nothing answers, a failed
+check ends the link, and an unanswered one does so at its own limit unless the
+app's streams still receive data.
+
+While a row is connected over `vpn`, the daemon looks for the Mac on the local
+network every 60 seconds and on `servers.kick`. It tries the `lan` addresses that
+no VPN carries at once and takes one that passes the check and reaches the same
+server run. The local socket, and so the row's `endpoint`, stays, and `route`
+changes. New streams use the new way. Open ones stay on the old way until they
+end, which is closed after the last. A link that fails ends as a whole: its
+streams are cut and the next link has a new socket. A network address that fails
+within a minute of being taken is left alone for 5 minutes, unless the server
+has just been reached there again, and connecting tries it only when nothing
+else works. `servers.retry`, turning the row on and a link to another server run
+end that early.
+
+A row with an SSH profile is turned off after about 10 minutes of failed
+reconnects, and records `remote_server.reconnect_gave_up`. One with a network
+part is never turned off by itself, as such a Mac comes and goes.
+
+The daemon reloads saved rows at startup, leaves disabled rows off without
+starting connection attempts, and retries enabled rows with increasing delays up
+to 30 seconds. While connected, it uses fresh connections for `hello` and
+`server.info` every 15 seconds with a single deadline of 5 seconds, or 10 over a
+VPN. Retry, Remove, turning a server off, and graceful shutdown reap the owned
+SSH children and remove their private socket directories. A daemon killed with
+SIGKILL can leave an orphan.
 
 ### Host file uploads
 

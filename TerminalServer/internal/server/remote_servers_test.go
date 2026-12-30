@@ -47,7 +47,7 @@ func TestRemoteServersHostService(t *testing.T) {
 	profileReader := func(_ context.Context, id string) (sshprofile.Profile, string) {
 		return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 	}
-	registry := remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
+	registry := remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil, profileReader, connect)
 	h.remoteServers = registry
 	t.Cleanup(registry.Close)
 	peer := context.Background()
@@ -166,7 +166,8 @@ func TestRemoteServersHostService(t *testing.T) {
 	}
 	changed := call(owner, "servers.setColor", colorPayload)
 	wantOK(changed)
-	if changed.Revision <= added.Revision || waitStatus("connected").Color != "#FFFFFF" {
+	colored := waitStatus("connected")
+	if changed.Revision <= added.Revision || colored.Color != "#FFFFFF" {
 		t.Fatalf("color was not published: %+v", changed)
 	}
 	renamePayload := fmt.Sprintf(`{"id":%q,"displayName":"  Studio Mac  "}`, row.ID)
@@ -180,10 +181,11 @@ func TestRemoteServersHostService(t *testing.T) {
 	if unchanged.Revision != renamed.Revision {
 		t.Fatalf("repeating rename invalidated the list: %+v", unchanged)
 	}
-	for _, name := range []string{`"  "`, `"` + strings.Repeat("é", 128) + `"`, "\"\xff\""} {
+	tooLong := `"` + strings.Repeat("é", 128) + `"`
+	for name, code := range map[string]string{`"  "`: "invalid_request", tooLong: "name_too_long", "\"\xff\"": "invalid_request"} {
 		invalid := call(owner, "servers.rename", fmt.Sprintf(`{"id":%q,"displayName":%s}`, row.ID, name))
-		if invalid.Error == nil || invalid.Error.Code != "invalid_request" {
-			t.Errorf("accepted invalid rename %q: %+v", name, invalid)
+		if invalid.Error == nil || invalid.Error.Code != code {
+			t.Errorf("rename to %q: %+v, want %s", name, invalid, code)
 		}
 	}
 	missing := call(owner, "servers.rename", fmt.Sprintf(`{"id":%q,"displayName":"Missing"}`, testRemoteProfileID))
@@ -214,7 +216,7 @@ func TestRemoteServersHostService(t *testing.T) {
 
 	registry.Close()
 	<-second.closed
-	registry = remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
+	registry = remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil, profileReader, connect)
 	h.remoteServers = registry
 	t.Cleanup(registry.Close)
 	third := nextAttempt()
@@ -249,10 +251,10 @@ func TestRemoteServersHostService(t *testing.T) {
 		t.Fatalf("remove was not persisted: %+v, %v", saved, err)
 	}
 
-	for _, name := range []string{`"` + strings.Repeat("é", 128) + `"`, "\"\xff\""} {
+	for name, code := range map[string]string{tooLong: "name_too_long", "\"\xff\"": "invalid_request"} {
 		invalid := call(owner, "servers.add", fmt.Sprintf(`{"profileID":%q,"displayName":%s}`, testRemoteProfileID, name))
-		if invalid.Error == nil || invalid.Error.Code != "invalid_request" {
-			t.Fatalf("accepted invalid add name %q: %+v", name, invalid)
+		if invalid.Error == nil || invalid.Error.Code != code {
+			t.Fatalf("add with name %q: %+v, want %s", name, invalid, code)
 		}
 	}
 	for _, test := range []struct{ input, want string }{{"  Desk Mac  ", "Desk Mac"}, {"  ", "mini"}} {
@@ -265,6 +267,41 @@ func TestRemoteServersHostService(t *testing.T) {
 		attempt := nextAttempt()
 		wantOK(call(owner, "servers.remove", fmt.Sprintf(`{"id":%q}`, row.ID)))
 		<-attempt.closed
+	}
+}
+
+func TestRemoteServersAddByAddressAndCode(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	h, err := newHostServices(dir, "local-epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil, h.remoteServerProfile, nil)
+	h.remoteServers = registry
+	t.Cleanup(registry.Close)
+	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
+	call := func(payload string) *hostapi.Error {
+		return h.execute(owner, hostapi.Request{Version: 1, ID: "fixture", Identity: &h.identity, Method: "servers.add", Payload: json.RawMessage(payload)}).Error
+	}
+
+	for _, payload := range []string{
+		`{}`,
+		`{"displayName":"mini"}`,
+		`{"address":"mini.local"}`,
+		`{"code":"ABCD-EFGH-JKLM"}`,
+		`{"address":"  ","code":"ABCD-EFGH-JKLM"}`,
+		`{"profileID":"` + testRemoteProfileID + `","address":"mini.local","code":"ABCD-EFGH-JKLM"}`,
+		`{"profileID":"` + testRemoteProfileID + `","code":"ABCD-EFGH-JKLM"}`,
+	} {
+		if got := call(payload); got == nil || got.Code != "invalid_request" || got.Phase != "" {
+			t.Errorf("%s: %+v", payload, got)
+		}
+	}
+	// A public address gets as far as dialling, and no further.
+	got := call(`{"address":" 203.0.113.7 ","code":"ABCD-EFGH-JKLM"}`)
+	if got == nil || got.Code != "public_address" || got.Phase != "connect" {
+		t.Fatalf("public address: %+v", got)
 	}
 }
 
@@ -291,7 +328,7 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 			var holdRetry atomic.Bool
 			registryPath := filepath.Join(dir, "remote-servers.json")
 			start := func() *remoteservers.Registry {
-				registry := remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil,
+				registry := remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil,
 					func(_ context.Context, id string) (sshprofile.Profile, string) {
 						return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 					},
@@ -417,7 +454,7 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 		return sshprofile.Profile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
 	}
 	startRegistry := func() *remoteservers.Registry {
-		registry := remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
+		registry := remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil, profileReader, connect)
 		h.remoteServers = registry
 		return registry
 	}
@@ -604,7 +641,7 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	profileReader := func(_ context.Context, id string) (sshprofile.Profile, string) {
 		return sshprofile.Profile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
 	}
-	registry := remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
+	registry := remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil, profileReader, connect)
 	h.remoteServers = registry
 	defer func() {
 		select {
@@ -696,5 +733,29 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	case <-secondStarted:
 	case <-time.After(5 * time.Second):
 		t.Fatal("final On did not connect after original forward finished closing")
+	}
+}
+
+func TestRemoteServersOnlyTheOwnerSeesAddresses(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	h, err := newHostServices(dir, "local-epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := remoteservers.Save(filepath.Join(dir, "remote-servers.json"), []remoteservers.SavedServer{{
+		ID: "1E21EFD0-BB80-49F4-998A-C24B4CCE2179", DisplayName: "Mini", InstallationID: testRemoteInstallation, Disabled: true,
+		Network: &remoteservers.SavedNetwork{Key: strings.Repeat("a", 43), Port: 2704, Typed: "10.0.10.10"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	h.remoteServers = remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil, nil, nil)
+	t.Cleanup(h.remoteServers.Close)
+	for _, owner := range []bool{true, false} {
+		ctx := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: owner})
+		got := h.execute(ctx, hostapi.Request{Version: 1, ID: "fixture", Identity: &h.identity, Method: "servers.list", Payload: json.RawMessage(`{}`)})
+		if got.Error != nil || !strings.Contains(string(got.Result), "Mini") || strings.Contains(string(got.Result), "10.0.10.10") != owner {
+			t.Fatalf("owner %v: %+v, %s", owner, got.Error, got.Result)
+		}
 	}
 }

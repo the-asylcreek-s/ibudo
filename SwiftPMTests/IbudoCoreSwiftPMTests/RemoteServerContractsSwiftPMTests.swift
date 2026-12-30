@@ -66,6 +66,45 @@ final class RemoteServerContractsSwiftPMTests: XCTestCase {
     XCTAssertEqual(new.servers.first?.serverVersion, "0.1.0")
   }
 
+  func testRowDecodesWithoutAProfileAndWithAnUnknownRoute() throws {
+    let base = #"""
+      "id":"1E21EFD0-BB80-49F4-998A-C24B4CCE2179","displayName":"Mini",
+      "installationID":"installation","status":"connected"
+      """#
+    func row(_ extra: String) throws -> RemoteServerRow {
+      try JSONDecoder().decode(RemoteServerRow.self, from: Data("{\(base)\(extra)}".utf8))
+    }
+    let today = try row(#","profileID":"D644173E-436D-4202-AC5B-12314CBD29E4","route":"ssh""#)
+    XCTAssertEqual(today.profileID?.uuidString, "D644173E-436D-4202-AC5B-12314CBD29E4")
+    XCTAssertEqual(today.route, .ssh)
+    let network = try row(#","route":"lan""#)
+    XCTAssertNil(network.profileID)
+    XCTAssertEqual(network.route, .lan)
+    XCTAssertNil(try row(#","route":"carrier-pigeon""#).route)
+    XCTAssertNil(try row("").route)
+  }
+
+  func testRoutesKeepTheirOrderAndAnUnknownOneDropsAlone() throws {
+    let base = #"""
+      "id":"1E21EFD0-BB80-49F4-998A-C24B4CCE2179","displayName":"Mini",
+      "installationID":"installation","status":"connected"
+      """#
+    func routes(_ extra: String) throws -> [RemoteServerRouteState] {
+      try JSONDecoder().decode(RemoteServerRow.self, from: Data("{\(base)\(extra)}".utf8)).routes
+    }
+    let listed = try routes(
+      #"""
+      ,"routes":[{"kind":"vpn","address":"100.67.201.66","status":"in_use"},
+      {"kind":"relay","status":"ready"},{"kind":"lan","address":"10.0.10.10","status":"degraded"},
+      {"kind":"lan","address":"10.0.10.11","status":"unreachable"},
+      {"kind":"lan","address":"10.0.10.12"},{"kind":"lan"}]
+      """#)
+    XCTAssertEqual(listed.map(\.kind), [.vpn, .lan, .lan])
+    XCTAssertEqual(listed.map(\.status), [.inUse, .unreachable, nil])
+    XCTAssertEqual(listed.map(\.address), ["100.67.201.66", "10.0.10.11", "10.0.10.12"])
+    XCTAssertEqual(try routes(""), [])
+  }
+
   func testTerminalRangeRulesMatchTheServer() {
     XCTAssertEqual(ServerProtocol.terminalRange, 3...3)
     XCTAssertEqual(ServerProtocol.peerTerminalRange(minimum: nil, current: 3), 3...3)

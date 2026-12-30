@@ -125,7 +125,7 @@ extension ForwardedWorkspaceGraph {
     if id.rawValue.hasPrefix("composer."), !isDisplayed { return Self.offlineAction }
     if id.rawValue.hasPrefix("github."), let github = git?.github, !github.supports(id) {
       return ActionUnavailable(
-        reason: "Not supported by the remote server.",
+        reason: "Not supported by the linked server.",
         diagnosticCode: "remote_workspace_update_required")
     }
     let methods = CommandRoutingLaunchBootstrap.forwardedPaneMethods(for: id)
@@ -133,7 +133,7 @@ extension ForwardedWorkspaceGraph {
     let lacksPrograms = id == "program.open" && handshake.info.programs == nil
     guard methods.isSubset(of: handshake.info.methods), !lacksPrograms else {
       return ActionUnavailable(
-        reason: "Update ibùdó on the remote server.",
+        reason: "Update ibùdó on the linked server.",
         diagnosticCode: "remote_workspace_update_required")
     }
     return files.actionRefusal(id) ?? panels.actionRefusal(id)

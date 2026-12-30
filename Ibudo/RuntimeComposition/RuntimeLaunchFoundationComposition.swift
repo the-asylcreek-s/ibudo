@@ -186,19 +186,19 @@ enum RuntimeLaunchFoundationComposition {
       guard Thread.isMainThread else {
         return .unavailable(
           ActionUnavailable(
-            reason: "Remote server actions must run on the main thread.",
+            reason: "Linked server actions must run on the main thread.",
             diagnosticCode: "remote_server_action_off_main_thread"))
       }
       return MainActor.assumeIsolated {
         guard let runtime = runtimeReference.runtime else {
           return .unavailable(
             ActionUnavailable(
-              reason: "Remote servers are unavailable.",
+              reason: "Linked servers are unavailable.",
               diagnosticCode: "missing_remote_servers_runtime"))
         }
         guard case .string(let server)? = request.payload["server"] else {
           return .unavailable(
-            ActionUnavailable(reason: "Missing remote server.", diagnosticCode: "missing_server"))
+            ActionUnavailable(reason: "Missing linked server.", diagnosticCode: "missing_server"))
         }
         switch runtime.remoteServers.remoteServer(named: server) {
         case .row: return .available
@@ -221,14 +221,14 @@ enum RuntimeLaunchFoundationComposition {
           return .refused(
             .unavailable(
               ActionUnavailable(
-                reason: "Remote servers are unavailable.",
+                reason: "Linked servers are unavailable.",
                 diagnosticCode: "missing_remote_servers_runtime")))
         }
         guard case .string(let server)? = request.payload["server"] else {
           return .refused(
             .unavailable(
               ActionUnavailable(
-                reason: "Missing remote server.", diagnosticCode: "missing_server")))
+                reason: "Missing linked server.", diagnosticCode: "missing_server")))
         }
         switch runtime.remoteServers.remoteServer(named: server) {
         case .row(let row):

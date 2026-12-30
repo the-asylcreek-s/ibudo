@@ -3,6 +3,7 @@
 Date: 2026-11-23.
 Status: agreed direction from the IBD-5 brainstorm. Implementation has not started.
 Tracking: Kaneo IBD-5 and its subtasks.
+Newer: the [forwarded transport design](2026-12-29-ibudo-forwarded-transport-design.md) adds a network listener and an HTTP route beside SSH. Where this document says there is neither, that one holds.
 
 This document fixes the goal, the rules and the decisions. It does not design each slice. Each subtask is self-contained, and its detailed design or plan is written when it is picked up.
 

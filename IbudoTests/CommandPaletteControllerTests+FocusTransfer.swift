@@ -148,7 +148,7 @@ extension CommandPaletteControllerTests {
       coordinator: FocusTransitionCoordinator(),
       dispatch: { _ in
         .unavailable(ActionUnavailable(
-          reason: "Remote server offline.",
+          reason: "Linked server offline.",
           diagnosticCode: "remote_workspace_offline"))
       }
     )
@@ -159,7 +159,7 @@ extension CommandPaletteControllerTests {
     controller.runActionListSelected()
 
     XCTAssertTrue(controller.isOpen)
-    XCTAssertEqual(refusals.last, "Remote server offline.")
+    XCTAssertEqual(refusals.last, "Linked server offline.")
     XCTAssertNil(controller.claimTransferredFocus())
   }
 

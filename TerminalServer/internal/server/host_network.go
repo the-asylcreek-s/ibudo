@@ -1,0 +1,114 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/network"
+)
+
+// startNetwork serves paired devices on address while the saved setting is on. A network
+// connection is never a Unix socket, so it is never the owner.
+func (h *hostServices) startNetwork(dir, address string) {
+	h.network = network.Open(dir, address, h.peer(), h.owner.handle, func() { h.invalidate(hostapi.DomainNetwork) })
+	h.network.Start()
+}
+
+// peer is this Mac as it describes itself when pairing, on either side.
+func (h *hostServices) peer() network.Peer {
+	hostname, _ := os.Hostname()
+	return network.Peer{ID: h.identity.ServerID, Name: hostname, DeviceKind: h.deviceKind}
+}
+
+func (h *hostServices) executeNetwork(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+	if !directOwnerGUI(ctx) {
+		return nil, "local_owner_required"
+	}
+	if h.network == nil {
+		return nil, "network_unavailable"
+	}
+	// The shared decoder accepts JSON null into a struct. These methods require an object.
+	if !bytes.HasPrefix(bytes.TrimSpace(payload), []byte("{")) {
+		return nil, "invalid_request"
+	}
+	var err error
+	switch method {
+	case "network.read":
+		var request struct{}
+		if hostapi.Decode(payload, &request) != nil {
+			return nil, "invalid_request"
+		}
+		return h.network.Status(), ""
+	case "network.setEnabled":
+		var request struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if hostapi.Decode(payload, &request) != nil || request.Enabled == nil {
+			return nil, "invalid_request"
+		}
+		err = h.network.SetEnabled(*request.Enabled)
+	case "network.startPairing":
+		var request struct{}
+		if hostapi.Decode(payload, &request) != nil {
+			return nil, "invalid_request"
+		}
+		address := h.network.ActiveAddress()
+		if address == "" {
+			name, err := h.localHostName(ctx)
+			if err != nil {
+				return nil, "network_unavailable"
+			}
+			address = name + ".local"
+		}
+		var reply struct {
+			Code      string    `json:"code"`
+			Address   string    `json:"address"`
+			ExpiresAt time.Time `json:"expiresAt"`
+		}
+		if reply.Code, reply.ExpiresAt, err = h.network.StartPairing(); err == nil {
+			reply.Address = address
+			return reply, ""
+		}
+	case "network.cancelPairing":
+		var request struct{}
+		if hostapi.Decode(payload, &request) != nil {
+			return nil, "invalid_request"
+		}
+		err = h.network.CancelPairing()
+	default:
+		var request struct {
+			ID string `json:"id"`
+		}
+		if hostapi.Decode(payload, &request) != nil || !network.ValidDeviceID(request.ID) {
+			return nil, "invalid_request"
+		}
+		err = h.network.RemoveDevice(request.ID)
+	}
+	if err != nil {
+		return nil, err.Error()
+	}
+	return struct{}{}, ""
+}
+
+// localHostName is the name other Macs find this one by. The Unix host name can differ from it
+// and may not resolve there.
+func (h *hostServices) localHostName(ctx context.Context) (string, error) {
+	if h.localHostNameForTesting != "" {
+		return h.localHostNameForTesting, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--get", "LocalHostName").Output()
+	name := strings.TrimSpace(string(output))
+	if err == nil && name == "" {
+		err = errors.New("no local host name")
+	}
+	return name, err
+}

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"slices"
 	"strings"
@@ -39,8 +38,8 @@ func remoteVersionMismatch(viewer, remote int) string {
 	}
 }
 
-func probeRemoteServer(ctx context.Context, socket string) (Probe, string) {
-	ctx, cancel := context.WithTimeout(ctx, remoteProbeDeadline)
+func probeRemoteServer(ctx context.Context, limit time.Duration, dial dialFunc) (Probe, string) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 
 	var hello struct {
@@ -51,7 +50,7 @@ func probeRemoteServer(ctx context.Context, socket string) (Probe, string) {
 		Build                  string
 		ServerVersion          string
 	}
-	code := remoteServerExchange(ctx, socket, "{\"op\":\"hello\"}\n", &hello)
+	code := remoteServerExchange(ctx, dial, "{\"op\":\"hello\"}\n", &hello)
 	if code != "" {
 		return Probe{}, code
 	}
@@ -75,7 +74,7 @@ func probeRemoteServer(ctx context.Context, socket string) (Probe, string) {
 	request := fmt.Sprintf(
 		`{"op":"service","service":{"version":%d,"id":%q,"method":"server.info","payload":{}}}`+"\n",
 		hostapi.Version, requestID)
-	code = remoteServerExchange(ctx, socket, request, &reply)
+	code = remoteServerExchange(ctx, dial, request, &reply)
 	if code != "" {
 		return Probe{}, code
 	}
@@ -96,6 +95,7 @@ func probeRemoteServer(ctx context.Context, socket string) (Probe, string) {
 		return Probe{}, "ssh_failed"
 	}
 	var info struct {
+		Network        *hostapi.NetworkInfo
 		Hostname       string
 		DeviceKind     string
 		OS             string
@@ -111,30 +111,31 @@ func probeRemoteServer(ctx context.Context, socket string) (Probe, string) {
 		return Probe{}, remoteProbeEpochChanged
 	}
 	return Probe{
-		Version{info.Hostname, remoteRange.Current, remoteRange.Minimum, hello.Build, hello.ServerVersion, info.DeviceKind},
-		response.Identity.ServerID,
-		response.Identity.Epoch,
+		Version:        Version{info.Hostname, remoteRange.Current, remoteRange.Minimum, hello.Build, hello.ServerVersion, info.DeviceKind},
+		InstallationID: response.Identity.ServerID,
+		Epoch:          response.Identity.Epoch,
+		Network:        info.Network,
 	}, ""
 }
 
-func remoteServerExchange(ctx context.Context, socket, request string, reply any) string {
-	dialer := net.Dialer{}
-	conn, err := dialer.DialContext(ctx, "unix", socket)
-	if err != nil {
-		return remoteProbeUnavailable
-	}
-	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	}
+func remoteServerExchange(ctx context.Context, dial dialFunc, request string, reply any) string {
 	// A timeout can be a busy link that is still alive. A connection that ended is not.
 	unanswered := func(err error) string {
 		if ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded) {
 			return remoteProbeTimedOut
 		}
 		return remoteProbeUnavailable
+	}
+	conn, err := dial(ctx)
+	if err != nil {
+		// Over the network the dial is the slow part, and can time out on a busy link too.
+		return unanswered(err)
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
 	}
 	if _, err := io.WriteString(conn, request); err != nil {
 		return unanswered(err)

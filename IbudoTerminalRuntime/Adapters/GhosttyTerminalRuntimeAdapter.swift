@@ -347,7 +347,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     guard let makeStatusView = makeLocalServerStatusView else { return nil }
     switch status {
     case .offline:
-      return makeStatusView("Remote server offline.", "Reconnect") { [weak self] in
+      return makeStatusView("Linked server offline.", "Reconnect") { [weak self] in
         self?.forwardedReconnectHandler?(paneContentID)
       }
     case .updateRequired:

@@ -39,6 +39,17 @@ public actor RemoteServersService {
     ).value
   }
 
+  public func add(
+    address: String, code: String, displayName: String? = nil, identity: ServerIdentity
+  ) async throws -> RemoteServerRow {
+    try await client.execute(
+      method: "servers.add",
+      payload: AddWithCode(address: address, code: code, displayName: displayName),
+      identity: identity,
+      timeout: 30, returning: RemoteServerRow.self
+    ).value
+  }
+
   public func rename(_ displayName: String, id: UUID, identity: ServerIdentity) async throws {
     _ = try await client.execute(
       method: "servers.rename", payload: Rename(id: id, displayName: displayName),
@@ -75,6 +86,11 @@ public actor RemoteServersService {
   private struct Empty: Codable {}
   private struct Add: Encodable {
     let profileID: UUID
+    let displayName: String?
+  }
+  private struct AddWithCode: Encodable {
+    let address: String
+    let code: String
     let displayName: String?
   }
   private struct Rename: Encodable {

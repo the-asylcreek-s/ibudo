@@ -24,8 +24,8 @@ struct PanePopupRowSwiftPMTests {
     #expect(asking.line == "Run go test?")
     #expect(asking.needsYou)
 
-    let offline = row(report: report, screen: screen, outage: "Remote server offline.")
-    #expect(offline.line == "Remote server offline.")
+    let offline = row(report: report, screen: screen, outage: "Linked server offline.")
+    #expect(offline.line == "Linked server offline.")
     #expect(!offline.needsYou)
 
     let silent = row(report: PaneAttentionItem(level: .working, updatedAt: 1), screen: screen)

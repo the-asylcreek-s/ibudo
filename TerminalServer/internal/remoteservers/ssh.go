@@ -203,39 +203,49 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile
 		closeLink()
 		return nil, failure
 	}
-	f, err := startFront(socket, sshSocket)
+	// ctx bounds this connect attempt only; the second ssh lives as long as the route.
+	rt := &route{dial: dialUnix(sshSocket), end: process.stop, beside: func(rt *route) {
+		keepBulk(rt, executable, bulkArgs, bulkSocket, info, bulkPause)
+	}}
+	f, err := startFront(socket, rt)
 	if err != nil {
 		closeLink()
 		return nil, Failure{"ssh_failed", "connect"}
 	}
-	// ctx bounds this connect attempt only; the second ssh lives as long as the front.
-	f.workers.Go(func() {
-		keepBulk(f.typing.ctx, f, executable, bulkArgs, bulkSocket, info, bulkPause)
-	})
 	return &Link{
 		Info: info, SocketPath: socket, RemoteSocket: remoteSocket, Exited: process.done,
 		Close: func() {
 			f.stop()
-			closeLink()
+			_ = os.RemoveAll(directory)
 		},
 		// The health check dials ssh itself: it must show that a new channel still opens.
 		probe: func(ctx context.Context) (Probe, string) {
-			return probeLink(ctx, sshSocket, &process.stderr, &f.typing.received, info)
+			process.stderr.reset()
+			return probeLink(ctx, remoteProbeDeadline, rt.dial, func() string {
+				return remoteSSHFailure(process.stderr.text(), "")
+			}, &rt.typing.received, info, nil)
 		},
 	}, Failure{}
 }
 
 // probeLink checks a connection. Its answer can wait behind a large transfer
 // past the deadline, so data still arriving there also shows that it is alive.
-func probeLink(ctx context.Context, socket string, stderr *remoteSSHOutput, received *atomic.Uint64, pinned Probe) (Probe, string) {
+// explain names the reason for a failed check, if it is known. A check over new connections also
+// takes old, which says how a connection as old as those in use answered.
+func probeLink(ctx context.Context, limit time.Duration, dial dialFunc, explain func() string, received *atomic.Uint64, pinned Probe, old func() string) (Probe, string) {
 	before := received.Load()
-	stderr.reset()
-	info, code := probeRemoteServer(ctx, socket)
+	info, code := probeRemoteServer(ctx, limit, dial)
+	// A failure that the new connections already explain does not wait for the old one.
+	if old != nil && (code == "" || code == remoteProbeTimedOut) {
+		code = cmp.Or(old(), code)
+	}
 	switch code {
 	case "", remoteViewerVersionLower, remoteServerVersionLower:
 	case remoteProbeUnavailable, remoteProbeTimedOut:
-		explained := remoteSSHFailure(stderr.text(), "")
+		explained := explain()
 		if explained == "" && code == remoteProbeTimedOut && received.Load() != before {
+			// What the first check found about the addresses may be out of date by now.
+			pinned.Network = nil
 			return pinned, ""
 		}
 		code = cmp.Or(explained, "connection_lost")
@@ -247,27 +257,27 @@ func probeLink(ctx context.Context, socket string, stderr *remoteSSHOutput, rece
 
 // keepBulk runs the second ssh and starts it again when it ends. One that cannot
 // connect is left alone until the next link: some key agents ask the user for every login.
-func keepBulk(ctx context.Context, f *front, executable string, args []string, socket string, first Probe, bulkPause time.Duration) {
+func keepBulk(rt *route, executable string, args []string, socket string, first Probe, bulkPause time.Duration) {
 	for {
 		// A killed ssh leaves its socket behind, and the next one cannot bind over it.
 		_ = os.Remove(socket)
-		process, err := startRemoteSSH(ctx, executable, args, false)
+		process, err := startRemoteSSH(rt.ctx, executable, args, false)
 		if err != nil {
 			return
 		}
-		ready, cancel := context.WithTimeout(ctx, remoteAddTimeout)
+		ready, cancel := context.WithTimeout(rt.ctx, remoteAddTimeout)
 		info, failure := waitForRemoteSSH(ready, socket, process)
 		cancel()
 		works := failure.Code == "" && info.InstallationID == first.InstallationID && info.Epoch == first.Epoch
 		if works {
-			f.useBulk(socket, process.done)
+			rt.useBulk(dialUnix(socket), process.done)
 		}
 		process.stop()
 		if !works {
 			return
 		}
 		select {
-		case <-ctx.Done():
+		case <-rt.ctx.Done():
 			return
 		case <-time.After(bulkPause):
 		}
@@ -293,7 +303,7 @@ func waitForRemoteSSH(ctx context.Context, socket string, process *remoteSSHProc
 				return fail("ssh_failed")
 			}
 			phase = "checkVersion"
-			info, code := probeRemoteServer(ctx, socket)
+			info, code := probeRemoteServer(ctx, remoteProbeDeadline, dialUnix(socket))
 			switch code {
 			case "":
 				select {

@@ -116,7 +116,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
       ActionRequest(id: "ssh.connect_profile", payload: ["profile_id": .string(UUID().uuidString)]),
       context: remote.actionContext())
     XCTAssertEqual(ssh, .unavailable(.init(
-      reason: "Update ibùdó on the remote server.", diagnosticCode: "remote_workspace_update_required")))
+      reason: "Update ibùdó on the linked server.", diagnosticCode: "remote_workspace_update_required")))
     XCTAssertEqual(local.workspaceTabStore.selectedTab?.sidebarState, localSidebarBefore)
     XCTAssertEqual(
       remote.workspaceStore.selectedTabStore.selectedTab?.sidebarState, remoteSidebarBefore)

@@ -403,7 +403,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(projection.commentsReady)
     let model = AppShellComposerModel(projection: projection)
     XCTAssertFalse(model.canSend)
-    XCTAssertEqual(model.targetDetail, "Remote server offline.")
+    XCTAssertEqual(model.targetDetail, "Linked server offline.")
     graph.claimComposerFocus(in: tabID)
     XCTAssertTrue(graph.actionContext().composerFocused)
     XCTAssertTrue(graph.showsContent(for: "composer.toggle"))

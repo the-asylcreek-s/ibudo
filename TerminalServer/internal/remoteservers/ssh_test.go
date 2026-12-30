@@ -155,14 +155,14 @@ func TestRemoteSSHForwardLifecycle(t *testing.T) {
 	if link.Info.InstallationID != testRemoteInstallation {
 		t.Fatalf("unexpected pin: %+v", link.Info)
 	}
-	if _, code := probeRemoteServer(ctx, link.SocketPath); code != "" {
+	if _, code := probeRemoteServer(ctx, remoteProbeDeadline, dialUnix(link.SocketPath)); code != "" {
 		t.Fatalf("app socket does not reach the server: %q", code)
 	}
 	for _, fixture := range remoteVersionFixtures {
 		if err := os.WriteFile(versions, fmt.Appendf(nil, "%d %d", fixture.terminal, fixture.host), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if code := checkRemoteServer(ctx, link); code != fixture.code {
+		if _, code := checkRemoteServer(ctx, link); code != fixture.code {
 			t.Fatalf("live probe %s returned %q, want %q", fixture.name, code, fixture.code)
 		}
 	}
@@ -337,8 +337,8 @@ func TestRemoteSSHBulkForwardThatCannotConnectIsNotRetried(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			first := Probe{InstallationID: testRemoteInstallation, Epoch: fixture.epoch}
-			// There is no front: using this forward would crash.
-			keepBulk(ctx, nil, fake, args, socket, first, time.Millisecond)
+			// Using this forward would last until the deadline.
+			keepBulk(&route{ctx: ctx, stock: ctx}, fake, args, socket, first, time.Millisecond)
 			starts := sshStarts(t, fake, "bulk")
 			if ctx.Err() != nil || len(starts) != 1 {
 				t.Fatalf("starts = %d, %v", len(starts), ctx.Err())
@@ -407,7 +407,8 @@ func TestProbeLinkTakesArrivingDataAsAlive(t *testing.T) {
 			})
 			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 			defer cancel()
-			info, code := probeLink(ctx, listener.Addr().String(), stderr, &received, pinned)
+			explain := func() string { return remoteSSHFailure(stderr.text(), "") }
+			info, code := probeLink(ctx, remoteProbeDeadline, dialUnix(listener.Addr().String()), explain, &received, pinned, nil)
 			if code != fixture.code || code == "" && info != pinned {
 				t.Fatalf("probe = %+v %q, want %q", info, code, fixture.code)
 			}

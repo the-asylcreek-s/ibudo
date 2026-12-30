@@ -478,7 +478,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
     case .noFolder:
       "No folder for this pane"
     case .serverOffline:
-      "Remote server offline"
+      "Linked server offline"
     case .remoteUnavailable:
       "Remote unavailable"
     case .invalidPath:

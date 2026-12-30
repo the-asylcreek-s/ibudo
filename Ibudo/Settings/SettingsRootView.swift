@@ -76,7 +76,7 @@ struct SettingsRootView: View {
           configuration: configuration, navigation: navigation,
           editor: routing == nil ? nil : editor)
       } else if navigation.category == SettingsNavigationModel.serversCategory,
-        let remoteServers
+        navigation.isWindowOpen, let remoteServers
       {
         ServersSettingsView(runtime: remoteServers, showsAddServer: $navigation.showsAddServer)
       } else {

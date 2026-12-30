@@ -99,4 +99,55 @@ class SettingsViewTestCase: XCTestCase {
     guard element.responds(to: selector) else { return nil }
     return element.perform(selector)?.takeUnretainedValue() as? String
   }
+
+  typealias Page = (window: NSWindow, view: NSView)
+
+  func host(_ view: some View, width: CGFloat) -> Page {
+    let hosting = NSHostingView(rootView: view)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: width, height: 1200), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = hosting
+    window.layoutIfNeeded()
+    addTeardownBlock { @MainActor in window.close() }
+    return (window, hosting)
+  }
+
+  func waitFor(
+    file: StaticString = #filePath, line: UInt = #line, _ condition: () async -> Bool
+  ) async throws {
+    for _ in 0..<1500 {
+      if await condition() { return }
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    XCTFail("Timed out", file: file, line: line)
+  }
+
+  func element(in view: NSView, _ identifier: String) -> AnyObject? {
+    accessibilityTree(view).first { $0.accessibilityIdentifier?() == identifier }
+  }
+
+  func element(_ page: Page, _ identifier: String) -> AnyObject? {
+    element(in: page.view, identifier)
+  }
+
+  func texts(in view: NSView) -> [String] {
+    accessibilityTree(view).flatMap { element in
+      [(element as? NSObject).flatMap(accessibilityText), element.accessibilityLabel?()]
+        .compactMap { $0 }
+    }
+  }
+
+  func texts(_ page: Page) -> [String] { texts(in: page.view) }
+
+  func press(_ element: AnyObject?) {
+    // A settings switch is represented by a system one, which only takes a click.
+    if let toggle = element as? NSSwitch { return toggle.performClick(nil) }
+    XCTAssertEqual(element?.accessibilityPerformPress?(), true)
+  }
+
+  func text(_ element: AnyObject?) -> String? {
+    (element as? NSObject).flatMap(accessibilityText)
+  }
 }

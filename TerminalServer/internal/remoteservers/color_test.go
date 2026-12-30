@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"ibudo-terminal-server/internal/network"
 	"ibudo-terminal-server/internal/sshprofile"
 )
 
@@ -36,7 +37,7 @@ func TestRemoteServerColorsAllocateAndBackfill(t *testing.T) {
 			Close: func() {},
 		}, Failure{}
 	}
-	registry := New(dir, "local", func() uint64 {
+	registry := New(dir, network.Peer{ID: "local"}, func() uint64 {
 		select {
 		case connected <- struct{}{}:
 		default:

@@ -189,7 +189,7 @@ final class PanePopup {
       pane: { [weak self] in self?.pane },
       folder: { CommandRoutingLaunchBootstrap.ControllerBuilder.paneDetail($0) },
       outage: { [weak self] in
-        self?.home.graph?.servicesAvailable == false ? "Remote server offline." : nil
+        self?.home.graph?.servicesAvailable == false ? "Linked server offline." : nil
       },
       screen: screen,
       open: { [weak self] in self?.reopen() },

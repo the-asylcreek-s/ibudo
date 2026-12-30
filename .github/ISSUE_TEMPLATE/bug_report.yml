@@ -25,7 +25,7 @@ body:
       label: Area
       options:
         - Terminals / Ghostty
-        - Remote servers / SSH
+        - Linked servers / SSH
         - Git / Diffs / GitHub
         - File tree / File preview
         - Composer / Comments

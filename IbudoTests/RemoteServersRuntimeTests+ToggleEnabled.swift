@@ -385,7 +385,7 @@ extension RemoteServersRuntimeTests {
       .compactMap(\.subtitle)
     XCTAssertEqual(
       Set(duplicateSubtitles),
-      ["Remote server · mini-a.local · Offline", "Remote server · mini-b.local · Offline"])
+      ["Linked server · mini-a.local · Offline", "Linked server · mini-b.local · Offline"])
     palette.close()
     await servers.finishWorkspaceSaving()
   }
@@ -629,7 +629,7 @@ extension RemoteServersRuntimeTests {
         "revision": calls.count,
       ]
       if let errorCode {
-        reply["error"] = ["code": errorCode, "message": "Remote servers: \(errorCode)"]
+        reply["error"] = ["code": errorCode, "message": "Linked servers: \(errorCode)"]
       } else {
         reply["result"] = [String: String]()
       }

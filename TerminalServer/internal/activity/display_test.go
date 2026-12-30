@@ -37,7 +37,7 @@ func TestActivityDisplayPersistsEveryOwnerFamily(t *testing.T) {
 		{"ssh.profile.recover", "ssh", "succeeded", "recover", "Recover SSH profile: Production · completed"},
 		{"ssh.profile.deleteInvalid", "ssh", "succeeded", "deleteInvalid", "Delete invalid SSH profile: Production · completed"},
 		{"ssh.profile.import", "ssh", "succeeded", "import", "Import SSH profiles: Production · completed"},
-		{"remote_server.reconnect_gave_up", "ssh", "failed", "", "Remote server turned off: Production · reconnects failed for 10 minutes"},
+		{"remote_server.reconnect_gave_up", "ssh", "failed", "", "Linked server turned off: Production · reconnects failed for 10 minutes"},
 	}
 	a, _ := activityFixture(t)
 	for i, c := range cases {

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -67,13 +68,16 @@ func runTestFront(t *testing.T, hello func(id int) string, serve testChannelHand
 	listener, dir := frontTestListener(t)
 	serveTestForward(t, listener, hello, serve)
 	socket := filepath.Join(dir, "s")
-	front, err := startFront(socket, listener.Addr().String())
+	front, err := startFront(socket, testRoute(dialUnix(listener.Addr().String())))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(front.stop)
 	return socket, front
 }
+
+// testRoute is a route with nothing to cut.
+func testRoute(dial dialFunc) *route { return &route{dial: dial, end: func() {}} }
 
 // startTestFront runs a front over a fake server that answers "hello <channel id>".
 func startTestFront(t *testing.T, serve testChannelHandler) (string, func()) {
@@ -89,13 +93,14 @@ func addTestBulk(t *testing.T, front *front, hello func(id int) string, serve te
 	serveTestForward(t, listener, hello, serve)
 	exited := make(chan struct{})
 	var using sync.WaitGroup
-	using.Go(func() { front.useBulk(listener.Addr().String(), exited) })
+	rt := front.current
+	using.Go(func() { rt.useBulk(dialUnix(listener.Addr().String()), exited) })
 	end := sync.OnceFunc(func() {
 		close(exited)
 		using.Wait()
 	})
 	t.Cleanup(end)
-	eventually(t, func() bool { return front.bulk.Load() != nil })
+	eventually(t, func() bool { return rt.bulk.Load() != nil })
 	return end
 }
 
@@ -328,7 +333,7 @@ func TestFrontSharesStreamsBetweenTwoForwards(t *testing.T) {
 	end()
 
 	// Its ssh stopped listening before the front noticed that it ended.
-	front.bulk.Store(&channelPool{ctx: t.Context(), socket: socket + "-gone"})
+	front.current.bulk.Store(&channelPool{ctx: t.Context(), dial: dialUnix(socket + "-gone")})
 	expect(false, transfer, "typing")
 	expect(true, relay, "typing")
 }
@@ -363,20 +368,31 @@ func TestFrontCountsWhatTheFirstForwardReceives(t *testing.T) {
 	reply := strings.Repeat("x", 64<<10)
 	socket, front := runTestFront(t, func(int) string { return "run\n" },
 		func(_ int, _ bool, _ string, conn *net.UnixConn, _ io.Reader) { _, _ = io.WriteString(conn, reply) })
-	before := front.typing.received.Load()
-	_, reader := dialTestFront(t, socket, "request\n")
-	if data, err := io.ReadAll(reader); err != nil || len(data) != len(reply) {
-		t.Fatalf("received %d bytes, %v", len(data), err)
+	pool := front.current.typing
+	greeted, err := pool.take(true)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := front.typing.received.Load() - before; got < uint64(len(reply)) {
-		t.Fatalf("counted %d of %d bytes", got, len(reply))
+	_ = greeted.Close()
+	if got := pool.received.Load(); got != 0 {
+		t.Fatalf("counted %d bytes of its own greetings", got)
+	}
+	for _, send := range []string{"request\n", helloLine + "request\n"} {
+		before := pool.received.Load()
+		_, reader := dialTestFront(t, socket, send)
+		if data, err := io.ReadAll(reader); err != nil || !strings.HasSuffix(string(data), reply) {
+			t.Fatalf("received %d bytes, %v", len(data), err)
+		}
+		if got := pool.received.Load() - before; got != uint64(len(reply)) {
+			t.Fatalf("counted %d of %d bytes", got, len(reply))
+		}
 	}
 }
 
 func TestChannelPoolSkipsUnusableReadyChannels(t *testing.T) {
 	t.Parallel()
 	listener, _ := frontTestListener(t)
-	pool := &channelPool{ctx: context.Background(), socket: listener.Addr().String(), fresh: make(chan *forwardChannel, 1)}
+	pool := &channelPool{ctx: context.Background(), dial: dialUnix(listener.Addr().String()), fresh: shelf{ready: make(chan *forwardChannel, 1)}}
 	for _, fixture := range []struct {
 		name   string
 		server func(net.Conn)
@@ -402,7 +418,7 @@ func TestChannelPoolSkipsUnusableReadyChannels(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = server.Close() })
 		fixture.server(server)
-		pool.fresh <- ready
+		pool.fresh.ready <- ready
 		taken, err := pool.take(false)
 		if err != nil {
 			t.Fatal(err)
@@ -419,5 +435,170 @@ func TestChannelPoolSkipsUnusableReadyChannels(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = replacement.Close() })
 		}
+	}
+}
+
+func TestChannelPoolGrowsWithUse(t *testing.T) {
+	t.Parallel()
+	var open atomic.Int32
+	dial := namedForward(t, "a")
+	ctx, cancel := context.WithCancel(t.Context())
+	var workers sync.WaitGroup
+	// Cleanups run backwards, and a forward waits for its channels to close.
+	t.Cleanup(func() { cancel(); workers.Wait() })
+	pool := newChannelPool(ctx, ctx, &workers, func(ctx context.Context) (channelConn, error) {
+		conn, err := dial(ctx)
+		if err != nil {
+			return nil, err
+		}
+		open.Add(1)
+		return countedChannel{conn, &open}, nil
+	}, fewChannels, manyChannels)
+	eventually(t, func() bool { return open.Load() == 2*fewChannels })
+
+	// Only the kind that ran out holds more.
+	const grown = manyChannels + fewChannels
+	eventually(t, func() bool {
+		var taken []*forwardChannel
+		for range manyChannels {
+			// A busy Mac can refuse one.
+			if channel, err := pool.take(false); err == nil {
+				taken = append(taken, channel)
+			}
+		}
+		for _, channel := range taken {
+			_ = channel.Close()
+		}
+		return open.Load() == grown
+	})
+	time.Sleep(20 * time.Millisecond)
+	if now := open.Load(); now != grown {
+		t.Fatalf("%d channels ready, want %d", now, grown)
+	}
+}
+
+// namedForward answers every line of a stream with the forward's name, until the stream ends.
+func namedForward(t *testing.T, name string) dialFunc {
+	t.Helper()
+	listener, _ := frontTestListener(t)
+	serveTestForward(t, listener, func(int) string { return "run\n" },
+		func(_ int, _ bool, line string, conn *net.UnixConn, rest io.Reader) {
+			reader := bufio.NewReader(rest)
+			for err := error(nil); err == nil; line, err = reader.ReadString('\n') {
+				_, _ = io.WriteString(conn, name+" "+line)
+			}
+		})
+	return dialUnix(listener.Addr().String())
+}
+
+type countedChannel struct {
+	channelConn
+	open *atomic.Int32
+}
+
+func (c countedChannel) Close() error {
+	c.open.Add(-1)
+	return c.channelConn.Close()
+}
+
+func say(t *testing.T, app *net.UnixConn, reader *bufio.Reader, line, want string) {
+	t.Helper()
+	if _, err := io.WriteString(app, line+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	expectLine(t, reader, want+" "+line+"\n")
+}
+
+func TestFrontMovesNewStreamsToAnotherRoute(t *testing.T) {
+	t.Parallel()
+	var open atomic.Int32
+	var ended atomic.Bool
+	dialA := namedForward(t, "a")
+	socket, front := runTestFront(t, func(int) string { return "run\n" }, func(int, bool, string, *net.UnixConn, io.Reader) {})
+	front.use(&route{end: func() { ended.Store(true) }, dial: func(ctx context.Context) (channelConn, error) {
+		conn, err := dialA(ctx)
+		if err != nil {
+			return nil, err
+		}
+		open.Add(1)
+		return countedChannel{conn, &open}, nil
+	}})
+	next := namedForward(t, "b")
+	// Cleanups run backwards, and a forward waits for the front to close its channels.
+	t.Cleanup(front.stop)
+	old, oldReader := dialTestFront(t, socket, "first\n")
+	expectLine(t, oldReader, "a first\n")
+	eventually(t, func() bool { return open.Load() > 2*fewChannels })
+
+	front.use(testRoute(next))
+	moved, movedReader := dialTestFront(t, socket, "second\n")
+	expectLine(t, movedReader, "b second\n")
+	say(t, moved, movedReader, "more", "b")
+	// Only the open stream still holds a channel of the old route.
+	eventually(t, func() bool { return open.Load() == 1 })
+	say(t, old, oldReader, "still there", "a")
+	if ended.Load() {
+		t.Fatal("the old route ended under an open stream")
+	}
+	_ = old.Close()
+	eventually(t, ended.Load)
+	eventually(t, func() bool {
+		front.mu.Lock()
+		defer front.mu.Unlock()
+		return len(front.routes) == 1
+	})
+}
+
+func TestFrontStopEndsReplacedRoutes(t *testing.T) {
+	t.Parallel()
+	var ended atomic.Int32
+	named := func(name string) *route {
+		return &route{dial: namedForward(t, name), end: sync.OnceFunc(func() { ended.Add(1) })}
+	}
+	socket, front := runTestFront(t, func(int) string { return "run\n" }, func(int, bool, string, *net.UnixConn, io.Reader) {})
+	a, b := named("a"), named("b")
+	t.Cleanup(front.stop)
+	front.use(a)
+	_, reader := dialTestFront(t, socket, "first\n")
+	expectLine(t, reader, "a first\n")
+	front.use(b)
+	front.stop()
+	if _, err := reader.ReadByte(); err != io.EOF {
+		t.Fatalf("stream on a replaced route after stop: %v", err)
+	}
+	if ended.Load() != 2 {
+		t.Fatalf("%d routes ended, want 2", ended.Load())
+	}
+}
+
+func TestFrontSwapsRoutesWhileStreamsOpen(t *testing.T) {
+	t.Parallel()
+	socket, front := runTestFront(t, func(int) string { return "run\n" }, func(int, bool, string, *net.UnixConn, io.Reader) {})
+	dial := namedForward(t, "a")
+	t.Cleanup(front.stop)
+	front.use(testRoute(dial))
+	var streams sync.WaitGroup
+	defer streams.Wait()
+	// More at once would overflow the listener's backlog.
+	open := make(chan struct{}, 40)
+	for i := range 200 {
+		if i%40 == 20 {
+			front.use(testRoute(dial))
+		}
+		open <- struct{}{}
+		streams.Go(func() {
+			defer func() { <-open }()
+			conn, err := net.Dial("unix", socket)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			_, _ = io.WriteString(conn, "request\n")
+			if line, err := bufio.NewReader(conn).ReadString('\n'); line != "a request\n" {
+				t.Errorf("stream %d received %q (%v)", i, line, err)
+			}
+		})
 	}
 }

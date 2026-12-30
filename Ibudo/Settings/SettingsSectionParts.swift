@@ -6,17 +6,22 @@ struct SettingsSectionHeader: View {
   let title: String
   /// Marks a section that lists problems.
   var warns = false
+  var help: String?
 
-  init(_ title: String, warns: Bool = false) {
+  init(_ title: String, warns: Bool = false, help: String? = nil) {
     self.title = title
     self.warns = warns
+    self.help = help
   }
 
   var body: some View {
-    HStack(spacing: IbudoTheme.scaled(5)) {
-      if warns { SettingsProblemIcon(color: IbudoTheme.warning) }
-      Text(title).font(IbudoTheme.swiftUIFont(size: 13, weight: .semibold))
-        .foregroundStyle(IbudoTheme.foreground.opacity(0.80)).accessibilityAddTraits(.isHeader)
+    VStack(alignment: .leading, spacing: 3) {
+      HStack(spacing: IbudoTheme.scaled(5)) {
+        if warns { SettingsProblemIcon(color: IbudoTheme.warning) }
+        Text(title).font(IbudoTheme.swiftUIFont(size: 13, weight: .semibold))
+          .foregroundStyle(IbudoTheme.foreground.opacity(0.80)).accessibilityAddTraits(.isHeader)
+      }
+      if let help { SettingsHelpText(help) }
     }
   }
 }

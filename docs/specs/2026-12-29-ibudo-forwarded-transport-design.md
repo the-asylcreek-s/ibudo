@@ -1,7 +1,7 @@
 # Forwarded workspaces: a better SSH path, then HTTP
 
 Date: 2026-12-29.
-Status: both parts are agreed. Part 1 is built. Part 2 has not started.
+Status: both parts are agreed. Part 1 is built. Part 2 is being built.
 Tracking: Kaneo IBD-976 (Part 1) and IBD-977 (Part 2) and their subtasks.
 
 This extends the [remote servers design](2026-11-23-ibudo-remote-servers-design.md). Part 2 replaces its rule of "no HTTP and no network listener". Everything else there still holds: a workspace belongs to one server, and an unreachable server never causes work to run locally.
@@ -165,13 +165,13 @@ The Git panel still waits for its calls one after another. That is now most of i
 | --- | --- |
 | Who it is for | Macs first. A web browser, iPhone or iPad should be possible later. |
 | Sign-in | A one-time code shown on the other Mac. |
-| Route | Ibudo picks. HTTP when it works, otherwise SSH. The row says which one is in use. |
-| SSH fallback | Only when that Mac also has an SSH profile. Without one there is no choice to show. |
+| HTTP or SSH | One per Mac: the way it was added. To change it, remove the Mac and add it again. Over HTTP, Ibudo picks between the local network and VPN, and the row says which one is in use. |
 | Networks | Private networks only: home and mesh addresses, never public ones. |
 | Default | Off until "Allow connections over the network" is turned on for that Mac. |
-| A Mac already added over SSH | Gets HTTP by itself once that Mac allows network connections. No code. SSH access already gives full use of the account, so a code would add no protection. |
-| A Mac added with a code | *Add SSH Route…* gives it an SSH profile later. |
-| Where routes show | Under each server in Settings. |
+| A Mac already added over SSH | Stays on SSH until it is removed and added with a code. |
+| Where addresses show | Under each server added with a code, in Settings. |
+
+Until 30 December a Mac could have both, with SSH as the fallback. The owner dropped that: both lead to the same address, so SSH only helped when port 2704 was blocked, or when HTTP failed on its own. It also had to be guarded against a paired Mac that claims to be one saved over SSH.
 
 ## Why HTTP and not QUIC
 
@@ -188,22 +188,20 @@ One shared WebSocket is the trap. It stalls as badly as SSH does today.
 
 ## Pairing
 
-1. On mini, *Pair a Device…* shows an address and a 12-character code. It works once, expires after 10 minutes and allows few attempts.
-2. On book, *Add Server… → Code* takes the address and the code. *Copy Link* fills in both. A QR code can come later for phones.
+1. On mini, *Link a Device…* shows an address and a 12-character code. It works once, expires after 5 minutes and allows few attempts. The address is the one in use, and a menu offers the others.
+2. On book, *Link a Server… → Code* takes the address and the code. *Copy Link* fills in both. A QR code can come later for phones.
 3. Both sides prove that they know the code, tied to that exact encrypted connection. Someone in the middle cannot take the pairing over.
 4. book saves mini's key and its own secret. From then on it only talks to a server that has that key, whatever the address.
-5. mini lists book under *Paired devices*. Removing it there closes its connections at once.
+5. mini lists book under *Linked devices*. Removing it there closes its connections at once.
 
 A paired device can use the terminals as you, exactly as over SSH. The switch says so.
-
-A Mac that is already connected over SSH skips the code. It asks for a secret over the SSH connection and saves it with the other Mac's key and addresses. Only a connection to the Unix socket may ask, never one from the network, so a paired device cannot pair others. If the owner removes a device, it has to use a code to come back.
 
 Pairing works in one direction, as adding a server does today. For mini to open book, pair the other way too.
 
 ## Choices already made for the builder
 
 - **TLS:** each Mac makes its own key once and signs its own certificate. The other side checks the key, not the name or the date. TLS 1.3 only.
-- **Port:** 4283, which IANA has not assigned. If it is taken, Settings says so.
+- **Port:** 2704, chosen by the owner. IANA lists it for an old Microsoft remote-control tool for Windows, so a clash on a Mac is unlikely. If it is taken, Settings says so.
 - **WebSocket library:** `github.com/coder/websocket`. The test bench used it.
 - **Secrets:** in a private file next to `remote-servers.json`, as SSH keys are. The Keychain can ask for permission again whenever the server binary changes.
 - **Browsers:** a request with an `Origin` header is refused until there is a browser client.
@@ -215,44 +213,73 @@ T3 Code does this well, and it needs no mesh-specific code. That is how it finds
 - The server lists its own network addresses and sends them to paired devices while connected. The viewer saves them, so it can still find that Mac after moving to another network.
 - Keep real interfaces (`en*`) and VPN tunnels (`utun*`). Drop bridges and virtual machine networks. On our two Macs this kept the home and NetBird addresses and dropped nine OrbStack ones.
 - Accept private ranges, `100.64.0.0/10` (used by meshes; Go's `IsPrivate` does not include it) and private IPv6. Refuse public addresses in both directions.
-- Prefer the home network, then VPN, then SSH.
-- When connecting, try the last route that worked first. Give the direct routes a short head start over SSH.
-- While connected, look for a better route about every minute and after a network change. Connect the better one beside the current one, then move new streams over. Leave a route alone for a few minutes if it keeps failing.
+- Prefer the home network, then VPN.
+- When connecting, try the home network at once and VPN 300 ms later. The last route that worked is not remembered: at home it changes nothing, and away it would save 300 ms.
+- An address counts as VPN when this Mac reaches it through a tunnel, even a home address: a NetBird network can carry those too.
+- Open few channels ahead and more with use, and give a VPN address 10 seconds. Opening 32 at once choked a NetBird relay, and it never connected.
+- While connected over a VPN, look for the home network about every minute, and at once when this Mac wakes or its network changes. Connect it beside the current one, then move new streams over. Leave an address alone for a few minutes if it keeps failing.
 - Check the other server's key before sending the secret. A private address on another network can belong to someone else's machine.
 
 Changing route does not reload the app, because the socket path and the server ID stay the same. Open panes keep their stream until it ends or its route drops, and then reattach as they do today.
 
 ## One Mac, one row
 
-- A Mac is identified by its installation ID. Adding by code a Mac that is already saved over SSH adds a route to the same row. Today that fails with `duplicate_server`.
-- `remote-servers.json` requires an SSH profile on every row, and one bad row makes the whole file invalid. It needs version 2, with the profile optional and the paired key and addresses added. Existing files are carried forward.
-- *Add SSH Route…* connects with the chosen profile first and refuses it if a different Mac answers.
-- Removing the SSH route from a paired Mac leaves the HTTP route working.
+- A Mac is identified by its installation ID. Adding one that is already saved the other way is refused. Adding by code a Mac that was added by code before keeps its row, name and colour.
+- `remote-servers.json` requires an SSH profile on every row, and one bad row makes the whole file invalid. It needs version 2, where a row has either a profile or the paired key and addresses. Existing files are carried forward.
 
 ## Screens
 
-Mockup: `~/Library/Caches/ibudo-research/transports/mock-http.html`, in the look of the Settings restyle.
+The owner approved these on a mockup. They follow the look of the Settings restyle.
 
 | Place | Change |
 | --- | --- |
 | Settings → Servers → This Mac | Switch "Allow connections over the network", with the addresses under it |
-| Settings → Servers → Paired devices | New list, *Pair a Device…*, and *Remove…* on each device |
-| Add Server | Choice of *Code* or *SSH profile* |
-| Server row | "Connected · Local network", "· VPN" or "· SSH". Opening the row lists the routes, with *Add SSH Route…* when there is no SSH one |
+| Settings → Servers → Linked devices | New list, *Link a Device…*, and *Remove…* on each device. While the switch is off, the list stays if it has devices, so one can be removed without letting it back in |
+| Link a Server | Choice of *Code* or *SSH profile* |
+| Server row | "Connected · Local network", "· VPN" or "· SSH". Opening a row added with a code lists its addresses |
 | Offline messages | Say why: not reachable, no longer paired, or network connections turned off |
+
+## Code layout
+
+| Where | What it holds |
+| --- | --- |
+| `TerminalServer/internal/network` | Both ends of a network connection: the private-address rule, the key and certificate, the access file, the listener, `Conn` (a WebSocket as a `net.Conn` that can half-close), the pairing exchange, and dialling with a saved key |
+| `TerminalServer/internal/server/host_network.go` | The `network.*` methods. It gives each accepted stream to `server.handle` |
+| `TerminalServer/internal/remoteservers` | The viewing side: saved servers, routes and the front. It dials through `internal/network` |
+| `IbudoServices/Server/NetworkAccessService.swift` | The app's calls to `network.*` |
+| `Ibudo/RuntimeComposition/NetworkAccessRuntime.swift` | Their state for Settings |
+
+`network.read` is the contract between the server and Settings:
+
+```json
+{"enabled":true,"listening":true,"port":2704,"error":"port_in_use","key":"<base64url sha-256>",
+ "addresses":[{"address":"10.0.10.10","kind":"lan"}],
+ "pairing":{"expiresAt":"2026-12-30T01:10:00Z"},
+ "devices":[{"id":"<32 hex>","name":"book","deviceKind":"laptop","addedAt":"2026-12-30T01:02:03Z",
+             "lastSeenAt":"2026-12-30T01:02:03Z","connected":true,"route":"lan"}]}
+```
+
+- `error`, `key`, `pairing`, `lastSeenAt` and `route` are left out when there is nothing to say. `addresses` and `devices` are always lists. `kind` and `route` are `lan` or `vpn`. Times are RFC 3339 in UTC.
+- `error` is `port_in_use`, or `listen_failed` for anything else.
+- The `network` change domain fires when any of it changes, except `addresses`, which are read when asked for. `PROTOCOL.md` lists the other exceptions.
+- `server.info` carries `"network":{"port","key","addresses"}` only while the server is listening. Every peer may read it.
+- `network.startPairing` returns `{"code":"K7QF3MXD9HTR","address":"10.0.10.10","expiresAt":"…"}`. The address is the listed one on the interface of the default route, else the first listed. With none, it is macOS's local host name (`scutil --get LocalHostName`) with `.local`: the Unix host name can differ and may not resolve on the other Mac.
+
+Closing a stream must not lose the reply just written. A normal close therefore lets the other side read what was sent. Only removing a device or turning the setting off cuts streams at once.
 
 ## Slices
 
 1. The listener, its key, pairing and paired devices, with their screens.
-2. The HTTP route in the front, the new file version and Add Server by code.
+2. The HTTP route in the front, the new file version and linking a server by code.
 3. Finding routes, choosing between them and moving to a better one.
 
 Later, not now: phone app, browser client (it cannot check a saved key, so it needs another way to trust the Mac), QR code, and a list of nearby Macs.
 
-## To check when planning
+## Checked on two Macs
 
-- Whether macOS shows a firewall prompt for the listener, or a Local Network prompt when the viewing Mac's server connects directly.
-- A test from a real network away from home.
+- With macOS's firewall on, a signed build listens and accepts connections without a firewall prompt.
+- macOS can ask for Local Network access when the viewing Mac's server connects to a local address. If that is refused, only VPN addresses work, which the guide says.
+- Over a phone hotspot, the link moves to the VPN, and back to the local network after coming home.
 
 ---
 

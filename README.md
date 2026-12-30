@@ -36,7 +36,7 @@ Everything stays local. There is no account, no cloud sync, and no telemetry. ib
 
 ## Features
 
-- **Remote Mac workspaces.** Connect over SSH to another Mac running the ibùdó terminal server to use its workspaces, persistent terminal sessions, file trees, and Git repositories from your laptop. Each server gets its own color so you can tell where a workspace lives at a glance.
+- **Remote Mac workspaces.** Connect over your own network or SSH to another Mac running the ibùdó terminal server to use its workspaces, persistent terminal sessions, file trees, and Git repositories from your laptop. Each server gets its own color so you can tell where a workspace lives at a glance.
 - **Native `libghostty` terminals and persistent sessions.** GPU-accelerated terminal panes, splits, tabs, workspaces, floating panes, and always-on-top popups backed by a background terminal server so running shells survive app restarts.
 - **Context-aware sidebars.** File tree and Git follow the working directory of whichever terminal or SSH pane you focus, and Ports follows its host — both locally and over SSH.
 - **Built-in Git, diffs, and GitHub PRs.** Stage files or hunks, resolve merge conflicts, switch branches, inspect stashes and commit history, read diffs, and browse pull requests via `gh`.
