@@ -215,6 +215,12 @@ func TestReasonNamesWhatTheUserCanActOn(t *testing.T) {
 		{[]string{"network_unreachable", remoteServerVersionLower, "not_paired"}, "not_paired"},
 		{[]string{"identity_mismatch", remoteViewerVersionLower}, remoteViewerVersionLower},
 		{[]string{"network_unreachable", "identity_mismatch"}, "identity_mismatch"},
+		{[]string{"network_silent", "identity_mismatch"}, "identity_mismatch"},
+		{[]string{"network_refused", "network_silent"}, "network_silent"},
+		{[]string{"not_ibudo", "network_refused"}, "network_refused"},
+		{[]string{"name_not_found", "network_unreachable", "not_ibudo"}, "not_ibudo"},
+		{[]string{"name_not_found", "name_not_found"}, "name_not_found"},
+		{[]string{"name_not_found", "network_unreachable"}, "network_unreachable"},
 		{[]string{"public_address"}, "network_unreachable"},
 		{nil, "network_unreachable"},
 	} {

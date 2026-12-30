@@ -266,7 +266,7 @@ func TestRemoteServersAddByCodeThatReachesNothing(t *testing.T) {
 	_ = listener.Close()
 	registry := codeRegistry(t, t.TempDir(), nil)
 	for address, want := range map[string]Failure{
-		closed:             {"network_unreachable", "connect"},
+		closed:             {"network_refused", "connect"},
 		"203.0.113.7":      {"public_address", "connect"},
 		"https://mini.lan": {Code: "invalid_request"},
 	} {

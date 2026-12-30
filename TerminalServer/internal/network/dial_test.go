@@ -182,9 +182,122 @@ func TestDialRefusesANameThatResolvesToAPublicAddress(t *testing.T) {
 	}
 	_, port, _ := net.SplitHostPort(listener.Addr().String())
 	listener.Close()
-	// With a private address among them, the Mac just did not answer.
+	// With a private address among them, that one's refusal counts.
 	conn, err = dialTCP(ctx, resolverFor("203.0.113.7", "127.0.0.1"), "mac.example.:"+port)
-	if conn != nil || !errors.Is(err, ErrUnreachable) {
+	if conn != nil || !errors.Is(err, ErrRefused) {
 		t.Fatal(conn, err)
+	}
+}
+
+func TestDialAndPairSayWhyNothingAnswered(t *testing.T) {
+	t.Parallel()
+	listen := func() net.Listener {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { listener.Close() })
+		return listener
+	}
+	tcp := func(handle func(net.Conn)) string {
+		listener := listen()
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer conn.Close()
+					handle(conn)
+				}()
+			}
+		}()
+		return listener.Addr().String()
+	}
+	web := func(server *httptest.Server) (string, string) {
+		t.Cleanup(server.Close)
+		var key string
+		if certificate := server.Certificate(); certificate != nil {
+			key = keyFingerprint(certificate.RawSubjectPublicKeyInfo)
+		}
+		return server.Listener.Addr().String(), key
+	}
+	closed := listen()
+	closed.Close()
+	// Nothing accepts from it, so TCP connects and then nothing comes.
+	mute := listen().Addr().String()
+	otherProtocol := tcp(func(conn net.Conn) {
+		io.WriteString(conn, "SSH-2.0-OpenSSH_10.0\r\n")
+		io.Copy(io.Discard, conn)
+	})
+	hangsUp := tcp(func(conn net.Conn) { conn.Read(make([]byte, 1)) })
+	noAnswer, noAnswerKey := web(httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// The server notices that the client left only after the body.
+		io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	})))
+	plain, _ := web(httptest.NewServer(http.NotFoundHandler()))
+	otherSite, otherSiteKey := web(httptest.NewTLSServer(http.NotFoundHandler()))
+	off, offKey := web(httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		refuse(w, http.StatusServiceUnavailable, ErrOff.Error())
+	})))
+	for _, test := range []struct {
+		name, address, key string
+		want               error
+	}{
+		{"nothing listens", closed.Addr().String(), "", ErrRefused},
+		{"no TLS", mute, "", ErrSilent},
+		{"no HTTP answer", noAnswer, noAnswerKey, ErrSilent},
+		{"another protocol", otherProtocol, "", ErrNotIbudo},
+		{"plain HTTP", plain, "", ErrNotIbudo},
+		{"another website", otherSite, otherSiteKey, ErrNotIbudo},
+		{"turning off", off, offKey, ErrRefused},
+		{"hangs up", hangsUp, "", ErrUnreachable},
+	} {
+		limit := 10 * time.Second
+		if test.want == ErrSilent {
+			limit = 500 * time.Millisecond
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), limit)
+		if _, err := Dial(ctx, test.address, test.key, testDevice, testSecret); !errors.Is(err, test.want) {
+			t.Errorf("%s: Dial gave %v, want %v", test.name, err, test.want)
+		}
+		cancel()
+		ctx, cancel = context.WithTimeout(t.Context(), limit)
+		conn, err := DialTCP(ctx, test.address)
+		if err == nil {
+			_, err = Pair(ctx, conn, "K7QF-3MXD-9HTR", testBook)
+		}
+		if !errors.Is(err, test.want) {
+			t.Errorf("%s: pairing gave %v, want %v", test.name, err, test.want)
+		}
+		cancel()
+	}
+}
+
+func TestDialOfANameThatDoesNotResolve(t *testing.T) {
+	t.Parallel()
+	// Never answers, as for a .local name whose Mac is away.
+	silent := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	short, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer stop()
+	for name, test := range map[string]struct {
+		ctx      context.Context
+		resolver *net.Resolver
+		want     error
+	}{
+		"no such name": {t.Context(), resolverFor(), ErrNameNotFound},
+		"no answer":    {short, silent, ErrNameNotFound},
+		"cancelled":    {cancelled, silent, ErrUnreachable},
+	} {
+		if _, err := dialTCP(test.ctx, test.resolver, "mac.example.:2704"); !errors.Is(err, test.want) {
+			t.Errorf("%s: %v, want %v", name, err, test.want)
+		}
 	}
 }

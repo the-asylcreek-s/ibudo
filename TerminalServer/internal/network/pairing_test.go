@@ -361,7 +361,7 @@ func TestServerThatKeepsPairingWaiting(t *testing.T) {
 		client, rogue := net.Pipe()
 		go io.Copy(io.Discard, tls.Server(rogue, &tls.Config{Certificates: []tls.Certificate{identity.certificate}}))
 		start := time.Now()
-		if _, err := Pair(t.Context(), client, "K7QF-3MXD-9HTR", testBook); !errors.Is(err, ErrUnreachable) || time.Since(start) != pairLimit {
+		if _, err := Pair(t.Context(), client, "K7QF-3MXD-9HTR", testBook); !errors.Is(err, ErrSilent) || time.Since(start) != pairLimit {
 			t.Fatal(err, time.Since(start))
 		}
 	})

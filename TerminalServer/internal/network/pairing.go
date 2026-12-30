@@ -241,8 +241,8 @@ func Pair(ctx context.Context, conn net.Conn, code string, self Peer) (Paired, e
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	// The other Mac's key is not known yet. The proofs say who it is, not the certificate.
 	secured := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS13})
-	if secured.HandshakeContext(ctx) != nil {
-		return Paired{}, ErrUnreachable
+	if err := secured.HandshakeContext(ctx); err != nil {
+		return Paired{}, unanswered(ctx, err)
 	}
 	state := secured.ConnectionState()
 	exported, err := state.ExportKeyingMaterial(exporterLabel, nil, sha256.Size)
@@ -251,19 +251,24 @@ func Pair(ctx context.Context, conn net.Conn, code string, self Peer) (Paired, e
 	}
 	body, _ := json.Marshal(pairRequest{self, proof(code, "client", exported, self.ID)})
 	request, _ := http.NewRequest(http.MethodPost, "https://ibudo/v1/pair", bytes.NewReader(body))
-	if request.Write(secured) != nil {
-		return Paired{}, ErrUnreachable
+	if err := request.Write(secured); err != nil {
+		return Paired{}, unanswered(ctx, err)
 	}
 	response, err := http.ReadResponse(bufio.NewReader(io.LimitReader(secured, replyLimit)), request)
 	if err != nil {
-		return Paired{}, ErrUnreachable
+		return Paired{}, unanswered(ctx, err)
+	}
+	// Read before decoding, so that an answer cut short is not taken for another program's.
+	answer, err := io.ReadAll(response.Body)
+	if err != nil {
+		return Paired{}, unanswered(ctx, err)
 	}
 	var reply struct {
 		pairReply
 		Code string `json:"code"`
 	}
-	if json.NewDecoder(response.Body).Decode(&reply) != nil {
-		return Paired{}, ErrUnreachable
+	if json.Unmarshal(answer, &reply) != nil {
+		return Paired{}, ErrNotIbudo
 	}
 	if response.StatusCode != http.StatusOK {
 		for _, known := range []error{ErrWrongCode, ErrCodeExpired, ErrDuplicateServer, ErrInvalidRequest, ErrUnavailable} {
@@ -271,7 +276,10 @@ func Pair(ctx context.Context, conn net.Conn, code string, self Peer) (Paired, e
 				return Paired{}, known
 			}
 		}
-		return Paired{}, ErrUnreachable
+		if reply.Code == ErrOff.Error() {
+			return Paired{}, ErrRefused
+		}
+		return Paired{}, ErrNotIbudo
 	}
 	if !hmac.Equal(reply.Proof, proof(code, "server", exported, reply.InstallationID, reply.Secret)) {
 		return Paired{}, ErrWrongCode

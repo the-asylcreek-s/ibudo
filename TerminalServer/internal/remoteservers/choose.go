@@ -209,10 +209,15 @@ func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row,
 
 // reason names why no address worked, by what the user can best act on.
 func reason(codes []string) string {
-	for _, code := range []string{"not_paired", remoteViewerVersionLower, remoteServerVersionLower, "identity_mismatch"} {
+	for _, code := range []string{"not_paired", remoteViewerVersionLower, remoteServerVersionLower, "identity_mismatch",
+		"network_silent", "network_refused", "not_ibudo"} {
 		if slices.Contains(codes, code) {
 			return code
 		}
+	}
+	// A saved name often fails away from home, which says nothing if another address was tried.
+	if slices.Equal(slices.Compact(codes), []string{"name_not_found"}) {
+		return "name_not_found"
 	}
 	// The rest, such as public_address, say no more than that it failed.
 	return "network_unreachable"

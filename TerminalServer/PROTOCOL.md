@@ -2051,7 +2051,11 @@ reason codes can appear in a saved row where applicable.
 | `viewer_version_lower` | The viewer has the lower version in the first failed comparison. |
 | `remote_version_lower` | The remote has the lower version in the first failed comparison. |
 | `version_mismatch` | Legacy viewer helpers report an undirected terminal protocol mismatch. |
-| `network_unreachable` | No signed-in stream opened at the network address, or the check on it failed without a more specific diagnosis. |
+| `network_unreachable` | No signed-in stream opened at the network address, or the check on it failed without a more specific diagnosis. That includes no route, a TCP timeout, and a connection reset or closed half way, which a server that is stopping also does. |
+| `network_refused` | Nothing accepts connections at the network address (`ECONNREFUSED`), or the server answered 503 `network_off`. |
+| `network_silent` | TCP connected, then no TLS or HTTP answer came in time. |
+| `name_not_found` | The host name did not resolve, which for a `.local` name is a timeout. |
+| `not_ibudo` | Another program answered: its bytes are not TLS, or its HTTP answer is not an ibùdó server's. |
 | `public_address` | Adding only: the address is not private. A saved row whose name now resolves to a public address reports `network_unreachable`. |
 | `wrong_code` | The code is wrong or malformed. |
 | `code_expired` | The code has expired, was already used, or had too many wrong tries. |
@@ -2133,7 +2137,8 @@ and installation ID) wins, and the others are cancelled. A `typed` address in
 through a VPN, which can also carry the addresses of a home network. Each `lan`
 dial has 2.5 seconds, each `vpn` one 10, and the whole attempt 25. When nothing
 passes, the reason is the first of these that applies: `not_paired`, a version
-code, `identity_mismatch`, and `network_unreachable`.
+code, `identity_mismatch`, `network_silent`, `network_refused` and `not_ibudo`;
+then `name_not_found` if every try failed that way; else `network_unreachable`.
 
 A network connection keeps the same local socket and channels opened ahead,
 with one signed-in stream for each and no second forward. It opens few ahead,
