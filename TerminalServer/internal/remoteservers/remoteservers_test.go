@@ -61,7 +61,7 @@ func testSavedNetwork() *SavedNetwork {
 		Key: base64.RawURLEncoding.EncodeToString(make([]byte, 32)), Port: 2704,
 		Addresses: []hostapi.NetworkAddress{
 			{Address: "10.0.10.10", Kind: "lan"}, {Address: "fd00::1", Kind: "vpn"}, {Address: "mini.local", Kind: "lan"},
-		}, LastWorked: "10.0.10.10",
+		}, Typed: "10.0.10.10",
 	}
 }
 
@@ -122,7 +122,8 @@ func TestRemoteServersFileRowsNeedAProfileOrANetwork(t *testing.T) {
 		"short key":         func(n *SavedNetwork) { n.Key = n.Key[:42] },
 		"padded key":        func(n *SavedNetwork) { n.Key += "=" },
 		"no port":           func(n *SavedNetwork) { n.Port = 0 },
-		"no addresses":      func(n *SavedNetwork) { n.Addresses = nil },
+		"no addresses":      func(n *SavedNetwork) { n.Addresses, n.Typed = nil, "" },
+		"typed URL":         func(n *SavedNetwork) { n.Typed = "https://mini.local" },
 		"too many":          func(n *SavedNetwork) { n.Addresses = slices.Repeat(n.Addresses[:1], 33) },
 		"empty address":     func(n *SavedNetwork) { n.Addresses[0].Address = "" },
 		"address with port": func(n *SavedNetwork) { n.Addresses[0].Address = "mini.local:2704" },

@@ -75,11 +75,12 @@ func Load(path, localInstallation string) ([]SavedServer, error) {
 
 func validSavedNetwork(network *SavedNetwork) bool {
 	key, err := base64.RawURLEncoding.DecodeString(network.Key)
-	if err != nil || len(key) != 32 || network.Port == 0 || len(network.Addresses) == 0 || len(network.Addresses) > 32 {
+	if err != nil || len(key) != 32 || network.Port == 0 || len(network.Addresses) > addressLimit ||
+		network.Typed == "" && len(network.Addresses) == 0 || network.Typed != "" && !validHost(network.Typed) {
 		return false
 	}
 	for _, saved := range network.Addresses {
-		if !validHost(saved.Address) || saved.Kind != "lan" && saved.Kind != "vpn" {
+		if !validHost(saved.Address) || !validKind(saved.Kind) {
 			return false
 		}
 	}

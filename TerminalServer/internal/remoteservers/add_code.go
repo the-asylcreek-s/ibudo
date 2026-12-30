@@ -45,13 +45,12 @@ func (r *Registry) AddByCode(ctx context.Context, address, code, displayName str
 	if err != nil {
 		return Row{}, Failure{err.Error(), "connect"}
 	}
-	kind := network.AddressKind(conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr())
 	paired, err := network.Pair(ctx, conn, code, r.self)
 	if err != nil {
 		return Row{}, Failure{err.Error(), "pair"}
 	}
-	saved := SavedNetwork{Key: paired.Key, Port: port, Addresses: []hostapi.NetworkAddress{{Address: host, Kind: kind}}}
-	link, failure := connectDirect(ctx, r.installation, paired.Secret, saved)
+	saved := SavedNetwork{Key: paired.Key, Port: port, Typed: host}
+	link, failure := connectDirect(ctx, r.installation, paired.Secret, saved.Key, saved.Port, host)
 	if link != nil && link.Info.InstallationID != paired.Server.ID {
 		link.Close()
 		link, failure = nil, Failure{"identity_mismatch", "checkVersion"}

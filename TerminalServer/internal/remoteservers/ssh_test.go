@@ -162,7 +162,7 @@ func TestRemoteSSHForwardLifecycle(t *testing.T) {
 		if err := os.WriteFile(versions, fmt.Appendf(nil, "%d %d", fixture.terminal, fixture.host), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if code := checkRemoteServer(ctx, link); code != fixture.code {
+		if _, code := checkRemoteServer(ctx, link); code != fixture.code {
 			t.Fatalf("live probe %s returned %q, want %q", fixture.name, code, fixture.code)
 		}
 	}

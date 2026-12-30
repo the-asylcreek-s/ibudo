@@ -56,8 +56,8 @@ func TestRemoteServersAddByCode(t *testing.T) {
 	_, reader := openRemoteStream(t, added)
 	expectLine(t, reader, "remote\n")
 	saved := savedIn(t, dir)
-	if len(saved) != 1 || saved[0].ProfileID != "" || saved[0].Network.Addresses[0].Address != "127.0.0.1" ||
-		saved[0].Network.Addresses[0].Kind != "lan" {
+	if len(saved) != 1 || saved[0].ProfileID != "" || saved[0].Network.Typed != "127.0.0.1" ||
+		len(saved[0].Network.Addresses) != 0 {
 		t.Fatalf("saved: %+v", saved)
 	}
 	keys := filepath.Join(dir, keysName)

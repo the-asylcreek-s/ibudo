@@ -239,6 +239,8 @@ func probeLink(ctx context.Context, dial dialFunc, explain func() string, receiv
 	case remoteProbeUnavailable, remoteProbeTimedOut:
 		explained := explain()
 		if explained == "" && code == remoteProbeTimedOut && received.Load() != before {
+			// What the first check found about the addresses may be out of date by now.
+			pinned.Network = nil
 			return pinned, ""
 		}
 		code = cmp.Or(explained, "connection_lost")

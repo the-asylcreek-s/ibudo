@@ -95,6 +95,7 @@ func probeRemoteServer(ctx context.Context, dial dialFunc) (Probe, string) {
 		return Probe{}, "ssh_failed"
 	}
 	var info struct {
+		Network        *hostapi.NetworkInfo
 		Hostname       string
 		DeviceKind     string
 		OS             string
@@ -110,9 +111,10 @@ func probeRemoteServer(ctx context.Context, dial dialFunc) (Probe, string) {
 		return Probe{}, remoteProbeEpochChanged
 	}
 	return Probe{
-		Version{info.Hostname, remoteRange.Current, remoteRange.Minimum, hello.Build, hello.ServerVersion, info.DeviceKind},
-		response.Identity.ServerID,
-		response.Identity.Epoch,
+		Version:        Version{info.Hostname, remoteRange.Current, remoteRange.Minimum, hello.Build, hello.ServerVersion, info.DeviceKind},
+		InstallationID: response.Identity.ServerID,
+		Epoch:          response.Identity.Epoch,
+		Network:        info.Network,
 	}, ""
 }
 

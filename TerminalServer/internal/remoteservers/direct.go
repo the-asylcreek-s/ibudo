@@ -35,16 +35,16 @@ func (c linkConn) Close() error {
 }
 
 // connectDirect reaches the other Mac's server over the network.
-func connectDirect(ctx context.Context, id, secret string, saved SavedNetwork) (*Link, Failure) {
+func connectDirect(ctx context.Context, id, secret, key string, port uint16, host string) (*Link, Failure) {
 	if secret == "" {
 		return nil, Failure{"not_paired", "connect"}
 	}
 	ended, end := context.WithCancel(context.Background())
-	target, limit := net.JoinHostPort(saved.Addresses[0].Address, strconv.Itoa(int(saved.Port))), directDialLimit
+	target, limit := net.JoinHostPort(host, strconv.Itoa(int(port))), directDialLimit
 	dial := func(ctx context.Context) (linkConn, error) {
 		ctx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
-		conn, err := network.Dial(ctx, target, saved.Key, id, secret)
+		conn, err := network.Dial(ctx, target, key, id, secret)
 		if err != nil {
 			return linkConn{}, err
 		}

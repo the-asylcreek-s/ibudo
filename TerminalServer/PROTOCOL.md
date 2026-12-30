@@ -2005,8 +2005,8 @@ The payload has `profileID`, or both `address` and `code`; anything else is
 port, 2704 by default. An IPv6 address may be in brackets. Only private
 addresses are dialled, whatever a name resolves to. The server connects, pairs
 with the code (see Network connections), then opens a signed-in stream and checks
-versions. It saves the address as typed, without the port. Adds by code run one
-at a time.
+versions. It saves the address as typed, without the port, as `typed`. Adds by
+code run one at a time.
 
 A Mac has one row. If it is already saved, the row gets the new network part
 and secret, keeps its name and colour (`displayName` is ignored), is turned on
@@ -2102,15 +2102,22 @@ installation ID, colour, disabled state (`disabled: true` when off), and an
 optional `network` part:
 
 ```json
-{"key":"<base64url SHA-256, 43 characters>","port":2704,
- "addresses":[{"address":"10.0.10.10","kind":"lan"}],"lastWorked":"10.0.10.10"}
+{"key":"<base64url SHA-256, 43 characters>","port":2704,"typed":"10.0.10.10",
+ "addresses":[{"address":"10.0.10.10","kind":"lan"}]}
 ```
 
 A row needs a profile ID, a `network` part, or both, and no two rows share a
-profile ID. `network` has 1 to 32 addresses, each an IP address or a host name
-of at most 253 characters, of `kind` `lan` or `vpn`. It holds no secret.
+profile ID. `network` has `typed`, up to 32 `addresses`, or both. Each is an IP
+address or a host name of at most 253 characters, and an entry of `addresses`
+has a `kind`, `lan` or `vpn`. It holds no secret.
 `servers.list` leaves it out because any peer can list. A
 malformed or unreadable file leaves this registry unavailable.
+
+`addresses` are those the other Mac reports in `server.info`'s `network`. They
+and `port` are saved whenever a check, over any route, shows the saved `key`
+and something new. Only private IP addresses and names ending in `.local` are
+kept, and an address that is no longer reported is dropped. A list with none to
+keep, or another `key`, changes nothing. `typed` is never replaced by a report.
 
 The secrets are in `remote-server-keys.json` beside it, mode 0600:
 

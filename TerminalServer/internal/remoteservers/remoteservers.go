@@ -38,10 +38,11 @@ type SavedServer struct {
 }
 
 type SavedNetwork struct {
-	Key        string                   `json:"key"` // SHA-256 of the server's public key, base64url
-	Port       uint16                   `json:"port"`
-	Addresses  []hostapi.NetworkAddress `json:"addresses"`
-	LastWorked string                   `json:"lastWorked,omitempty"`
+	Key  string `json:"key"` // SHA-256 of the server's public key, base64url
+	Port uint16 `json:"port"`
+	// Typed is the address given when pairing. It stays when the reported ones replace the rest.
+	Typed     string                   `json:"typed,omitempty"`
+	Addresses []hostapi.NetworkAddress `json:"addresses,omitempty"` // as the other Mac last reported them
 }
 
 type remoteServerEndpoint struct {
@@ -77,6 +78,7 @@ type Probe struct {
 	Version
 	InstallationID string
 	Epoch          string
+	Network        *hostapi.NetworkInfo // as this check found it
 }
 
 type Link struct {
@@ -591,7 +593,8 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			failing = 0
 			remoteSocket = link.RemoteSocket
 			connectedAt := time.Now()
-			code = monitorRemoteServer(ctx, retry, kick, link)
+			r.learn(ctx, entry, link.Info.Network)
+			code = r.monitor(ctx, entry, retry, kick, link)
 			if time.Since(connectedAt) >= 30*time.Second || code == "" {
 				backoff = time.Second
 			}
@@ -657,8 +660,12 @@ func (r *Registry) open(ctx context.Context, row *Row, remoteSocket string) (*Li
 		profile, missing = r.loadProfile(ctx, row.ProfileID)
 		row.setProfile(profile)
 	}
-	if row.Network != nil {
-		link, failure := connectDirect(ctx, r.installation, r.secret(row.InstallationID), *row.Network)
+	if saved := row.Network; saved != nil {
+		host := saved.Typed
+		if len(saved.Addresses) > 0 {
+			host = saved.Addresses[0].Address
+		}
+		link, failure := connectDirect(ctx, r.installation, r.secret(row.InstallationID), saved.Key, saved.Port, host)
 		// The advice that goes with public_address only helps while adding.
 		if failure.Code == "public_address" {
 			failure.Code = "network_unreachable"
@@ -680,7 +687,7 @@ func (r *Registry) secret(installation string) string {
 	return r.secrets[installation]
 }
 
-func monitorRemoteServer(ctx context.Context, retry, kick <-chan struct{}, link *Link) string {
+func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, retry, kick <-chan struct{}, link *Link) string {
 	ticker := time.NewTicker(remoteProbePeriod)
 	defer ticker.Stop()
 	tick := ticker.C
@@ -696,7 +703,13 @@ func monitorRemoteServer(ctx context.Context, retry, kick <-chan struct{}, link 
 		probeCtx, cancel := context.WithCancel(ctx)
 		stopProbe = cancel
 		tick = nil
-		go func() { result <- checkRemoteServer(probeCtx, link) }()
+		go func() {
+			info, code := checkRemoteServer(probeCtx, link)
+			if code == "" {
+				r.learn(probeCtx, entry, info.Network)
+			}
+			result <- code
+		}()
 	}
 	for {
 		// A check in flight answers for the link, so a new reason to check waits for it.
@@ -731,18 +744,16 @@ func monitorRemoteServer(ctx context.Context, retry, kick <-chan struct{}, link 
 	}
 }
 
-func checkRemoteServer(ctx context.Context, link *Link) string {
+func checkRemoteServer(ctx context.Context, link *Link) (Probe, string) {
 	info, code := link.probe(ctx)
-	if code != "" {
-		return code
+	switch {
+	case code != "":
+	case info.InstallationID != link.Info.InstallationID:
+		code = "identity_mismatch"
+	case info.Epoch != link.Info.Epoch:
+		code = "connection_lost"
 	}
-	if info.InstallationID != link.Info.InstallationID {
-		return "identity_mismatch"
-	}
-	if info.Epoch != link.Info.Epoch {
-		return "connection_lost"
-	}
-	return ""
+	return info, code
 }
 
 func (row *Row) setConnected(link *Link) {
