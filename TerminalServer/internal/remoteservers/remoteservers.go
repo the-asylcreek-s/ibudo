@@ -22,6 +22,14 @@ const (
 	remoteProbePeriod = 15 * time.Second
 )
 
+// timing is when the registry tries and retries. Tests shorten it.
+type timing struct {
+	vpnAfter, sshAfter time.Duration // the head starts when connecting
+	firstRetry         time.Duration
+}
+
+var defaultTiming = timing{vpnAfter: 300 * time.Millisecond, sshAfter: 500 * time.Millisecond, firstRetry: time.Second}
+
 // remoteReconnectBudget bounds a run of failed reconnects. It sums attempt and
 // backoff time rather than wall time, so time asleep does not use it up.
 var remoteReconnectBudget = 10 * time.Minute
@@ -91,6 +99,7 @@ type Link struct {
 	Suspect      <-chan struct{} // a reason to check the link at once
 	probe        func(context.Context) (Probe, string)
 	Close        func()
+	rt           *route // over the network, what serve puts behind a socket
 }
 
 type remoteServerEntry struct {
@@ -122,6 +131,8 @@ type Registry struct {
 	codes        chan struct{} // holds one add by code at a time
 	loadProfile  func(context.Context, string) (sshprofile.Profile, string)
 	connect      remoteServerConnect
+	dial         networkDial
+	timing       timing
 	networkUp    func() bool
 	invalidate   func() uint64
 	record       func(activity.Event)
@@ -141,12 +152,16 @@ func New(dir string, self network.Peer, invalidate func() uint64, record func(ac
 	return r
 }
 
-func newRegistry(dir, installation string, invalidate func() uint64, record func(activity.Event), loadProfile func(context.Context, string) (sshprofile.Profile, string), connect remoteServerConnect, networkUp func() bool) *Registry {
+// configure is for tests, and runs before any server starts.
+func newRegistry(dir, installation string, invalidate func() uint64, record func(activity.Event), loadProfile func(context.Context, string) (sshprofile.Profile, string), connect remoteServerConnect, networkUp func() bool, configure ...func(*Registry)) *Registry {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Registry{
 		path: filepath.Join(dir, "remote-servers.json"), keysPath: filepath.Join(dir, keysName), installation: installation, invalidate: invalidate, record: record,
 		loadProfile: loadProfile, connect: connect, networkUp: networkUp, ctx: ctx, cancel: cancel, adding: make(map[string]*remoteServerAdd),
-		codes: make(chan struct{}, 1),
+		codes: make(chan struct{}, 1), dial: dialDirect, timing: defaultTiming,
+	}
+	for _, change := range configure {
+		change(r)
 	}
 	saved, err := Load(r.path, installation)
 	r.unavailable = err != nil
@@ -551,7 +566,7 @@ func (r *Registry) giveUp(ctx context.Context, entry *remoteServerEntry, code st
 }
 
 func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retry, kick <-chan struct{}, row Row, link *Link) {
-	backoff := time.Second
+	backoff := r.timing.firstRetry
 	var failing time.Duration
 	var remoteSocket string
 	// The saved row can change while this runs, so it is read again when it matters.
@@ -573,15 +588,13 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			attempt, cancel := context.WithTimeout(ctx, remoteAddTimeout)
 			row.SavedServer = saved()
 			link, code = r.open(attempt, &row, remoteSocket)
-			if link != nil && link.Info.InstallationID != row.InstallationID {
-				link.Close()
-				link, code, remoteSocket = nil, "identity_mismatch", ""
-			}
 			cancel()
 			if link == nil {
+				if code == "identity_mismatch" {
+					remoteSocket = ""
+				}
 				// Time spent offline says nothing about the other Mac, so it does not count.
-				// Neither does having been removed from it.
-				if code != "not_paired" && r.networkUp() {
+				if r.networkUp() {
 					failing += min(time.Since(started), remoteAddTimeout)
 				}
 			} else {
@@ -591,12 +604,13 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 		}
 		if link != nil {
 			failing = 0
-			remoteSocket = link.RemoteSocket
+			// A network link has none, and SSH may take over again.
+			remoteSocket = cmp.Or(link.RemoteSocket, remoteSocket)
 			connectedAt := time.Now()
 			r.learn(ctx, entry, link.Info.Network)
 			code = r.monitor(ctx, entry, retry, kick, link)
 			if time.Since(connectedAt) >= 30*time.Second || code == "" {
-				backoff = time.Second
+				backoff = r.timing.firstRetry
 			}
 			row.Endpoint, row.Route = nil, ""
 			if code == "" {
@@ -608,7 +622,8 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			link.Close()
 			link = nil
 		} else {
-			if failing >= remoteReconnectBudget {
+			// A Mac reached over the network comes and goes, so it is never turned off.
+			if failing >= remoteReconnectBudget && saved().Network == nil {
 				r.giveUp(ctx, entry, code)
 				return
 			}
@@ -627,9 +642,9 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			select {
 			case <-ctx.Done():
 			case <-retry:
-				backoff, failing = time.Second, 0
+				backoff, failing = r.timing.firstRetry, 0
 			case <-kicked:
-				backoff = time.Second
+				backoff = r.timing.firstRetry
 			case <-expired:
 				backoff = min(2*backoff, 30*time.Second)
 				if r.networkUp() {
@@ -650,35 +665,6 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			r.publish(ctx, entry, row)
 		}
 	}
-}
-
-// open connects over the network, or failing that over SSH, and names the reason if neither works.
-func (r *Registry) open(ctx context.Context, row *Row, remoteSocket string) (*Link, string) {
-	var profile sshprofile.Profile
-	var missing string
-	if row.ProfileID != "" {
-		profile, missing = r.loadProfile(ctx, row.ProfileID)
-		row.setProfile(profile)
-	}
-	if saved := row.Network; saved != nil {
-		host := saved.Typed
-		if len(saved.Addresses) > 0 {
-			host = saved.Addresses[0].Address
-		}
-		link, failure := connectDirect(ctx, r.installation, r.secret(row.InstallationID), saved.Key, saved.Port, host)
-		// The advice that goes with public_address only helps while adding.
-		if failure.Code == "public_address" {
-			failure.Code = "network_unreachable"
-		}
-		if link != nil || row.ProfileID == "" {
-			return link, failure.Code
-		}
-	}
-	if missing != "" {
-		return nil, missing
-	}
-	link, failure := r.connect(ctx, profile, remoteSocket)
-	return link, failure.Code
 }
 
 func (r *Registry) secret(installation string) string {

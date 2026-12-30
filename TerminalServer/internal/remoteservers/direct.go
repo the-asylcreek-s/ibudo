@@ -34,13 +34,11 @@ func (c linkConn) Close() error {
 	return c.Conn.Close()
 }
 
-// connectDirect reaches the other Mac's server over the network.
-func connectDirect(ctx context.Context, id, secret, key string, port uint16, host string) (*Link, Failure) {
-	if secret == "" {
-		return nil, Failure{"not_paired", "connect"}
-	}
+// dialDirect reaches the other Mac's server at one address. The link is checked but not yet
+// served, so that one that loses a race costs no socket and no ready channels.
+func dialDirect(ctx context.Context, id, secret, key string, port uint16, host string, first time.Duration) (*Link, Failure) {
 	ended, end := context.WithCancel(context.Background())
-	target, limit := net.JoinHostPort(host, strconv.Itoa(int(port))), directDialLimit
+	target, limit := net.JoinHostPort(host, strconv.Itoa(int(port))), first
 	dial := func(ctx context.Context) (linkConn, error) {
 		ctx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
@@ -83,12 +81,6 @@ func connectDirect(ctx context.Context, id, secret, key string, port uint16, hos
 		return nil, Failure{code, phase}
 	}
 
-	directory, err := os.MkdirTemp("/tmp", "ibudo-forward-")
-	if err != nil {
-		end()
-		return nil, Failure{"network_unreachable", "connect"}
-	}
-	socket := filepath.Join(directory, "s")
 	// No process ends when a network link is lost. A stream that cannot be opened is the sign.
 	suspect := make(chan struct{}, 1)
 	var down atomic.Bool
@@ -107,14 +99,8 @@ func connectDirect(ctx context.Context, id, secret, key string, port uint16, hos
 		down.Store(false)
 		return conn, nil
 	}}
-	f, err := startFront(socket, rt)
-	if err != nil {
-		end()
-		_ = os.RemoveAll(directory)
-		return nil, Failure{"network_unreachable", "connect"}
-	}
 	return &Link{
-		Info: info, SocketPath: socket, Route: network.AddressKind(reached.AddrPort().Addr()), Suspect: suspect,
+		Info: info, Route: network.AddressKind(reached.AddrPort().Addr()), Suspect: suspect, rt: rt, Close: end,
 		probe: func(ctx context.Context) (Probe, string) {
 			return probeLink(ctx, check, func() string {
 				if errors.Is(dialErr, network.ErrNotPaired) {
@@ -123,9 +109,31 @@ func connectDirect(ctx context.Context, id, secret, key string, port uint16, hos
 				return ""
 			}, &rt.typing.received, info)
 		},
-		Close: func() {
-			f.stop()
-			_ = os.RemoveAll(directory)
-		},
 	}, Failure{}
+}
+
+// serve puts a network link behind a socket of its own. An SSH link has one already.
+func (l *Link) serve() Failure {
+	if l.rt == nil {
+		return Failure{}
+	}
+	fail := func() Failure {
+		l.Close()
+		return Failure{"network_unreachable", "connect"}
+	}
+	directory, err := os.MkdirTemp("/tmp", "ibudo-forward-")
+	if err != nil {
+		return fail()
+	}
+	socket := filepath.Join(directory, "s")
+	f, err := startFront(socket, l.rt)
+	if err != nil {
+		_ = os.RemoveAll(directory)
+		return fail()
+	}
+	l.SocketPath, l.Close = socket, func() {
+		f.stop()
+		_ = os.RemoveAll(directory)
+	}
+	return Failure{}
 }

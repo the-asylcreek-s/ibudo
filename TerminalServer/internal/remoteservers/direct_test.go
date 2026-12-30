@@ -278,18 +278,16 @@ func TestRemoteServersWaitForTheUserWhenNotPaired(t *testing.T) {
 	mac := newTestMac(t)
 	saved, _ := mac.pair(t)
 	paired := mac.relay.accepted.Load()
-	var counted atomic.Int32
 	registry := newRegistry(savedDirect(t, saved, "an old secret"), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
-		// Asked only to count an attempt towards giving up.
-		func() bool { counted.Add(1); return true })
+		func() bool { return true }, func(r *Registry) { r.timing.firstRetry = 10 * time.Millisecond })
 	t.Cleanup(registry.Close)
 	waitForRow(t, registry, "offline", "not_paired")
 
 	registry.Kick()
 	// Longer than the wait before the first retry after any other failure.
-	time.Sleep(1200 * time.Millisecond)
-	if got := mac.relay.accepted.Load() - paired; got != 1 || counted.Load() != 0 {
-		t.Fatalf("dials = %d, counted = %d, want 1 and 0", got, counted.Load())
+	time.Sleep(50 * time.Millisecond)
+	if got := mac.relay.accepted.Load() - paired; got != 1 {
+		t.Fatalf("dials = %d, want 1", got)
 	}
 	if code := registry.Retry(saved.ID); code != "" {
 		t.Fatal(code)

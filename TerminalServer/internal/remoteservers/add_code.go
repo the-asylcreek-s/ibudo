@@ -50,10 +50,14 @@ func (r *Registry) AddByCode(ctx context.Context, address, code, displayName str
 		return Row{}, Failure{err.Error(), "pair"}
 	}
 	saved := SavedNetwork{Key: paired.Key, Port: port, Typed: host}
-	link, failure := connectDirect(ctx, r.installation, paired.Secret, saved.Key, saved.Port, host)
-	if link != nil && link.Info.InstallationID != paired.Server.ID {
-		link.Close()
-		link, failure = nil, Failure{"identity_mismatch", "checkVersion"}
+	// Giving up on this check costs the user the code, so it gets longer than a race allows.
+	link, failure := expect(paired.Server.ID, func(ctx context.Context) (*Link, Failure) {
+		return r.dial(ctx, r.installation, paired.Secret, saved.Key, saved.Port, host, remoteProbeDeadline)
+	})(ctx)
+	if link != nil {
+		if failure = link.serve(); failure.Code != "" {
+			link = nil
+		}
 	}
 	return r.savePaired(ctx, paired.Server.ID, paired.Secret, &saved, displayName, link, failure)
 }

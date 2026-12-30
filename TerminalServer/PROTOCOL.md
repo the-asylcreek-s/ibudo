@@ -2129,15 +2129,27 @@ A secret is saved before the row that needs it and deleted after its row. An
 unreadable keys file leaves SSH rows working; network rows are `not_paired`,
 and only pairing again writes over the file.
 
-A row with a network part is tried over the network first, at its first
-address, and then over SSH if it has a profile. A network connection keeps the
-same local socket and channels opened ahead, with one signed-in stream for each
-and no second forward. The address is resolved once, when connecting. When a
-stream cannot be opened the link is checked at once instead of at the next
-check. A row that is `not_paired` and has no profile stays offline without
-retrying, and `servers.kick` does nothing for it: `servers.retry`, turning it
-off and on, or adding it again tries once more. It does not count towards
-turning the server off.
+Connecting tries every way to the Mac, in stages: first the `lan` addresses,
+names and `typed`; 300 ms later the `vpn` addresses; 500 ms after those, SSH,
+if the row has a profile. A stage starts at once when nothing before it is
+still running. The first try that passes the full check (key, versions and
+installation ID) wins, and the others are cancelled. A `typed` address in
+`100.64.0.0/10` counts as `vpn`. Each network dial has 2.5 seconds, and the
+whole attempt 25. When nothing passes, the reason is the first of these that
+applies: `not_paired`, a version code, `identity_mismatch`, SSH's own code when
+there is a profile, and `network_unreachable`. So a Mac that refuses this one's
+secret but answers over SSH is connected over SSH.
+
+A network connection keeps the same local socket and channels opened ahead,
+with one signed-in stream for each and no second forward. A name is resolved
+once, when connecting. When a stream cannot be opened the link is checked at
+once instead of at the next check. A row that is `not_paired` and has no
+profile stays offline without retrying, and `servers.kick` does nothing for it:
+`servers.retry`, turning it off and on, or adding it again tries once more.
+
+A row without a network part is turned off after about 10 minutes of failed
+reconnects, and records `remote_server.reconnect_gave_up`. A row with one is
+never turned off by itself, as such a Mac comes and goes.
 
 The daemon
 reloads saved rows at startup, leaves disabled rows off without starting
