@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -29,6 +30,8 @@ func dialTCP(ctx context.Context, resolver *net.Resolver, address string) (net.C
 	var private atomic.Bool // the dialer tries IPv4 and IPv6 side by side
 	dialer := net.Dialer{
 		Resolver: resolver,
+		// A quiet stream on a path that has gone ends after 30 s, not when TCP gives up.
+		KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 15 * time.Second, Interval: 5 * time.Second, Count: 3},
 		// This sees each address a name resolved to, just before connecting to it, so a name
 		// cannot resolve to something else between a check and the connection.
 		ControlContext: func(_ context.Context, _, target string, _ syscall.RawConn) error {
