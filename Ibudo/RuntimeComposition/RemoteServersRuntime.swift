@@ -51,6 +51,7 @@ final class RemoteServersRuntime {
 
   let service: RemoteServersService
   private let profilesService: ServerSSHService
+  let networkAccess: NetworkAccessRuntime
   private let viewStateLogger = Logger(subsystem: "com.ibudo.app", category: "SessionViewState")
   private(set) var snapshot: RemoteServersSnapshot?
   private(set) var snapshotRevision = 0
@@ -488,6 +489,7 @@ final class RemoteServersRuntime {
     self.loadLayout = loadLayout
     service = RemoteServersService(client: client)
     profilesService = ServerSSHService(client: client)
+    networkAccess = NetworkAccessRuntime(client: client, pasteboard: pasteboard)
   }
 
   func configureWorkspaceLoading(

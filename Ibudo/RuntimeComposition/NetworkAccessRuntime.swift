@@ -1,0 +1,209 @@
+import AppKit
+import Foundation
+import IbudoCore
+import IbudoServices
+import Observation
+
+/// What Settings shows about letting other devices in to this Mac.
+@MainActor @Observable
+final class NetworkAccessRuntime {
+  struct Pairing {
+    enum Step {
+      case starting
+      case code(NetworkPairingCode)
+      /// Cancelled, or used up by wrong tries.
+      case used
+      case failed(String)
+    }
+
+    /// Each device's `addedAt` when the sheet opened.
+    let known: [String: String]
+    var step = Step.starting
+    /// Reads started up to this one may have been answered before the code existed.
+    var readsAtCode = 0
+  }
+
+  private let service: NetworkAccessService
+  private let pasteboard: NSPasteboard
+  private(set) var state: NetworkAccessState?
+  private var identity: ServerIdentity?
+  private var pendingEnabled: Bool?
+  private var saveFailure: String?
+  var removalFailure: String?
+  private(set) var pairing: Pairing?
+  @ObservationIgnored private var reads = 0
+  @ObservationIgnored var now: () -> Date = { Date() }
+
+  init(client: ServerServiceClient, pasteboard: NSPasteboard) {
+    service = NetworkAccessService(client: client)
+    self.pasteboard = pasteboard
+  }
+
+  var isEnabled: Bool { pendingEnabled ?? state?.enabled ?? false }
+  var isSaving: Bool { pendingEnabled != nil }
+
+  var switchFailure: String? {
+    if let saveFailure { return saveFailure }
+    guard let state, let error = state.error else { return nil }
+    return error == "port_in_use" ? Self.portInUse(state.port) : Self.saveFailure(enabling: true)
+  }
+
+  /// Runs while the page is up. A server without network connections leaves `state` empty.
+  func observe() async {
+    while !Task.isCancelled {
+      do {
+        reads += 1
+        let read = reads
+        guard let reading = try await service.read() else {
+          state = nil
+          return
+        }
+        try Task.checkCancellation()
+        apply(reading, read: read)
+        while try await service.waitForChanges(after: reading.cursor) == reading.cursor {
+          try Task.checkCancellation()
+        }
+      } catch {
+        guard !Task.isCancelled else { return }
+        do {
+          try await Task.sleep(for: RemoteServersRuntime.retryDelayForTesting ?? .seconds(1))
+        } catch { return }
+      }
+    }
+  }
+
+  private func apply(_ reading: ServerServiceResult<NetworkAccessState>, read: Int) {
+    let state = reading.value
+    self.state = state
+    identity = reading.cursor.identity
+    if pendingEnabled == state.enabled { pendingEnabled = nil }
+
+    guard let pairing, case .code(let code) = pairing.step, read > pairing.readsAtCode else {
+      return
+    }
+    let codeActive = state.pairing != nil
+    let devices = Dictionary(uniqueKeysWithValues: state.devices.map { ($0.id, $0.addedAt) })
+    if Self.hasPaired(codeActive: codeActive, known: pairing.known, devices: devices) {
+      self.pairing = nil
+    } else if !codeActive, secondsLeft(for: code) != nil {
+      // An expired code is gone too; the sheet tells that from the clock.
+      self.pairing?.step = .used
+    }
+  }
+
+  /// A code that is gone paired a device if one is new, or has paired again.
+  nonisolated static func hasPaired(
+    codeActive: Bool, known: [String: String], devices: [String: String]
+  ) -> Bool {
+    !codeActive && devices.contains { known[$0.key] != $0.value }
+  }
+
+  func setEnabled(_ enabled: Bool) {
+    guard pendingEnabled == nil, let identity else { return }
+    pendingEnabled = enabled
+    saveFailure = nil
+    Task {
+      do { try await service.setEnabled(enabled, identity: identity) } catch {
+        pendingEnabled = nil
+        saveFailure = Self.saveFailure(enabling: enabled)
+      }
+    }
+  }
+
+  func remove(_ device: PairedDevice) {
+    guard let identity else { return }
+    Task {
+      do { try await service.removeDevice(device.id, identity: identity) } catch {
+        removalFailure = "ibùdó could not remove \(device.name). Try again."
+      }
+    }
+  }
+
+  func openPairing() {
+    guard let state else { return }
+    pairing = Pairing(
+      known: Dictionary(uniqueKeysWithValues: state.devices.map { ($0.id, $0.addedAt) }))
+    requestCode()
+  }
+
+  func requestCode() {
+    guard let identity else { return }
+    pairing?.step = .starting
+    Task {
+      do {
+        let code = try await service.startPairing(identity: identity)
+        // The sheet was closed while the code was being made.
+        guard pairing != nil else { return cancelCode() }
+        pairing?.step = .code(code)
+        pairing?.readsAtCode = reads
+      } catch {
+        pairing?.step = .failed(pairingFailure(error))
+      }
+    }
+  }
+
+  func closePairing() {
+    guard let step = pairing?.step else { return }
+    pairing = nil
+    switch step {
+    case .starting, .code: cancelCode()
+    case .used, .failed: break
+    }
+  }
+
+  private func cancelCode() {
+    guard let identity else { return }
+    // A code that could not be cancelled still expires by itself.
+    Task { try? await service.cancelPairing(identity: identity) }
+  }
+
+  /// The link is only for pasting into the address field on the other Mac.
+  func copyLink() {
+    guard case .code(let code) = pairing?.step else { return }
+    var link = URLComponents()
+    link.scheme = "ibudo"
+    link.host = "pair"
+    link.queryItems = [
+      URLQueryItem(name: "address", value: code.address),
+      URLQueryItem(name: "code", value: code.code),
+    ]
+    guard let text = link.string else { return }
+    _ = pasteboard.replaceContents(withText: text)
+  }
+
+  /// Whole seconds until the code stops working. Nil once it has.
+  func secondsLeft(for code: NetworkPairingCode) -> Int? {
+    guard let expiry = ISO8601Timestamp.date(from: code.expiresAt) else { return nil }
+    let seconds = Int(expiry.timeIntervalSince(now()).rounded(.up))
+    return seconds > 0 ? seconds : nil
+  }
+
+  func summary(of device: PairedDevice) -> String {
+    if device.connected {
+      return ["Connected", device.route?.title].compactMap { $0 }.joined(separator: " · ")
+    }
+    guard let lastSeen = device.lastSeenAt.flatMap(ISO8601Timestamp.date(from:)) else {
+      return "Not connected yet"
+    }
+    let formatter = RelativeDateTimeFormatter()
+    formatter.locale = Locale(identifier: "en_GB")
+    let now = now()
+    // The formatter calls the present "in 0 seconds".
+    return "Last seen "
+      + formatter.localizedString(for: min(lastSeen, now - 1), relativeTo: now)
+  }
+
+  private func pairingFailure(_ error: Error) -> String {
+    if case ServerServiceError.remote(let code, _) = error {
+      if code == "network_off" { return "Allow connections over the network is off." }
+      if code == "port_in_use", let state { return Self.portInUse(state.port) }
+    }
+    return "ibùdó could not make a code. Try again."
+  }
+
+  private static func portInUse(_ port: Int) -> String { "Another app is using port \(port)." }
+
+  private static func saveFailure(enabling: Bool) -> String {
+    "ibùdó could not turn this \(enabling ? "on" : "off"). Try again."
+  }
+}
