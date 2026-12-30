@@ -122,8 +122,9 @@ type testMac struct {
 	server  *network.Server
 	relay   *testRelay
 	frames  atomic.Pointer[remoteProbeFrames]
-	serving atomic.Int32 // streams it has not finished with
-	reply   string       // what an open stream is told first, "remote" if empty
+	serving atomic.Int32  // streams it has not finished with
+	reply   string        // what an open stream is told first, "remote" if empty
+	hold    chan struct{} // if set, nothing is answered until it is closed
 	// provision answers network.provision, which only an SSH stand-in is asked.
 	provision func(network.Peer) (network.Provisioned, error)
 }
@@ -150,6 +151,9 @@ func newTestMac(t *testing.T) *testMac {
 func (m *testMac) serve(conn net.Conn) {
 	m.serving.Add(1)
 	defer m.serving.Add(-1)
+	if m.hold != nil {
+		<-m.hold
+	}
 	reader := bufio.NewReader(conn)
 	line, err := reader.ReadString('\n')
 	if line == helloLine {

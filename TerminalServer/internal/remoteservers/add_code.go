@@ -49,9 +49,6 @@ func (r *Registry) AddByCode(ctx context.Context, address, code, displayName str
 	if err != nil {
 		return Row{}, Failure{err.Error(), "pair"}
 	}
-	if r.deniesKey(ctx, paired.Server.ID, paired.Key) {
-		return Row{}, Failure{"identity_mismatch", "checkVersion"}
-	}
 	saved := SavedNetwork{Key: paired.Key, Port: port, Typed: host}
 	// Giving up on this check costs the user the code, so it gets longer than a race allows.
 	link, failure := expect(paired.Server.ID, func(ctx context.Context) (*Link, Failure) {
@@ -62,13 +59,20 @@ func (r *Registry) AddByCode(ctx context.Context, address, code, displayName str
 			link = nil
 		}
 	}
+	if link != nil {
+		// Just before saving, as the other Mac chooses how long the rest takes.
+		if refused := r.confirmKey(ctx, paired.Server.ID, paired.Key); refused.Code != "" {
+			link.Close()
+			return Row{}, refused
+		}
+	}
 	return r.savePaired(ctx, paired.Server.ID, paired.Secret, &saved, displayName, link, failure)
 }
 
-// deniesKey asks a saved server that is connected over SSH, and has no saved key yet, whether key
+// confirmKey asks a saved server that is connected over SSH, and has no saved key yet, whether key
 // is its own. A Mac that pairs only claims its installation ID, and must not take over the row of
 // another.
-func (r *Registry) deniesKey(ctx context.Context, installation, key string) bool {
+func (r *Registry) confirmKey(ctx context.Context, installation, key string) Failure {
 	var endpoint *remoteServerEndpoint
 	r.mu.Lock()
 	for _, entry := range r.entries {
@@ -78,10 +82,16 @@ func (r *Registry) deniesKey(ctx context.Context, installation, key string) bool
 	}
 	r.mu.Unlock()
 	if endpoint == nil {
-		return false
+		return Failure{}
 	}
 	info, code := probeRemoteServer(ctx, dialUnix(endpoint.SocketPath))
-	return code == "" && (info.Network == nil || info.Network.Key != key)
+	switch {
+	case code != "":
+		return Failure{"connection_lost", "checkVersion"}
+	case info.Network == nil || info.Network.Key != key:
+		return Failure{"identity_mismatch", "checkVersion"}
+	}
+	return Failure{}
 }
 
 // savePaired puts a pairing into the registry. link is nil when the check after it failed.
@@ -102,19 +112,20 @@ func (r *Registry) savePaired(ctx context.Context, installation, secret string, 
 	var row Row
 	if index >= 0 {
 		row = r.entries[index].row
-		if row.Network != nil && row.Network.Key != saved.Key {
-			return Row{}, Failure{"identity_mismatch", "checkVersion"}
-		}
-		// The other Mac has already replaced the old secret, so the new one is saved even when
-		// the check failed.
+	}
+	// The other Mac has already replaced the secret of a row that had one, so there the new one is
+	// saved even when the check failed.
+	switch {
+	case row.Network != nil && row.Network.Key != saved.Key:
+		return Row{}, Failure{"identity_mismatch", "checkVersion"}
+	case row.Network == nil && link == nil:
+		return Row{}, failure
+	case row.Network == nil && (ctx.Err() != nil || r.ctx.Err() != nil):
+		return Row{}, Failure{"network_unreachable", "checkVersion"}
+	}
+	if index >= 0 {
 		row.setConnecting()
 	} else {
-		if link == nil {
-			return Row{}, failure
-		}
-		if ctx.Err() != nil || r.ctx.Err() != nil {
-			return Row{}, Failure{"network_unreachable", "checkVersion"}
-		}
 		id, err := hostapi.NewUUID()
 		if err != nil || len(r.entries)+len(r.adding) >= remoteServerLimit {
 			return Row{}, Failure{"registry_unavailable", "checkVersion"}

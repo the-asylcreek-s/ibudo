@@ -2046,16 +2046,18 @@ and secret, keeps its name and colour (`displayName` is ignored), is turned on
 and reconnects. That is also how a Mac that reports `not_paired` is added
 again. This Mac itself is `duplicate_server`.
 
-The Mac that pairs only claims its installation ID. A row that has a `network`
-part therefore stays as it is when the key is not the saved one, and so does one
-that is connected over SSH when `server.info` there does not show that key. Both
-fail with `identity_mismatch`. Any other row without a `network` part takes the
-new one without a check.
+The Mac that pairs only claims its installation ID. So a row that has a
+`network` part stays as it is, with `identity_mismatch`, when the key is not the
+saved one. For a row without that part, the saved Mac is asked over SSH just
+before the save if it is connected. The row stays as it is unless `server.info`
+there shows the same key: `identity_mismatch` for another key or none, and
+`connection_lost` for no answer. If it is not connected it cannot be asked, and
+the row takes the new part.
 
 The other Mac replaces its secret when pairing succeeds. So when the check
-after it fails, a saved row keeps the new secret and network part and the Add
-still returns the failure; a new Mac is not saved. After a lost reply, adding
-again with a new code gives the same row.
+after it fails, a row that had a `network` part keeps the new secret and network
+part and the Add still returns the failure; otherwise nothing is saved. After a
+lost reply, adding again with a new code gives the same row.
 
 Add and Rename trim surrounding whitespace from display names. Invalid UTF-8
 or a trimmed name over 255 bytes fails with `invalid_request`. Rename also
@@ -2077,7 +2079,8 @@ A network address is of the kind the other Mac reports for it. One it does not
 report is `vpn` in `100.64.0.0/10` and `lan` otherwise.
 Optional fields are `color` (`#RRGGBB`, owner GUI only), `disabled` (`true`
 when turned off; omitted when enabled), `profileLabel` and
-`target` from the most recently loaded SSH profile, and `hostname`,
+`target` from the most recently loaded SSH profile (absent once a reconnect
+finds it deleted), and `hostname`,
 `protocolVersion`, `minimumProtocolVersion`, `build`, `serverVersion`, and `deviceKind` from the last
 verified probe in this process. `local` carries the same optional `minimumProtocolVersion`;
 clients that do not know it ignore it. A row gets the least-used default colour on its first successful
