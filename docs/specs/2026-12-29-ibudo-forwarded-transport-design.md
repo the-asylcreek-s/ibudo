@@ -217,7 +217,7 @@ T3 Code does this well, and it needs no mesh-specific code. That is how it finds
 - When connecting, try the home network at once and VPN 300 ms later. The last route that worked is not remembered: at home it changes nothing, and away it would save 300 ms.
 - An address counts as VPN when this Mac reaches it through a tunnel, even a home address: a NetBird network can carry those too.
 - Open few channels ahead and more with use, and give a VPN address 10 seconds. Opening 32 at once choked a NetBird relay, and it never connected.
-- While connected over a VPN, look for the home network about every minute, and at once when this Mac wakes or its network returns. Connect it beside the current one, then move new streams over. Leave an address alone for a few minutes if it keeps failing.
+- While connected over a VPN, look for the home network about every minute, and at once when this Mac wakes or its network changes. Connect it beside the current one, then move new streams over. Leave an address alone for a few minutes if it keeps failing.
 - Check the other server's key before sending the secret. A private address on another network can belong to someone else's machine.
 
 Changing route does not reload the app, because the socket path and the server ID stay the same. Open panes keep their stream until it ends or its route drops, and then reattach as they do today.

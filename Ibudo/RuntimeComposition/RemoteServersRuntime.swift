@@ -546,7 +546,7 @@ final class RemoteServersRuntime {
     networkWatch = NetworkRecoveryWatch { [weak self] in self?.networkMayHaveChanged() }
   }
 
-  /// Wake or network return: the server checks its links, and workspaces that failed to load try again.
+  /// Wake or a network change: the server checks its links, and workspaces that failed to load try again.
   func networkMayHaveChanged() {
     guard !isQuitting, let identity else { return }
     Task { [service] in try? await service.kick(identity: identity) }
