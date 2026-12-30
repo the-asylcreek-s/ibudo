@@ -1973,8 +1973,9 @@ down connections from earlier epochs are pruned.
 ### Saved remote servers
 
 `server.info.methods` advertises `servers.list`, `servers.add`, `servers.retry`,
-`servers.remove`, `servers.setColor`, `servers.rename`, `servers.setEnabled`, and `servers.kick`. All eight require the
-expected local host identity. Any peer can list. The seven mutations require the direct signed
+`servers.remove`, `servers.setColor`, `servers.rename`, `servers.setEnabled`, `servers.kick`,
+`servers.setProfile`, and `servers.removeProfile`. All ten require the
+expected local host identity. Any peer can list. The nine mutations require the direct signed
 owner GUI.
 Send these requests to the viewing Mac's local server.
 
@@ -1988,6 +1989,8 @@ Send these requests to the viewing Mac's local server.
 | `servers.setColor` | `{"id":"<row UUID>","color":"#RRGGBB"}` | `{}`. Saves the row's colour (stored upper case) and advances the cursor. An absent row fails with `registry_unavailable`. |
 | `servers.rename` | `{"id":"<row UUID>","displayName":"Studio Mac"}` | `{}`. Saves the name and advances the cursor when the name changes. An absent row fails with `registry_unavailable`. |
 | `servers.setEnabled` | `{"id":"<row UUID>","enabled":true}` | `{}`. Saves the enabled state and advances the cursor when it changes. Turning a row off stops the owned local forward, withdraws its endpoint, clears any offline reason, and stops reconnecting. Turning it on resumes connecting with the same row and installation pin. An absent row fails with `registry_unavailable`. |
+| `servers.setProfile` | `{"id":"<row UUID>","profileID":"<UUID>"}` | `{}`. Gives the row an SSH profile once a connection with it reaches the same Mac. See Changing the SSH route. |
+| `servers.removeProfile` | `{"id":"<row UUID>"}` | `{}`. Leaves the row with its network routes. See Changing the SSH route. |
 
 #### Adding with an SSH profile
 
@@ -1995,8 +1998,24 @@ The Add runs SSH discovery, forwarding, and the wire probe. A repeated Add for a
 saved profile returns its current row. In-flight Adds for the same profile share
 the first request's attempt. Disconnect cancels that attempt unless the save
 commits first. A profile that leads to a Mac saved only over the network is put
-on that row, which keeps its name, colour and state. The SSH connection that
-proved it is closed, and the connection in use stays.
+on that row, which keeps its name and colour, as `servers.setProfile` does.
+
+#### Changing the SSH route
+
+`servers.setProfile` connects with the profile, with the time limit and phases
+of an Add, and saves nothing unless the Mac answers with the row's installation
+ID. A row that is off or connected over the network keeps the connection in use,
+and the SSH one that proved the profile is closed. Any other row carries on with
+the new SSH connection. The profile the row already has succeeds without
+connecting.
+
+`servers.removeProfile` fails with `last_route` when the row has no `network`
+part, and succeeds when it has no profile. `profileLabel` and `target` leave with
+the profile. A row that is off or connected over the network keeps the connection
+in use. A row connected over SSH first needs a network connection to the same
+server run: it then carries on with that one, and without one nothing changes and
+the error is `network_unreachable`. A row that is connecting or offline starts
+over without the profile.
 
 #### Adding with a code
 
@@ -2067,14 +2086,15 @@ reason codes can appear in a saved row where applicable.
 | `viewer_version_lower` | The viewer has the lower version in the first failed comparison. |
 | `remote_version_lower` | The remote has the lower version in the first failed comparison. |
 | `version_mismatch` | Legacy viewer helpers report an undirected terminal protocol mismatch. |
-| `network_unreachable` | No signed-in stream opened at the network address, or the check on it failed without a more specific diagnosis. |
+| `network_unreachable` | No signed-in stream opened at the network address, or the check on it failed without a more specific diagnosis. `servers.removeProfile` found no network route to move to. |
 | `public_address` | Adding only: the address is not private. A saved row whose name now resolves to a public address reports `network_unreachable`. |
 | `wrong_code` | The code is wrong or malformed. |
 | `code_expired` | The code has expired, was already used, or had too many wrong tries. |
 | `network_unavailable` | The other Mac could not save the pairing. |
 | `not_paired` | The other Mac refuses this one's secret, or none is saved. |
-| `identity_mismatch` | A saved server's endpoint answered with a different installation ID, or a network address answered with a different key. Retry keeps the original pin. |
-| `duplicate_server` | A new profile reached this Mac's installation or one already saved. |
+| `identity_mismatch` | A saved server's endpoint or a profile being set on it answered with a different installation ID, or a network address answered with a different key. Retry keeps the original pin. |
+| `duplicate_server` | A new profile reached this Mac's installation or one already saved, or another row has the profile. |
+| `last_route` | `servers.removeProfile` on a row that has no network route. |
 | `connection_lost` | An established connection ended, its health probe failed without a specific diagnosis, or its remote epoch changed. |
 | `registry_unavailable` | The registry is invalid or unreadable, could not be saved, is stopping, or has reached its 64-row limit. |
 

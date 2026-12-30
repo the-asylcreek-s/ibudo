@@ -737,3 +737,67 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 		t.Fatal("final On did not connect after original forward finished closing")
 	}
 }
+
+func TestRemoteServersProfileMethods(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	h, err := newHostServices(dir, "local-epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect := func(context.Context, sshprofile.Profile, string) (*remoteservers.Link, remoteservers.Failure) {
+		return &remoteservers.Link{
+			Info:       remoteservers.Probe{InstallationID: testRemoteInstallation, Epoch: testRemoteEpoch},
+			SocketPath: "/tmp/fake/forward", Exited: make(chan struct{}), Close: func() {},
+		}, remoteservers.Failure{}
+	}
+	profileReader := func(_ context.Context, id string) (sshprofile.Profile, string) {
+		return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
+	}
+	registry := remoteservers.New(dir, h.peer(), h.invalidateRemoteServers, nil, profileReader, connect)
+	h.remoteServers = registry
+	t.Cleanup(registry.Close)
+	row, failure := registry.Add(context.Background(), testRemoteProfileID, "")
+	if failure.Code != "" {
+		t.Fatal(failure)
+	}
+	call := func(owner bool, method, payload string) hostapi.Response {
+		ctx := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: owner})
+		return h.execute(ctx, hostapi.Request{Version: 1, ID: "fixture", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
+	}
+	var info hostapi.Info
+	if got := call(true, "server.info", "{}"); json.Unmarshal(got.Result, &info) != nil ||
+		!slices.Contains(info.Methods, "servers.setProfile") || !slices.Contains(info.Methods, "servers.removeProfile") {
+		t.Fatalf("not advertised: %s", got.Result)
+	}
+
+	const other = "E644173E-436D-4202-AC5B-12314CBD29E4"
+	set := fmt.Sprintf(`{"id":%q,"profileID":%q}`, row.ID, other)
+	remove := fmt.Sprintf(`{"id":%q}`, row.ID)
+	for method, payload := range map[string]string{"servers.setProfile": set, "servers.removeProfile": remove} {
+		if got := call(false, method, payload); got.Error == nil || got.Error.Code != "local_owner_required" {
+			t.Fatalf("unauthorized %s: %+v", method, got)
+		}
+	}
+	for method, payloads := range map[string][]string{
+		"servers.setProfile": {"null", remove, set[:len(set)-1] + `,"x":1}`, `{"id":"x","profileID":"` + other + `"}`,
+			`{"id":"` + row.ID + `","profileID":"x"}`},
+		"servers.removeProfile": {"null", set, `{"id":"x"}`},
+	} {
+		for _, payload := range payloads {
+			if got := call(true, method, payload); got.Error == nil || got.Error.Code != "invalid_request" {
+				t.Errorf("%s accepted %s: %+v", method, payload, got)
+			}
+		}
+	}
+
+	changed := call(true, "servers.setProfile", set)
+	if rows, _ := registry.List(); changed.Error != nil || string(changed.Result) != "{}" ||
+		changed.Revision != h.currentRevision() || rows[0].ProfileID != other {
+		t.Fatalf("setProfile: %+v, %+v", changed, rows)
+	}
+	refused := call(true, "servers.removeProfile", remove)
+	if refused.Error == nil || refused.Error.Code != "last_route" {
+		t.Fatalf("removeProfile: %+v", refused)
+	}
+}

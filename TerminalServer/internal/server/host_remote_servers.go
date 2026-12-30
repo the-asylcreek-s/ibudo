@@ -115,6 +115,15 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 			return h.remoteServers.AddByCode(ctx, address, request.Code, name)
 		}
 		return nil, remoteservers.Failure{Code: "invalid_request"}
+	case "servers.setProfile":
+		var request struct {
+			ID        string `json:"id"`
+			ProfileID string `json:"profileID"`
+		}
+		if hostapi.Decode(payload, &request) != nil || !hostapi.ValidUUID(request.ID) || !hostapi.ValidUUID(request.ProfileID) {
+			return nil, remoteservers.Failure{Code: "invalid_request"}
+		}
+		return struct{}{}, h.remoteServers.SetProfile(ctx, request.ID, request.ProfileID)
 	case "servers.rename":
 		var request struct {
 			ID          string `json:"id"`
@@ -153,8 +162,11 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 		if hostapi.Decode(payload, &request) != nil || !hostapi.ValidUUID(request.ID) {
 			return nil, remoteservers.Failure{Code: "invalid_request"}
 		}
-		if method == "servers.retry" {
+		switch method {
+		case "servers.retry":
 			return struct{}{}, remoteservers.Failure{Code: h.remoteServers.Retry(request.ID)}
+		case "servers.removeProfile":
+			return struct{}{}, h.remoteServers.RemoveProfile(ctx, request.ID)
 		}
 		return struct{}{}, remoteservers.Failure{Code: h.remoteServers.Remove(request.ID)}
 	}

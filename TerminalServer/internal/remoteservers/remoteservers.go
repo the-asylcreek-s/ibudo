@@ -160,9 +160,7 @@ type Registry struct {
 }
 
 func New(dir string, self network.Peer, invalidate func() uint64, record func(activity.Event), loadProfile func(context.Context, string) (sshprofile.Profile, string), connect remoteServerConnect) *Registry {
-	r := newRegistry(dir, self.ID, invalidate, record, loadProfile, connect, localNetworkUp)
-	r.self = self
-	return r
+	return newRegistry(dir, self.ID, invalidate, record, loadProfile, connect, localNetworkUp, func(r *Registry) { r.self = self })
 }
 
 // configure is for tests, and runs before any server starts.
@@ -273,11 +271,7 @@ func (r *Registry) finishAdd(profileID string, pending *remoteServerAdd, row Row
 }
 
 func (r *Registry) connectAndSave(ctx context.Context, profileID, displayName string, pending *remoteServerAdd) (Row, Failure) {
-	profile, code := r.loadProfile(ctx, profileID)
-	if code != "" {
-		return Row{}, Failure{code, "connect"}
-	}
-	link, failure := r.connect(ctx, profile, "")
+	profile, link, failure := r.connectProfile(ctx, profileID)
 	if failure.Code != "" {
 		return Row{}, failure
 	}
@@ -295,6 +289,10 @@ func (r *Registry) connectAndSave(ctx context.Context, profileID, displayName st
 	if link.Info.InstallationID == r.installation {
 		return Row{}, Failure{"duplicate_server", "checkVersion"}
 	}
+	// SetProfile may have given a row this profile meanwhile.
+	if r.profileUsed(profileID) {
+		return Row{}, Failure{"duplicate_server", "checkVersion"}
+	}
 	for _, entry := range r.entries {
 		if entry.row.InstallationID != link.Info.InstallationID {
 			continue
@@ -302,27 +300,10 @@ func (r *Registry) connectAndSave(ctx context.Context, profileID, displayName st
 		if entry.row.ProfileID != "" {
 			return Row{}, Failure{"duplicate_server", "checkVersion"}
 		}
-		// A Mac saved only over the network gains a second way in. The link has proved the
-		// profile and is closed, and the one in use stays.
-		rows := r.savedRows("")
-		for i := range rows {
-			if rows[i].ID == entry.row.ID {
-				rows[i].ProfileID = profileID
-			}
+		var failure Failure
+		if saved, failure = r.giveProfile(entry, profileID, profile, link); failure.Code != "" {
+			return Row{}, failure
 		}
-		if Save(r.path, rows) != nil {
-			return Row{}, Failure{"registry_unavailable", "checkVersion"}
-		}
-		entry.row.ProfileID = profileID
-		entry.row.setProfile(profile)
-		// An offline row may be waiting for the user, and this is the user.
-		if entry.row.Status == "offline" {
-			select {
-			case entry.retry <- struct{}{}:
-			default:
-			}
-		}
-		r.invalidate()
 		r.finishAdd(profileID, pending, entry.row, Failure{})
 		return entry.row, Failure{}
 	}
@@ -357,6 +338,35 @@ func (r *Registry) savedRows(excluding string) []SavedServer {
 		}
 	}
 	return rows
+}
+
+// save writes the saved rows with changed in place of the one with its ID. It is called while
+// holding mu.
+func (r *Registry) save(changed SavedServer) error {
+	rows := r.savedRows("")
+	for i := range rows {
+		if rows[i].ID == changed.ID {
+			rows[i] = changed
+		}
+	}
+	return Save(r.path, rows)
+}
+
+// find is called while holding mu.
+func (r *Registry) find(id string) *remoteServerEntry {
+	id = strings.ToUpper(id)
+	for _, entry := range r.entries {
+		if entry.row.ID == id {
+			return entry
+		}
+	}
+	return nil
+}
+
+func (r *Registry) saved(entry *remoteServerEntry) SavedServer {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return entry.row.SavedServer
 }
 
 func (r *Registry) Retry(id string) string {
@@ -501,6 +511,16 @@ func (r *Registry) start(row Row, link *Link) {
 	r.launchSupervisor(entry, row, link)
 }
 
+// restart stops the supervisor, publishes row and carries on with link, if there is one. It is
+// called while holding mu.
+func (r *Registry) restart(entry *remoteServerEntry, row Row, link *Link) {
+	if entry.stop != nil {
+		entry.stop()
+	}
+	entry.row = row
+	r.launchSupervisor(entry, row, link)
+}
+
 // launchSupervisor is called while holding mu.
 func (r *Registry) launchSupervisor(entry *remoteServerEntry, row Row, link *Link) {
 	if entry.avoided == nil {
@@ -542,11 +562,11 @@ func (r *Registry) publish(ctx context.Context, entry *remoteServerEntry, row Ro
 		if row.Status == "connected" && entry.row.Color == "" {
 			_ = r.saveColor(entry, r.nextColor())
 		}
-		row.SavedServer = entry.row.SavedServer
 		// So may the profile, which the supervisor loads only for its next attempt.
-		if row.ProfileLabel == "" {
+		if row.ProfileID != entry.row.ProfileID || row.ProfileLabel == "" {
 			row.ProfileLabel, row.Target = entry.row.ProfileLabel, entry.row.Target
 		}
+		row.SavedServer = entry.row.SavedServer
 		entry.row = row
 		r.invalidate()
 	}
@@ -586,12 +606,6 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 	backoff := r.timing.firstRetry
 	var failing time.Duration
 	var remoteSocket string
-	// The saved row can change while this runs, so it is read again when it matters.
-	saved := func() SavedServer {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		return entry.row.SavedServer
-	}
 	for {
 		if ctx.Err() != nil {
 			if link != nil {
@@ -603,7 +617,8 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 		if link == nil {
 			started := time.Now()
 			attempt, cancel := context.WithTimeout(ctx, remoteAddTimeout)
-			row.SavedServer = saved()
+			// The saved row can change while this runs, so it is read again when it matters.
+			row.SavedServer = r.saved(entry)
 			link, code = r.open(attempt, entry, &row, remoteSocket)
 			cancel()
 			if link == nil {
@@ -640,7 +655,7 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			link = nil
 		} else {
 			// A Mac reached over the network comes and goes, so it is never turned off.
-			if failing >= r.timing.budget && saved().Network == nil {
+			if failing >= r.timing.budget && r.saved(entry).Network == nil {
 				r.giveUp(ctx, entry, code)
 				return
 			}
@@ -653,7 +668,7 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			expired, kicked := timer.C, kick
 			// A Mac that no longer accepts this one, and has no other way in, waits for the
 			// user: Retry, turning it off and on, or adding it again.
-			if code == "not_paired" && saved().ProfileID == "" {
+			if code == "not_paired" && r.saved(entry).ProfileID == "" {
 				expired, kicked = nil, nil
 			}
 			select {
@@ -695,6 +710,14 @@ func (row *Row) setConnected(link *Link) {
 	row.Status, row.Reason = "connected", nil
 	row.Endpoint = &remoteServerEndpoint{link.SocketPath, link.Info.Epoch}
 	row.Route, row.address = cmp.Or(link.Route, "ssh"), link.reached
+}
+
+func (row *Row) setConnecting() {
+	row.Status, row.Reason, row.Endpoint, row.Route = "connecting", nil, nil, ""
+}
+
+func (row *Row) offOrOverNetwork() bool {
+	return row.Status == "off" || row.Status == "connected" && row.Route != "ssh"
 }
 
 func (row *Row) setProfile(profile sshprofile.Profile) {

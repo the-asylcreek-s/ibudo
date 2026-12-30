@@ -158,8 +158,8 @@ func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row,
 	var missing string
 	if row.ProfileID != "" {
 		profile, missing = r.loadProfile(ctx, row.ProfileID)
-		row.setProfile(profile)
 	}
+	row.setProfile(profile)
 	var local, vpn, ssh, avoided []attempt
 	var codes []string
 	if saved := row.Network; saved != nil {

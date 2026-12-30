@@ -299,7 +299,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			info.ChangeDomains = []string{string(hostapi.DomainTools)}
 		}
 		if h.remoteServers != nil {
-			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick")
+			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick", "servers.setProfile", "servers.removeProfile")
 		}
 		if h.network != nil {
 			info.Methods = append(info.Methods, "network.read", "network.setEnabled", "network.removeDevice", "network.startPairing", "network.cancelPairing", "network.provision")
@@ -329,7 +329,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		}
 		h.invalidate(hostapi.DomainTerminalPolicy)
 		result = struct{}{}
-	case "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick":
+	case "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick", "servers.setProfile", "servers.removeProfile":
 		var failure remoteservers.Failure
 		result, failure = h.executeRemoteServers(ctx, req.Method, req.Payload)
 		if failure.Code != "" {

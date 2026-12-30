@@ -129,9 +129,7 @@ func checkRemoteServer(ctx context.Context, link *Link) (Probe, string) {
 // look tries, at once, every address that could be better than the route in use. It returns the
 // best link to the same server run, not yet served, or nil.
 func (r *Registry) look(ctx context.Context, entry *remoteServerEntry, current Probe, kind string) *Link {
-	r.mu.Lock()
-	saved := entry.row.SavedServer
-	r.mu.Unlock()
+	saved := r.saved(entry)
 	if saved.Network == nil {
 		return nil
 	}

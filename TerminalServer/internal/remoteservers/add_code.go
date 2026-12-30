@@ -82,7 +82,7 @@ func (r *Registry) savePaired(ctx context.Context, installation, secret string, 
 		// The other Mac has already replaced the old secret, so the new one is saved even when
 		// the check failed.
 		row = r.entries[index].row
-		row.Status, row.Reason, row.Endpoint, row.Route = "connecting", nil, nil, ""
+		row.setConnecting()
 	} else {
 		if link == nil {
 			return Row{}, failure
@@ -117,12 +117,7 @@ func (r *Registry) savePaired(ctx context.Context, installation, secret string, 
 	if index < 0 {
 		r.start(row, link)
 	} else {
-		entry := r.entries[index]
-		if entry.stop != nil {
-			entry.stop()
-		}
-		entry.row = row
-		r.launchSupervisor(entry, row, link)
+		r.restart(r.entries[index], row, link)
 	}
 	kept = true
 	r.invalidate()
