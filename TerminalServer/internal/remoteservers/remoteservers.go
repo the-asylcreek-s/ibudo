@@ -22,13 +22,19 @@ const (
 	remoteProbePeriod = 15 * time.Second
 )
 
-// timing is when the registry tries and retries. Tests shorten it.
+// timing is when the registry tries, retries and looks for better. Tests shorten it.
 type timing struct {
 	vpnAfter, sshAfter time.Duration // the head starts when connecting
 	firstRetry         time.Duration
+	look               time.Duration // between looks for a better route
+	// A network address that fails within proven of being taken is left alone for avoid.
+	proven, avoid time.Duration
 }
 
-var defaultTiming = timing{vpnAfter: 300 * time.Millisecond, sshAfter: 500 * time.Millisecond, firstRetry: time.Second}
+var defaultTiming = timing{
+	vpnAfter: 300 * time.Millisecond, sshAfter: 500 * time.Millisecond, firstRetry: time.Second,
+	look: time.Minute, proven: time.Minute, avoid: 5 * time.Minute,
+}
 
 // remoteReconnectBudget bounds a run of failed reconnects. It sums attempt and
 // backoff time rather than wall time, so time asleep does not use it up.
@@ -99,7 +105,10 @@ type Link struct {
 	Suspect      <-chan struct{} // a reason to check the link at once
 	probe        func(context.Context) (Probe, string)
 	Close        func()
-	rt           *route // over the network, what serve puts behind a socket
+	// Over the network, the address or name dialled and the IP that answered.
+	host, reached string
+	rt            *route // over the network, what serve puts behind a socket
+	front         *front // of a served link, whose route can change
 }
 
 type remoteServerEntry struct {
@@ -108,6 +117,8 @@ type remoteServerEntry struct {
 	kick  chan struct{}
 	stop  context.CancelFunc
 	done  chan struct{}
+	// Network addresses to leave alone until a time. It outlasts a reconnect.
+	avoided map[string]time.Time
 }
 
 type Failure struct {
@@ -489,6 +500,9 @@ func (r *Registry) start(row Row, link *Link) {
 
 // launchSupervisor is called while holding mu.
 func (r *Registry) launchSupervisor(entry *remoteServerEntry, row Row, link *Link) {
+	if entry.avoided == nil {
+		entry.avoided = make(map[string]time.Time)
+	}
 	prevDone := entry.done
 	ctx, cancel := context.WithCancel(r.ctx)
 	retry := make(chan struct{}, 1)
@@ -587,7 +601,7 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			started := time.Now()
 			attempt, cancel := context.WithTimeout(ctx, remoteAddTimeout)
 			row.SavedServer = saved()
-			link, code = r.open(attempt, &row, remoteSocket)
+			link, code = r.open(attempt, entry, &row, remoteSocket)
 			cancel()
 			if link == nil {
 				if code == "identity_mismatch" {
@@ -608,7 +622,7 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			remoteSocket = cmp.Or(link.RemoteSocket, remoteSocket)
 			connectedAt := time.Now()
 			r.learn(ctx, entry, link.Info.Network)
-			code = r.monitor(ctx, entry, retry, kick, link)
+			code = r.monitor(ctx, entry, &row, retry, kick, link)
 			if time.Since(connectedAt) >= 30*time.Second || code == "" {
 				backoff = r.timing.firstRetry
 			}
@@ -671,75 +685,6 @@ func (r *Registry) secret(installation string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.secrets[installation]
-}
-
-func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, retry, kick <-chan struct{}, link *Link) string {
-	ticker := time.NewTicker(remoteProbePeriod)
-	defer ticker.Stop()
-	tick := ticker.C
-	result := make(chan string, 1)
-	var stopProbe context.CancelFunc
-	defer func() {
-		if stopProbe != nil {
-			stopProbe()
-			<-result
-		}
-	}()
-	startProbe := func() {
-		probeCtx, cancel := context.WithCancel(ctx)
-		stopProbe = cancel
-		tick = nil
-		go func() {
-			info, code := checkRemoteServer(probeCtx, link)
-			if code == "" {
-				r.learn(probeCtx, entry, info.Network)
-			}
-			result <- code
-		}()
-	}
-	for {
-		// A check in flight answers for the link, so a new reason to check waits for it.
-		suspect := link.Suspect
-		if tick == nil {
-			suspect = nil
-		}
-		select {
-		case <-ctx.Done():
-			return ""
-		case <-retry:
-			return ""
-		case <-link.Exited:
-			return "connection_lost"
-		case <-tick:
-			startProbe()
-		case <-suspect:
-			startProbe()
-		case <-kick:
-			// A probe already in flight answers for the link.
-			if tick != nil {
-				startProbe()
-			}
-		case code := <-result:
-			stopProbe()
-			stopProbe = nil
-			if code != "" {
-				return code
-			}
-			tick = ticker.C
-		}
-	}
-}
-
-func checkRemoteServer(ctx context.Context, link *Link) (Probe, string) {
-	info, code := link.probe(ctx)
-	switch {
-	case code != "":
-	case info.InstallationID != link.Info.InstallationID:
-		code = "identity_mismatch"
-	case info.Epoch != link.Info.Epoch:
-		code = "connection_lost"
-	}
-	return info, code
 }
 
 func (row *Row) setConnected(link *Link) {

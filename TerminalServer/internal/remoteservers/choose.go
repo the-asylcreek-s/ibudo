@@ -20,11 +20,11 @@ type networkDial func(ctx context.Context, id, secret, key string, port uint16, 
 type attempt func(context.Context) (*Link, Failure)
 
 type stage struct {
-	after time.Duration // since the stage before it started
+	after time.Duration // since the stage before it started; 0 waits until nothing runs
 	tries []attempt
 }
 
-// race starts the stages in turn, each after its wait or as soon as nothing is running, and
+// race starts the stages in turn, each when it is due or as soon as nothing is running, and
 // returns the first link any try makes. Otherwise it returns the code of each failure.
 func race(ctx context.Context, workers *sync.WaitGroup, stages ...stage) (*Link, []string) {
 	stages = slices.DeleteFunc(stages, func(s stage) bool { return len(s.tries) == 0 })
@@ -45,7 +45,7 @@ func race(ctx context.Context, workers *sync.WaitGroup, stages ...stage) (*Link,
 			}()
 		}
 		stages, due = stages[1:], nil
-		if len(stages) > 0 {
+		if len(stages) > 0 && stages[0].after > 0 {
 			due = time.After(stages[0].after)
 		}
 	}
@@ -115,16 +115,16 @@ func expect(installation string, try attempt) attempt {
 	}
 }
 
-// open tries every way to the server, the local network first, then VPN, then SSH, and names
-// the reason if none works.
-func (r *Registry) open(ctx context.Context, row *Row, remoteSocket string) (*Link, string) {
+// open tries every way to the server, the local network first, then VPN, then SSH, then the
+// addresses being avoided, and names the reason if none works.
+func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, row *Row, remoteSocket string) (*Link, string) {
 	var profile sshprofile.Profile
 	var missing string
 	if row.ProfileID != "" {
 		profile, missing = r.loadProfile(ctx, row.ProfileID)
 		row.setProfile(profile)
 	}
-	var local, vpn, ssh []attempt
+	var local, vpn, ssh, avoided []attempt
 	var codes []string
 	if saved := row.Network; saved != nil {
 		if secret := r.secret(row.InstallationID); secret == "" {
@@ -132,9 +132,12 @@ func (r *Registry) open(ctx context.Context, row *Row, remoteSocket string) (*Li
 		} else {
 			for _, candidate := range saved.candidates() {
 				try := expect(row.InstallationID, r.over(*saved, secret, candidate.Address))
-				if candidate.Kind == "vpn" {
+				switch {
+				case r.avoiding(entry, candidate.Address):
+					avoided = append(avoided, try)
+				case candidate.Kind == "vpn":
 					vpn = append(vpn, try)
-				} else {
+				default:
 					local = append(local, try)
 				}
 			}
@@ -155,7 +158,8 @@ func (r *Registry) open(ctx context.Context, row *Row, remoteSocket string) (*Li
 			return link, failure
 		})
 	}
-	link, failed := race(ctx, &r.workers, stage{tries: local}, stage{r.timing.vpnAfter, vpn}, stage{r.timing.sshAfter, ssh})
+	link, failed := race(ctx, &r.workers,
+		stage{tries: local}, stage{r.timing.vpnAfter, vpn}, stage{r.timing.sshAfter, ssh}, stage{tries: avoided})
 	if link == nil {
 		return nil, reason(append(codes, failed...), sshCode)
 	}

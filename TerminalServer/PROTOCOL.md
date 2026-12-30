@@ -1983,7 +1983,7 @@ Send these requests to the viewing Mac's local server.
 | `servers.list` | `{}` | `{"colorPalette":["#3B82F6",...],"local":{"hostname":"book","protocolVersion":3,"minimumProtocolVersion":3,"build":"...","serverVersion":"0.1.0","deviceKind":"mini"},"servers":[row]}`. Minimum protocol version, build, server version and device kind are optional. Only the direct signed owner GUI receives `colorPalette` and row colours; other peers get neither. An empty registry returns `"servers":[]`. |
 | `servers.add` | `{"profileID":"<UUID>","displayName":"Studio Mac"}` or `{"address":"mini.local","code":"ABCD-EFGH-JKLM","displayName":"Studio Mac"}` | A saved row. The optional display name defaults to the probed hostname when omitted or blank. A new Add waits up to 25 seconds, then pins and saves the result. See Adding with an SSH profile and Adding with a code. |
 | `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected forward or wakes an offline row. Retry during an active connection attempt, on an off row, or for an absent row succeeds without starting another attempt. |
-| `servers.kick` | `{}` | `{}`. Called when this Mac wakes or its network returns. Every running row probes its link now, keeping it when the probe passes, and a row waiting to reconnect retries at once. Off rows stay off, and a kick does not reset the reconnect budget. |
+| `servers.kick` | `{}` | `{}`. Called when this Mac wakes or its network returns. Every running row probes its link now, keeping it when the probe passes, and looks for a better route. A row waiting to reconnect retries at once. Off rows stay off, and a kick does not reset the reconnect budget. |
 | `servers.remove` | `{"id":"<row UUID>"}` | `{}`. Saves the removal, withdraws the endpoint, and stops the owned local forward. An absent row succeeds. |
 | `servers.setColor` | `{"id":"<row UUID>","color":"#RRGGBB"}` | `{}`. Saves the row's colour (stored upper case) and advances the cursor. An absent row fails with `registry_unavailable`. |
 | `servers.rename` | `{"id":"<row UUID>","displayName":"Studio Mac"}` | `{}`. Saves the name and advances the cursor when the name changes. An absent row fails with `registry_unavailable`. |
@@ -2146,6 +2146,16 @@ once, when connecting. When a stream cannot be opened the link is checked at
 once instead of at the next check. A row that is `not_paired` and has no
 profile stays offline without retrying, and `servers.kick` does nothing for it:
 `servers.retry`, turning it off and on, or adding it again tries once more.
+
+While a row is connected over something worse than `lan`, the daemon looks for
+better every 60 seconds and on `servers.kick`. It tries the addresses of a
+better kind at once and takes the best that passes the check and reaches the
+same server run (installation ID and epoch). The local socket, and so the row's
+`endpoint`, stays, and `route` changes. New streams use the new way. Open ones
+stay on the old way until they end, which is closed after the last. A link that
+fails still ends as a whole: its streams are cut and the next link has a new
+socket. A network address that fails within a minute of being taken is left
+alone for 5 minutes, and connecting tries it only when nothing else works.
 
 A row without a network part is turned off after about 10 minutes of failed
 reconnects, and records `remote_server.reconnect_gave_up`. A row with one is

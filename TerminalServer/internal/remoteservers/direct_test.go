@@ -2,6 +2,7 @@ package remoteservers
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,39 @@ type testRelay struct {
 	address  string
 	silent   atomic.Bool
 	accepted atomic.Int32
+	mu       sync.Mutex
+	refusing bool
+	conns    []net.Conn
+}
+
+// refuse ends every connection and each new one, until accept.
+func (r *testRelay) refuse() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.refusing = true
+	for _, conn := range r.conns {
+		_ = conn.Close()
+	}
+	r.conns = nil
+}
+
+func (r *testRelay) accept() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.refusing = false
+}
+
+// keep tracks the two ends of a connection, unless the relay refuses them.
+func (r *testRelay) keep(client, server net.Conn) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.refusing {
+		_ = client.Close()
+		_ = server.Close()
+		return false
+	}
+	r.conns = append(r.conns, client, server)
+	return true
 }
 
 func startTestRelay(t *testing.T, target string) *testRelay {
@@ -39,13 +73,10 @@ func startTestRelay(t *testing.T, target string) *testRelay {
 	}
 	relay := &testRelay{address: listener.Addr().String()}
 	var accepting, passing sync.WaitGroup
-	var conns []net.Conn
 	t.Cleanup(func() {
 		_ = listener.Close()
 		accepting.Wait()
-		for _, conn := range conns {
-			_ = conn.Close()
-		}
+		relay.refuse()
 		passing.Wait()
 	})
 	pass := func(to, from net.Conn) {
@@ -76,7 +107,9 @@ func startTestRelay(t *testing.T, target string) *testRelay {
 				_ = client.Close()
 				continue
 			}
-			conns = append(conns, client, server)
+			if !relay.keep(client, server) {
+				continue
+			}
 			passing.Go(func() { pass(server, client) })
 			passing.Go(func() { pass(client, server) })
 		}
@@ -90,6 +123,7 @@ type testMac struct {
 	relay   *testRelay
 	frames  atomic.Pointer[remoteProbeFrames]
 	serving atomic.Int32 // streams it has not finished with
+	reply   string       // what an open stream is told first, "remote" if empty
 }
 
 func newTestMac(t *testing.T) *testMac {
@@ -126,9 +160,9 @@ func (m *testMac) serve(conn net.Conn) {
 	case strings.Contains(line, `"method":"server.info"`):
 		_, _ = io.WriteString(conn, frames.info)
 	default:
-		// Any other request stays open until the other side ends it.
-		_, _ = io.WriteString(conn, "remote\n")
-		_, _ = io.Copy(io.Discard, reader)
+		// Any other request stays open and is echoed until the other side ends it.
+		_, _ = io.WriteString(conn, cmp.Or(m.reply, "remote")+"\n")
+		_, _ = io.Copy(conn, reader)
 	}
 }
 

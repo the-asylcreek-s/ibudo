@@ -101,6 +101,7 @@ func dialDirect(ctx context.Context, id, secret, key string, port uint16, host s
 	}}
 	return &Link{
 		Info: info, Route: network.AddressKind(reached.AddrPort().Addr()), Suspect: suspect, rt: rt, Close: end,
+		host: host, reached: reached.AddrPort().Addr().Unmap().String(),
 		probe: func(ctx context.Context) (Probe, string) {
 			return probeLink(ctx, check, func() string {
 				if errors.Is(dialErr, network.ErrNotPaired) {
@@ -131,7 +132,7 @@ func (l *Link) serve() Failure {
 		_ = os.RemoveAll(directory)
 		return fail()
 	}
-	l.SocketPath, l.Close = socket, func() {
+	l.SocketPath, l.front, l.Close = socket, f, func() {
 		f.stop()
 		_ = os.RemoveAll(directory)
 	}

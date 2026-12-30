@@ -213,7 +213,7 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile
 		return nil, Failure{"ssh_failed", "connect"}
 	}
 	return &Link{
-		Info: info, SocketPath: socket, RemoteSocket: remoteSocket, Exited: process.done,
+		Info: info, SocketPath: socket, RemoteSocket: remoteSocket, Exited: process.done, front: f,
 		Close: func() {
 			f.stop()
 			_ = os.RemoveAll(directory)
