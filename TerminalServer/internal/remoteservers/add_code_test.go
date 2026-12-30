@@ -178,6 +178,25 @@ func TestRemoteServersAddByCodeCannotTakeOverAnotherMac(t *testing.T) {
 	})
 }
 
+func TestRemoteServersAddByCodeCancelledSavesNothing(t *testing.T) {
+	t.Parallel()
+	mac := newTestMac(t)
+	dir := t.TempDir()
+	registry := codeRegistry(t, dir, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	registry.dial = func(ctx context.Context, _, _, _ string, _ uint16, _ string, _ time.Duration) (*Link, Failure) {
+		cancel() // while the paired Mac is being checked
+		<-ctx.Done()
+		return nil, Failure{"network_unreachable", "connect"}
+	}
+	if _, failure := registry.AddByCode(ctx, mac.relay.address, mac.code(t), ""); failure.Code == "" {
+		t.Fatal("a cancelled Add succeeded")
+	}
+	if rows := savedIn(t, dir); len(rows) != 0 || len(loadKeys(filepath.Join(dir, keysName))) != 0 {
+		t.Fatalf("saved: %+v", rows)
+	}
+}
+
 func TestRemoteServersAddByCodeTwiceAtOnce(t *testing.T) {
 	t.Parallel()
 	mac := newTestMac(t)
