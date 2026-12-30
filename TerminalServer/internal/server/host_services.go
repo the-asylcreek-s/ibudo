@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ibudo-remote/portscan"
@@ -66,6 +67,7 @@ type hostServices struct {
 	waitTimeout               time.Duration // changes.wait limit; zero means changesWaitTimeout. Tests set it.
 	homeForTesting            string        // replaces the user's home directory when set. Tests set it.
 	localHostNameForTesting   string        // replaces macOS's local host name when set. Tests set it.
+	localName                 atomic.Pointer[string]
 }
 
 func (h *hostServices) userHomeDir() (string, error) {
@@ -304,6 +306,11 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		if h.network != nil {
 			info.Methods = append(info.Methods, "network.read", "network.setEnabled", "network.removeDevice", "network.startPairing", "network.cancelPairing", "network.provision")
 			if status, err := h.network.Status(); err == nil && status.Listening {
+				// The name still leads here after the IPs change. network.read leaves it out, as
+				// its list is shown to people.
+				if name, err := h.localHostName(ctx); err == nil {
+					status.Addresses = append(status.Addresses, hostapi.NetworkAddress{Address: name + ".local", Kind: "lan"})
+				}
 				info.Network = &hostapi.NetworkInfo{Port: status.Port, Key: status.Key, Addresses: status.Addresses}
 			}
 		}

@@ -389,9 +389,15 @@ func TestServerInfoSaysWhereToConnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The addresses are this machine's own, so only their presence is checked.
-	if got := read(); got == nil || got.Port != status.Port || got.Key != status.Key || got.Key == "" || got.Addresses == nil {
+	// The addresses are this machine's own, so only the name at their end is checked.
+	s.host.localHostNameForTesting = "mini"
+	got := read()
+	if got == nil || got.Port != status.Port || got.Key != status.Key || got.Key == "" || len(got.Addresses) == 0 ||
+		got.Addresses[len(got.Addresses)-1] != (hostapi.NetworkAddress{Address: "mini.local", Kind: "lan"}) {
 		t.Fatalf("%+v", got)
+	}
+	if reply := networkCall(s, true, "network.read", `{}`); strings.Contains(string(reply.Result), "mini.local") {
+		t.Fatal(string(reply.Result))
 	}
 	if got := networkCall(s, true, "network.setEnabled", `{"enabled":false}`); got.Error != nil {
 		t.Fatal(got.Error)

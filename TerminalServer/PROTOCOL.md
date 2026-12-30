@@ -446,8 +446,10 @@ and a code that ran out while the Mac slept. Those show when read.
 
 While the server is listening, `server.info` also carries
 `"network":{"port","key","addresses":[{"address","kind"}]}`, with the same
-values as `network.read`. Every peer may read it, over either kind of
-connection. It is left out otherwise.
+values as `network.read`, except that `addresses` ends with macOS's local host
+name, as `{"address":"<name>.local","kind":"lan"}`, when the Mac has one. That
+name still leads there after the IP addresses change. Every peer may read
+`network`, over either kind of connection. It is left out otherwise.
 
 ### Over SSH
 
