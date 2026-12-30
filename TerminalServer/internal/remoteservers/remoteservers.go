@@ -303,7 +303,6 @@ func (r *Registry) connectAndSave(ctx context.Context, profileID, displayName st
 		if entry.row.ProfileID != "" {
 			return Row{}, Failure{"duplicate_server", "checkVersion"}
 		}
-		var failure Failure
 		if saved, failure = r.giveProfile(entry, profileID, profile, link); failure.Code != "" {
 			return Row{}, failure
 		}
