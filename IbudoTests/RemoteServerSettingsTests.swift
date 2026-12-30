@@ -78,7 +78,7 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
     let unknown = RemoteServerExplanation(code: "something_new").message
     for code in [
       "network_unreachable", "wrong_code", "code_expired", "not_paired", "public_address",
-      "last_route",
+      "last_route", "network_unavailable",
     ] {
       XCTAssertNotEqual(RemoteServerExplanation(code: code).message, unknown, code)
     }
@@ -86,6 +86,7 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
       ("identity_mismatch", RemoteServerExplanation.Context.sshRoute),
       ("duplicate_server", .sshRoute),
       ("duplicate_server", .addByCode),
+      ("invalid_request", .addByCode),
     ] {
       XCTAssertNotEqual(
         RemoteServerExplanation(code: code, context: context).message,

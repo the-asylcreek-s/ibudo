@@ -119,6 +119,8 @@ struct RemoteServerExplanation: Error {
     switch (code, context) {
     case ("identity_mismatch", .sshRoute):
       ("This profile leads to a different Mac.", "Choose the SSH profile for \(other).")
+    case ("invalid_request", .addByCode):
+      ("That address is not valid.", "Enter the address the other Mac shows, such as 10.0.10.10.")
     case ("duplicate_server", .addByCode):
       ("That address leads to this Mac.", "Use the other Mac's address.")
     case ("duplicate_server", .sshRoute):
@@ -136,6 +138,8 @@ struct RemoteServerExplanation: Error {
         "That code has expired or was already used.",
         "Choose Pair a Device again on the other Mac."
       )
+    case ("network_unavailable", _):
+      ("The other Mac could not save the pairing.", "Try again.")
     case ("not_paired", _):
       ("The other Mac no longer accepts this one.", "Add it again with a new code.")
     case ("public_address", _):
