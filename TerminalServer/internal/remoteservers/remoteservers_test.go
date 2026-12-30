@@ -243,11 +243,12 @@ func TestRemoteServersRouteLastsAsLongAsTheConnection(t *testing.T) {
 	expectNoRoute("giving up")
 }
 
-func TestRemoteServersTurnOffAfterReconnectBudget(t *testing.T) {
-	oldBudget := remoteReconnectBudget
-	remoteReconnectBudget = 500 * time.Millisecond
-	t.Cleanup(func() { remoteReconnectBudget = oldBudget })
+// shortBudget gives up on a server after this much failing.
+func shortBudget(budget time.Duration) func(*Registry) {
+	return func(r *Registry) { r.timing.budget = budget }
+}
 
+func TestRemoteServersTurnOffAfterReconnectBudget(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "remote-servers.json")
 	pin := SavedServer{
@@ -265,7 +266,7 @@ func TestRemoteServersTurnOffAfterReconnectBudget(t *testing.T) {
 	events := make(chan activity.Event, 1)
 	registry := newRegistry(dir, "local", func() uint64 { return 0 },
 		func(event activity.Event) { events <- event },
-		testRemoteProfile, connect, func() bool { return true })
+		testRemoteProfile, connect, func() bool { return true }, shortBudget(500*time.Millisecond))
 	t.Cleanup(registry.Close)
 
 	var event activity.Event
@@ -334,10 +335,6 @@ func kickUntil(t *testing.T, registry *Registry, done func() bool) {
 }
 
 func TestRemoteServersKeepTryingWhileOffline(t *testing.T) {
-	oldBudget := remoteReconnectBudget
-	remoteReconnectBudget = time.Nanosecond
-	t.Cleanup(func() { remoteReconnectBudget = oldBudget })
-
 	dir, pin := savedTestRemote(t)
 	var connectCalls atomic.Int32
 	events := make(chan activity.Event, 1)
@@ -346,7 +343,7 @@ func TestRemoteServersKeepTryingWhileOffline(t *testing.T) {
 		func(context.Context, sshprofile.Profile, string) (*Link, Failure) {
 			connectCalls.Add(1)
 			return nil, Failure{"ssh_failed", "connect"}
-		}, func() bool { return false })
+		}, func() bool { return false }, shortBudget(time.Nanosecond))
 	t.Cleanup(registry.Close)
 
 	kickUntil(t, registry, func() bool { return connectCalls.Load() >= 4 })
@@ -362,10 +359,6 @@ func TestRemoteServersKeepTryingWhileOffline(t *testing.T) {
 }
 
 func TestRemoteServersKickDoesNotResetReconnectBudget(t *testing.T) {
-	oldBudget := remoteReconnectBudget
-	remoteReconnectBudget = 350 * time.Millisecond
-	t.Cleanup(func() { remoteReconnectBudget = oldBudget })
-
 	dir, _ := savedTestRemote(t)
 	var connectCalls atomic.Int32
 	events := make(chan activity.Event, 1)
@@ -375,7 +368,7 @@ func TestRemoteServersKickDoesNotResetReconnectBudget(t *testing.T) {
 			connectCalls.Add(1)
 			time.Sleep(100 * time.Millisecond)
 			return nil, Failure{"ssh_failed", "connect"}
-		}, func() bool { return true })
+		}, func() bool { return true }, shortBudget(350*time.Millisecond))
 	t.Cleanup(registry.Close)
 
 	// Each kick skips the backoff, so only the 100 ms attempts count: about four of them use the budget.

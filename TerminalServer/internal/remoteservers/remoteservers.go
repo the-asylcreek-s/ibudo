@@ -29,16 +29,15 @@ type timing struct {
 	look               time.Duration // between looks for a better route
 	// A network address that fails within proven of being taken is left alone for avoid.
 	proven, avoid time.Duration
+	// budget bounds a run of failed reconnects. It sums attempt and backoff time rather than
+	// wall time, so time asleep does not use it up.
+	budget time.Duration
 }
 
 var defaultTiming = timing{
 	vpnAfter: 300 * time.Millisecond, sshAfter: 500 * time.Millisecond, firstRetry: time.Second,
-	look: time.Minute, proven: time.Minute, avoid: 5 * time.Minute,
+	look: time.Minute, proven: time.Minute, avoid: 5 * time.Minute, budget: 10 * time.Minute,
 }
-
-// remoteReconnectBudget bounds a run of failed reconnects. It sums attempt and
-// backoff time rather than wall time, so time asleep does not use it up.
-var remoteReconnectBudget = 10 * time.Minute
 
 // SavedServer is reached through an SSH profile, over the network, or both.
 type SavedServer struct {
@@ -641,7 +640,7 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			link = nil
 		} else {
 			// A Mac reached over the network comes and goes, so it is never turned off.
-			if failing >= remoteReconnectBudget && saved().Network == nil {
+			if failing >= r.timing.budget && saved().Network == nil {
 				r.giveUp(ctx, entry, code)
 				return
 			}

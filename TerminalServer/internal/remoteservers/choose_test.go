@@ -183,17 +183,14 @@ func TestReasonNamesWhatTheUserCanActOn(t *testing.T) {
 }
 
 func TestRemoteServersNeverTurnOffAMacWithANetworkRoute(t *testing.T) {
-	oldBudget := remoteReconnectBudget
-	remoteReconnectBudget = time.Nanosecond
-	t.Cleanup(func() { remoteReconnectBudget = oldBudget })
-
+	t.Parallel()
 	dials := &fakeDials{answer: refuse}
 	events := make(chan activity.Event, 1)
 	registry := newRegistry(savedRoutes(t, true), testViewer.ID, func() uint64 { return 0 },
 		func(event activity.Event) { events <- event }, testRemoteProfile,
 		func(context.Context, sshprofile.Profile, string) (*Link, Failure) {
 			return nil, Failure{"ssh_failed", "connect"}
-		}, func() bool { return true }, dials.configure)
+		}, func() bool { return true }, dials.configure, shortBudget(time.Nanosecond))
 	t.Cleanup(registry.Close)
 
 	// Four network addresses in each round.

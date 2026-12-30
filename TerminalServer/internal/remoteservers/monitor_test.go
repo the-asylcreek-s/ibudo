@@ -39,11 +39,12 @@ func sshStandIn(t *testing.T) *Link {
 	socket := filepath.Join(dir, "s")
 	f, err := startFront(socket, rt)
 	if err != nil {
-		t.Fatal(err)
+		// The registry's goroutine calls this, so the test cannot stop here.
+		panic(err)
 	}
 	info, code := probeRemoteServer(t.Context(), rt.dial)
 	if code != "" {
-		t.Fatal(code)
+		t.Error(code)
 	}
 	return &Link{
 		Info: info, SocketPath: socket, Exited: make(chan struct{}), front: f, Close: f.stop,
