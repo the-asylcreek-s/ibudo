@@ -231,6 +231,34 @@ func TestNetworkAttachedTerminal(t *testing.T) {
 	c.output(t, "OVER:network")
 }
 
+func TestServerInfoSaysWhereToConnect(t *testing.T) {
+	t.Parallel()
+	s := networkServer(t, true)
+	read := func() *hostapi.NetworkInfo {
+		t.Helper()
+		got := networkCall(s, false, "server.info", `{}`)
+		var info hostapi.Info
+		if got.Error != nil || json.Unmarshal(got.Result, &info) != nil {
+			t.Fatal(got.Error, string(got.Result))
+		}
+		return info.Network
+	}
+	status, err := s.host.network.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The addresses are this machine's own, so only their presence is checked.
+	if got := read(); got == nil || got.Port != status.Port || got.Key != status.Key || got.Key == "" || got.Addresses == nil {
+		t.Fatalf("%+v", got)
+	}
+	if got := networkCall(s, true, "network.setEnabled", `{"enabled":false}`); got.Error != nil {
+		t.Fatal(got.Error)
+	}
+	if got := read(); got != nil {
+		t.Fatalf("%+v", got)
+	}
+}
+
 // networkInput reads messages up to the empty one, which ends the sender's input.
 func networkInput(t *testing.T, ctx context.Context, ws *websocket.Conn) string {
 	t.Helper()

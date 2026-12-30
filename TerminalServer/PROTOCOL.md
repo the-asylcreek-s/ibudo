@@ -411,15 +411,28 @@ overwritten. A broken key is never replaced, and listening fails.
 fail. The setting stays on, and turning it on again or restarting the server
 tries again. `key` is the SHA-256 of the certificate's public key
 (SubjectPublicKeyInfo) in unpadded base64url, left out until a key exists.
-`addresses` is always `[]` for now. A device is `{"id","name","deviceKind",
-"addedAt","lastSeenAt","connected"}`. `lastSeenAt` is left out until the device
-first connects. It is set when a device connects, at most once a minute, and
-when its last connection ends. Times are RFC 3339 in UTC. A broken access file
-fails all three with `network_unavailable`, as does a change that cannot be
-saved.
+`addresses` lists where the server can be reached while it listens, and is `[]`
+otherwise. Each entry is `{"address","kind"}`, with `kind` `lan` or `vpn`, `lan`
+first. Listed are the private IPv4 addresses, without loopback, of the `en*`,
+`utun*`, `tun*` and `wg*` interfaces that are up. `vpn` means a `utun*`, `tun*`
+or `wg*` interface or an address in `100.64.0.0/10`.
+
+A device is `{"id","name","deviceKind","addedAt","lastSeenAt","connected",
+"route"}`. `lastSeenAt` is left out until the device first connects. It is set
+when a device connects, at most once a minute, and when its last connection
+ends. `route` is the kind of the local address the device's connections came in
+on, `lan` if any of them is. It is left out while the device is not connected,
+and when that address is loopback or no longer on any interface. Times are RFC
+3339 in UTC. A broken access file fails all three with `network_unavailable`, as
+does a change that cannot be saved.
 
 The `network` change domain fires when anything in the `network.read` reply
-changes.
+changes, except `addresses`, which are read when asked for.
+
+While the server is listening, `server.info` also carries
+`"network":{"port","key","addresses":[{"address","kind"}]}`, with the same
+values as `network.read`. Every peer may read it, over either kind of
+connection. It is left out otherwise.
 
 ## Host services v1
 

@@ -49,7 +49,8 @@ type savedDevice struct {
 // Device is a paired device as network.read shows it.
 type Device struct {
 	deviceRecord
-	Connected bool `json:"connected"`
+	Connected bool   `json:"connected"`
+	Route     string `json:"route,omitempty"` // lan or vpn, while connected
 }
 
 // ValidDeviceID reports whether id is an installation ID.

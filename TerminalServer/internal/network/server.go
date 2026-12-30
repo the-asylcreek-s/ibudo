@@ -12,6 +12,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -21,6 +22,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // Port is where a server listens for other Macs.
@@ -34,13 +37,13 @@ var ErrUnavailable = errors.New("network_unavailable")
 
 // Status is the reply to network.read.
 type Status struct {
-	Enabled   bool     `json:"enabled"`
-	Listening bool     `json:"listening"`
-	Port      int      `json:"port"`
-	Error     string   `json:"error,omitempty"` // port_in_use or listen_failed
-	Key       string   `json:"key,omitempty"`
-	Addresses []any    `json:"addresses"` // always empty until routes are listed
-	Devices   []Device `json:"devices"`
+	Enabled   bool                     `json:"enabled"`
+	Listening bool                     `json:"listening"`
+	Port      int                      `json:"port"`
+	Error     string                   `json:"error,omitempty"` // port_in_use or listen_failed
+	Key       string                   `json:"key,omitempty"`
+	Addresses []hostapi.NetworkAddress `json:"addresses"` // empty unless listening
+	Devices   []Device                 `json:"devices"`
 }
 
 // Server lets paired devices open streams while the setting is on.
@@ -49,6 +52,7 @@ type Server struct {
 	serve          func(net.Conn)
 	changed        func()
 	now            func() time.Time
+	interfaces     func() []netInterface
 	requestTimeout time.Duration
 
 	// mu guards everything below. Nothing that can block on a peer or call back runs under it.
@@ -64,9 +68,10 @@ type Server struct {
 }
 
 // Open loads the saved state from dir. serve gets each signed-in stream, and changed runs
-// whenever Status would answer differently. Start begins listening.
+// whenever Status would answer differently, except for addresses, which it reads when asked.
+// Start begins listening.
 func Open(dir, address string, serve func(net.Conn), changed func()) *Server {
-	s := &Server{dir: dir, address: address, serve: serve, changed: changed, now: time.Now, requestTimeout: defaultRequestTimeout, streams: map[string]map[*Conn]struct{}{}}
+	s := &Server{dir: dir, address: address, serve: serve, changed: changed, now: time.Now, interfaces: systemInterfaces, requestTimeout: defaultRequestTimeout, streams: map[string]map[*Conn]struct{}{}}
 	access, err := loadAccess(filepath.Join(dir, accessName))
 	s.access, s.broken = access, err != nil
 	// A missing or broken key is dealt with when listening.
@@ -93,9 +98,12 @@ func (s *Server) Status() (Status, error) {
 	if s.broken {
 		return Status{}, ErrUnavailable
 	}
-	status := Status{Enabled: s.access.Enabled, Listening: s.listener != nil, Error: s.problem, Addresses: []any{}, Devices: []Device{}}
+	status := Status{Enabled: s.access.Enabled, Listening: s.listener != nil, Error: s.problem, Addresses: []hostapi.NetworkAddress{}, Devices: []Device{}}
+	var interfaces []netInterface
 	if s.listener != nil {
 		status.Port = s.listener.Addr().(*net.TCPAddr).Port
+		interfaces = s.interfaces()
+		status.Addresses = listedAddresses(interfaces)
 	} else {
 		_, port, _ := net.SplitHostPort(s.address)
 		status.Port, _ = strconv.Atoi(port)
@@ -104,7 +112,11 @@ func (s *Server) Status() (Status, error) {
 		status.Key = s.identity.fingerprint
 	}
 	for _, device := range s.access.Devices {
-		status.Devices = append(status.Devices, Device{device.deviceRecord, s.streams[device.ID] != nil})
+		var locals []netip.Addr
+		for conn := range s.streams[device.ID] {
+			locals = append(locals, conn.LocalAddr().(*net.TCPAddr).AddrPort().Addr())
+		}
+		status.Devices = append(status.Devices, Device{device.deviceRecord, s.streams[device.ID] != nil, route(interfaces, locals)})
 	}
 	return status, nil
 }

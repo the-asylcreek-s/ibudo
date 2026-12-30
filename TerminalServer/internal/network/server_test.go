@@ -102,11 +102,12 @@ func TestPrivateAddress(t *testing.T) {
 
 type fakeConn struct {
 	net.Conn
-	peer   net.IP
-	closed bool
+	peer, local net.IP
+	closed      bool
 }
 
 func (c *fakeConn) RemoteAddr() net.Addr { return &net.TCPAddr{IP: c.peer, Port: 1} }
+func (c *fakeConn) LocalAddr() net.Addr  { return &net.TCPAddr{IP: c.local, Port: 1} }
 func (c *fakeConn) Close() error         { c.closed = true; return nil }
 
 type fakeListener struct {

@@ -302,6 +302,9 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		}
 		if h.network != nil {
 			info.Methods = append(info.Methods, "network.read", "network.setEnabled", "network.removeDevice")
+			if status, err := h.network.Status(); err == nil && status.Listening {
+				info.Network = &hostapi.NetworkInfo{Port: status.Port, Key: status.Key, Addresses: status.Addresses}
+			}
 		}
 		info.ChangeDomains = append(info.ChangeDomains, string(hostapi.DomainTerminalPolicy))
 		policy, _ := loadTerminalPolicy(h.terminalPolicyPath)

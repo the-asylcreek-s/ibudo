@@ -58,6 +58,19 @@ type Program struct {
 	CloseOnQuit bool   `json:"closeOnQuit"`
 }
 
+// NetworkAddress is one address a server can be reached at.
+type NetworkAddress struct {
+	Address string `json:"address"`
+	Kind    string `json:"kind"` // lan or vpn
+}
+
+// NetworkInfo is how to reach a server without SSH.
+type NetworkInfo struct {
+	Port      int              `json:"port"`
+	Key       string           `json:"key"`
+	Addresses []NetworkAddress `json:"addresses"`
+}
+
 type Info struct {
 	DeviceKind         string   `json:"deviceKind,omitempty"`
 	Hostname           string   `json:"hostname"`
@@ -75,6 +88,8 @@ type Info struct {
 
 	InputAcknowledgements bool      `json:"inputAcknowledgements"`
 	Programs              []Program `json:"programs"`
+	// Network is present only while the server is listening.
+	Network *NetworkInfo `json:"network,omitempty"`
 }
 
 const EnvelopeLimit = 2*1024*1024 + 4096
