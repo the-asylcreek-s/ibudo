@@ -21,7 +21,7 @@ extension BuiltInActions {
         if setServerEnabledHandler != nil { return .available }
         return .unavailable(
           ActionUnavailable(
-            reason: "Remote servers are unavailable.",
+            reason: "Linked servers are unavailable.",
             diagnosticCode: "missing_remote_servers_runtime"))
       }
     return [
@@ -114,7 +114,8 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "servers.add",
-        title: "Add Server…",
+        title: "Link a Server…",
+        keywords: ["add", "remote"],
         category: .settings,
         context: .workspace,
         availability: { _, _ in

@@ -88,7 +88,7 @@ struct RemoteServerExplanation: Error {
       case "identity_mismatch":
         (
           "A different ibùdó installation answered.",
-          "If you intended to connect to it, remove the server and add it again."
+          "If you intended to connect to it, remove the server and link it again."
         )
       case "duplicate_server":
         (
@@ -121,7 +121,7 @@ struct RemoteServerExplanation: Error {
     case ("identity_mismatch", .addByCode):
       (
         "This Mac says it is one that is already in the server list, but its key is different.",
-        "If it is the same Mac, remove it from the list, then add it again with a new code."
+        "If it is the same Mac, remove it from the list, then link it again with a new code."
       )
     case ("invalid_request", .addByCode):
       ("That address is not valid.", "Enter the address the other Mac shows, such as 10.0.10.10.")
@@ -130,7 +130,7 @@ struct RemoteServerExplanation: Error {
     case ("saved_over_ssh", _):
       (
         "That Mac is already in the server list, over SSH.",
-        "Remove it from the list, then add it again with a new code."
+        "Remove it from the list, then link it again with a new code."
       )
     case ("network_unreachable", _):
       (
@@ -145,12 +145,12 @@ struct RemoteServerExplanation: Error {
     case ("code_expired", _):
       (
         "That code has expired or was already used.",
-        "Choose Pair a Device again on the other Mac."
+        "Choose Link a Device again on the other Mac."
       )
     case ("network_unavailable", _):
-      ("The other Mac could not save the pairing.", "Try again.")
+      ("The other Mac could not save the link.", "Try again.")
     case ("not_paired", _):
-      ("The other Mac no longer accepts this one.", "Add it again with a new code.")
+      ("The other Mac no longer accepts this one.", "Link it again with a new code.")
     case ("public_address", _):
       ("ibùdó only connects over private networks.", "Use the Mac's home or VPN address.")
     default:

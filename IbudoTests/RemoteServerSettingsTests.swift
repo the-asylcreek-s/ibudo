@@ -44,7 +44,7 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
 
     try await waitFor { texts(in: presented.sheet).contains("That code is not right.") }
     XCTAssertEqual(step("Connect", in: presented.sheet), "Complete")
-    XCTAssertEqual(step("Pair", in: presented.sheet), "Failed")
+    XCTAssertEqual(step("Check code", in: presented.sheet), "Failed")
     XCTAssertEqual(
       fields(presented.sheet).map(\.stringValue), ["mini.local", "K7QF-3MXD-9HTR", ""])
 
@@ -112,7 +112,7 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
       (Server(route: "lan"), true, "Unavailable"),
       (Server(status: "connecting"), false, "Connecting"),
       (Server(status: "offline", reason: "network_unreachable"), false, "Offline · Retrying"),
-      (Server(status: "offline", reason: "not_paired"), false, "Offline · Not paired"),
+      (Server(status: "offline", reason: "not_paired"), false, "Offline · Not linked"),
       (Server(status: "off"), false, "Off"),
     ] {
       let row = try JSONDecoder().decode(

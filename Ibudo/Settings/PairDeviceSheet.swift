@@ -7,8 +7,8 @@ struct PairDeviceSheet: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Text("Pair a Device").font(IbudoTheme.swiftUIFont(size: 14, weight: .semibold))
-      Text("On the other device, choose Add Server and enter this address and code.")
+      Text("Link a Device").font(IbudoTheme.swiftUIFont(size: 14, weight: .semibold))
+      Text("On the other device, choose Link a Server and enter this address and code.")
         .fixedSize(horizontal: false, vertical: true)
       // Each tick reads the clock again, for the countdown and for expiry.
       TimelineView(.periodic(from: .now, by: 1)) { _ in

@@ -35,11 +35,11 @@ struct AddRemoteServerSheet: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Text("Add Server").font(IbudoTheme.swiftUIFont(size: 14, weight: .semibold))
+      Text("Link a Server").font(IbudoTheme.swiftUIFont(size: 14, weight: .semibold))
       if hasNetwork {
         SettingsSegments(
           selection: way, segments: [(Way.code, "Code"), (Way.profile, "SSH profile")],
-          label: "Add using", identifier: "servers.add.way"
+          label: "Link using", identifier: "servers.add.way"
         ) { chosen in
           chosenWay = chosen
           failure = nil
@@ -48,7 +48,7 @@ struct AddRemoteServerSheet: View {
       }
       switch way {
       case .code:
-        Text("On the other Mac, open Settings → Servers and choose Pair a Device.")
+        Text("On the other Mac, open Settings → Servers and choose Link a Device.")
           .foregroundStyle(IbudoTheme.secondaryText)
           .fixedSize(horizontal: false, vertical: true)
         RemoteServerCodeFields(address: $address, code: $code, name: $name)
@@ -83,7 +83,7 @@ struct AddRemoteServerSheet: View {
       }
 
       RemoteServerSheetButtons(
-        title: failure == nil ? "Add" : "Retry", isEnabled: isComplete && attempt == nil,
+        title: failure == nil ? "Link" : "Retry", isEnabled: isComplete && attempt == nil,
         reload: way == .profile && list.failed ? { Task { await list.load(runtime) } } : nil,
         cancel: {
           attempt = nil

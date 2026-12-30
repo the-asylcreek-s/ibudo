@@ -20,7 +20,7 @@ Workspace (local Mac or connected remote Mac)
                 └── Pane (Terminal, SSH, Browser, File Preview, or Diff)
 ```
 
-- **Workspaces** group related tabs and live either on this Mac or on a connected remote Mac running the ibùdó server. Remote servers get their own color so you can tell where a workspace lives at a glance.
+- **Workspaces** group related tabs and live either on this Mac or on a connected remote Mac running the ibùdó server. Linked servers get their own color so you can tell where a workspace lives at a glance.
 - **Tabs** hold a split layout, a tab-wide Composer, and sidebar state.
 - **Splits and Slots** are the key difference from tmux or Ghostty:
   - **Split** (`⌘D` right, `⌘⇧D` down) divides the tab into side-by-side or stacked **slots**.

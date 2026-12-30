@@ -156,7 +156,7 @@ final class RemoteServersRuntime {
     let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {
       return .unavailable(
-        ActionUnavailable(reason: "Missing remote server.", diagnosticCode: "missing_server"))
+        ActionUnavailable(reason: "Missing linked server.", diagnosticCode: "missing_server"))
     }
     if trimmed.caseInsensitiveCompare("local") == .orderedSame {
       return .unavailable(
@@ -167,7 +167,7 @@ final class RemoteServersRuntime {
     guard let rows = snapshot?.servers else {
       return .unavailable(
         ActionUnavailable(
-          reason: "Remote servers are unavailable.",
+          reason: "Linked servers are unavailable.",
           diagnosticCode: "remote_servers_unavailable"))
     }
     let byRowID = rows.filter { $0.id.uuidString.caseInsensitiveCompare(trimmed) == .orderedSame }

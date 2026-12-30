@@ -118,7 +118,7 @@ struct AppShellComposerModel: Equatable {
     case .available(let target):
       self.targetLabel = target.displayName
       if projection.serverOffline {
-        self.targetDetail = "Remote server offline."
+        self.targetDetail = "Linked server offline."
         self.canSend = false
       } else if projection.presentation.sendPending {
         self.targetDetail = "Sending…"

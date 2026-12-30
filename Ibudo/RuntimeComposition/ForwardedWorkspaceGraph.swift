@@ -20,11 +20,11 @@ final class ForwardedWorkspaceGraph {
     reason: "Not available in a remote workspace yet",
     diagnosticCode: "remote_workspace_unsupported")
   static let offlineAction = ActionUnavailable(
-    reason: "Remote server offline. Reconnect, then try again.",
+    reason: "Linked server offline. Reconnect, then try again.",
     diagnosticCode: "remote_workspace_offline")
 
   static let gitUnavailable = ActionUnavailable(
-    reason: "Git is unavailable on this remote server.",
+    reason: "Git is unavailable on this linked server.",
     diagnosticCode: "remote_workspace_git_unavailable")
 
   var ownsDisplayedGit: @MainActor () -> Bool = { false }
@@ -912,7 +912,7 @@ private struct ForwardedPane: View {
         .chromeOpacity(opacity)
     } else {
       VStack {
-        Text("Remote server offline.")
+        Text("Linked server offline.")
         Button(action: reconnect) { Text("Reconnect").font(IbudoTheme.swiftUIFont(size: 12)) }
       }
       .font(IbudoTheme.swiftUIFont(size: 12))

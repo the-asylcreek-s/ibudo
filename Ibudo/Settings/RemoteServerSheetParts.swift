@@ -66,7 +66,7 @@ struct RemoteServerSteps: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if isRunning { ProgressView("Adding server…").controlSize(.small) }
+      if isRunning { ProgressView("Linking server…").controlSize(.small) }
       ForEach(Array(phases.enumerated()), id: \.element) { index, phase in
         let failedIndex = failed.flatMap(phases.firstIndex(of:))
         if failedIndex == index {
@@ -133,7 +133,7 @@ extension RemoteServerPhase {
   fileprivate var title: String {
     switch self {
     case .connect: "Connect"
-    case .pair: "Pair"
+    case .pair: "Check code"
     case .findServer: "Find server"
     case .checkVersion: "Check version"
     }

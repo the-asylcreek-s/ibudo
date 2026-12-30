@@ -188,11 +188,11 @@ One shared WebSocket is the trap. It stalls as badly as SSH does today.
 
 ## Pairing
 
-1. On mini, *Pair a Device…* shows an address and a 12-character code. It works once, expires after 5 minutes and allows few attempts. The address is the one in use, and a menu offers the others.
-2. On book, *Add Server… → Code* takes the address and the code. *Copy Link* fills in both. A QR code can come later for phones.
+1. On mini, *Link a Device…* shows an address and a 12-character code. It works once, expires after 5 minutes and allows few attempts. The address is the one in use, and a menu offers the others.
+2. On book, *Link a Server… → Code* takes the address and the code. *Copy Link* fills in both. A QR code can come later for phones.
 3. Both sides prove that they know the code, tied to that exact encrypted connection. Someone in the middle cannot take the pairing over.
 4. book saves mini's key and its own secret. From then on it only talks to a server that has that key, whatever the address.
-5. mini lists book under *Paired devices*. Removing it there closes its connections at once.
+5. mini lists book under *Linked devices*. Removing it there closes its connections at once.
 
 A paired device can use the terminals as you, exactly as over SSH. The switch says so.
 
@@ -234,8 +234,8 @@ The owner approved these on a mockup. They follow the look of the Settings resty
 | Place | Change |
 | --- | --- |
 | Settings → Servers → This Mac | Switch "Allow connections over the network", with the addresses under it |
-| Settings → Servers → Paired devices | New list, *Pair a Device…*, and *Remove…* on each device |
-| Add Server | Choice of *Code* or *SSH profile* |
+| Settings → Servers → Linked devices | New list, *Link a Device…*, and *Remove…* on each device |
+| Link a Server | Choice of *Code* or *SSH profile* |
 | Server row | "Connected · Local network", "· VPN" or "· SSH". Opening a row added with a code lists its addresses |
 | Offline messages | Say why: not reachable, no longer paired, or network connections turned off |
 
@@ -270,7 +270,7 @@ Closing a stream must not lose the reply just written. A normal close therefore 
 ## Slices
 
 1. The listener, its key, pairing and paired devices, with their screens.
-2. The HTTP route in the front, the new file version and Add Server by code.
+2. The HTTP route in the front, the new file version and linking a server by code.
 3. Finding routes, choosing between them and moving to a better one.
 
 Later, not now: phone app, browser client (it cannot check a saved key, so it needs another way to trust the Mac), QR code, and a list of nearby Macs.

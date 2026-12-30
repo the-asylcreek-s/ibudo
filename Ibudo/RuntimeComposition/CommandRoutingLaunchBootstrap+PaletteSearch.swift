@@ -367,7 +367,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
           .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
           .first(where: { !$0.isEmpty }) ?? String(row.installationID.prefix(8))
         : nil
-      let subtitle = ["Remote server", detail, row.status.title].compactMap { $0 }
+      let subtitle = ["Linked server", detail, row.status.title].compactMap { $0 }
         .joined(separator: " · ")
       return RootSearchRow(
         id: "server:\(rowPrefix):\(row.id.uuidString)",

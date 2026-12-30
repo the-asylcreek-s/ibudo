@@ -17,41 +17,41 @@ Connect to another Mac running ibùdó's server, over your own network or over S
 
 **On the remote Mac**, install ibùdó (same release/protocol version as your laptop) and enable **Settings (`⌘,`) → Servers → Start ibùdó server at login**, so your laptop can connect after login even when the ibùdó window is closed (approve ibùdó in macOS **System Settings → General → Login Items & Extensions** if prompted).
 
-Then add it in one of two ways.
+Then link it in one of two ways.
 
 **With a code**, when both Macs are on the same network or VPN:
 
-1. On the remote Mac, turn on **Settings → Servers → Allow connections over the network** and choose **Pair a Device…**. It shows an address and a code. The code works once, for 5 minutes.
-2. On this Mac, open **Settings → Servers → Add Server…**, choose **Code**, and enter both. **Copy Link** on the remote Mac copies them together: paste the link into either field.
+1. On the remote Mac, turn on **Settings → Servers → Allow connections over the network** and choose **Link a Device…**. It shows an address and a code. The code works once, for 5 minutes.
+2. On this Mac, open **Settings → Servers → Link a Server…**, choose **Code**, and enter both. **Copy Link** on the remote Mac copies them together: paste the link into either field.
 
 If the remote Mac has several addresses, such as one at home and one on a VPN, the menu next to the address offers the others.
 
 **With an SSH profile**, when you can already log in to it over SSH:
 
 1. Make sure **SSH key login** works to the remote Mac (verify the host key once with `ssh` if needed), and create a saved **SSH profile** for it.
-2. Open **Settings → Servers → Add Server…**, choose **SSH profile**, and pick it.
+2. Open **Settings → Servers → Link a Server…**, choose **SSH profile**, and pick it.
 
 ### Code or SSH profile
 
-A remote Mac is reached the way you added it. Each server in **Settings → Servers** shows how it is connected.
+A remote Mac is reached the way you linked it. Each server in **Settings → Servers** shows how it is connected.
 
-| Added with | Shows | How it connects |
+| Linked with | Shows | How it connects |
 | --- | --- | --- |
 | **A code** | **Local network** | Straight to the remote Mac on your home or office network. The fastest. |
 | | **VPN** | Straight to it over a VPN that both Macs are on, such as Tailscale, NetBird or WireGuard. |
 | **An SSH profile** | **SSH** | Through your SSH profile. |
 
 - **With a code, ibùdó moves between your local network and VPN by itself.** It prefers the local network. New terminals use the new route. Open ones stay on theirs until it drops, and then reconnect by themselves. The arrow beside the server lists the addresses it can use.
-- **To change from one to the other,** choose **Remove…** in the server's menu and add it again. You then choose its name and color again. If the remote Mac's firewall blocks port 2704, use an SSH profile.
+- **To change from one to the other,** choose **Remove…** in the server's menu and link it again. You then choose its name and color again. If the remote Mac's firewall blocks port 2704, use an SSH profile.
 - **Private networks only.** Over the network, ibùdó never connects to a public address or accepts a connection from one. It listens on port 2704, and only while **Allow connections over the network** is on.
-- **A paired device can use that Mac's terminals as you**, just as with an SSH login. To take that away, choose **Remove…** next to it under **Paired devices** on the remote Mac. It is cut off from the network at once and needs a new code to come back. If it can log in over SSH, it still can, until you take its key out of `~/.ssh/authorized_keys`.
+- **A linked device can use that Mac's terminals as you**, just as with an SSH login. To take that away, choose **Remove…** next to it under **Linked devices** on the remote Mac. It is cut off from the network at once and needs a new code to come back. If it can log in over SSH, it still can, until you take its key out of `~/.ssh/authorized_keys`.
 
-### Working with remote servers
+### Working with linked servers
 
-- **Color coding:** assign each remote server a color in **Settings → Servers** so you can tell which Mac owns a workspace at a glance.
+- **Color coding:** assign each linked server a color in **Settings → Servers** so you can tell which Mac owns a workspace at a glance.
 - **Switching:** switch between local and remote workspaces from the bottom bar switcher or **`<leader> f w`** (`Workspaces` scope in `⌘K`).
 - **Shared state & transfers:** terminal sessions, Files/Git panels, and pane notifications stay synced across every Mac viewing the same workspace. You can also drag and drop files or paste images/media directly into a remote Mac pane to upload them, or use **Copy Files…** (`⌘K` or the menu bar) to copy files in any direction between this Mac, connected remote Macs, and active SSH sessions.
-- **Managing servers:** add servers or turn them on/off from `⌘K` or **Settings → Servers**; rename, retry offline connections, or remove a server (only removes it from this Mac) in **Settings → Servers**.
+- **Managing servers:** link servers or turn them on/off from `⌘K` or **Settings → Servers**; rename, retry offline connections, or remove a server (only removes it from this Mac) in **Settings → Servers**.
 
 ---
 

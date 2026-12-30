@@ -58,7 +58,7 @@ struct ServersSettingsView: View {
       let servers = runtime.snapshot?.servers ?? []
       let palette = runtime.snapshot?.colorPalette?.compactMap(RemoteServerColor.init(hex:)) ?? []
       if servers.isEmpty {
-        Text("No remote servers yet.").foregroundStyle(IbudoTheme.secondaryText)
+        Text("No linked servers yet.").foregroundStyle(IbudoTheme.secondaryText)
       }
       ForEach(servers) { row in
         let isOpen = openRoutes.contains(row.id)
@@ -83,7 +83,7 @@ struct ServersSettingsView: View {
       }
       addServerRow
     } header: {
-      SettingsSectionHeader("Remote servers")
+      SettingsSectionHeader("Linked servers", help: "You can open them from this Mac.")
     }
   }
 
@@ -92,7 +92,7 @@ struct ServersSettingsView: View {
     Button {
       showsAddServer = true
     } label: {
-      Label("Add Server…", systemImage: "plus")
+      Label("Link a Server…", systemImage: "plus")
         .foregroundStyle(IbudoTheme.accent)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -371,7 +371,7 @@ extension RemoteServerRow {
       if isUnavailable { return "Unavailable" }
       return [status.title, route?.title].compactMap { $0 }.joined(separator: " · ")
     case .offline:
-      return "\(status.title) · \(needsNewCode ? "Not paired" : "Retrying")"
+      return "\(status.title) · \(needsNewCode ? "Not linked" : "Retrying")"
     case .connecting, .off:
       return status.title
     }

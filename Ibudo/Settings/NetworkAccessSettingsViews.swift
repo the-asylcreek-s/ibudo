@@ -11,7 +11,7 @@ struct NetworkAccessRows: View {
       Toggle(isOn: Binding(get: { runtime.isEnabled }, set: { runtime.setEnabled($0) })) {
         VStack(alignment: .leading, spacing: 3) {
           Text("Allow connections over the network")
-          SettingsHelpText("Paired devices can use this Mac's terminals as you.")
+          SettingsHelpText("Linked devices can use this Mac's terminals as you.")
         }
       }
       .disabled(runtime.isSaving)
@@ -43,7 +43,7 @@ struct PairedDevicesSection: View {
         }
         pairButton
       } header: {
-        SettingsSectionHeader("Paired devices")
+        SettingsSectionHeader("Linked devices", help: "They can open this Mac.")
       }
     }
   }
@@ -71,7 +71,7 @@ struct PairedDevicesSection: View {
     Button {
       runtime.openPairing()
     } label: {
-      Label("Pair a Device…", systemImage: "plus")
+      Label("Link a Device…", systemImage: "plus")
         .foregroundStyle(IbudoTheme.accent)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
