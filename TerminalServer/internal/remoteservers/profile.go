@@ -47,8 +47,27 @@ func (r *Registry) SetProfile(ctx context.Context, id, profileID string) Failure
 	if link.Info.InstallationID != entry.row.InstallationID {
 		return Failure{"identity_mismatch", "checkVersion"}
 	}
-	kept, failure = r.giveProfile(entry, profileID, profile, link)
-	return failure
+	row := entry.row
+	row.ProfileID = profileID
+	row.setProfile(profile)
+	// A server that is off or reached over the network goes on as it is.
+	carryOn := !row.offOrOverNetwork()
+	if carryOn {
+		row.Color = cmp.Or(row.Color, r.nextColor())
+		row.setConnected(link)
+	}
+	if r.save(row.SavedServer) != nil {
+		return Failure{"registry_unavailable", "checkVersion"}
+	}
+	if carryOn {
+		r.restart(entry, row, link)
+		kept = true
+	} else {
+		entry.row = row
+	}
+	delete(entry.unreachable, "ssh")
+	r.invalidate()
+	return Failure{}
 }
 
 // wantsProfile finds the server to put the profile on. It returns nil without a failure when the
@@ -77,30 +96,6 @@ func (r *Registry) connectProfile(ctx context.Context, profileID string) (sshpro
 	}
 	link, failure := r.connect(ctx, profile, "")
 	return profile, link, failure
-}
-
-// giveProfile saves the profile that link has proved. A server that is off or reached over the
-// network goes on as it is. Any other carries on with link, which kept reports. It is called
-// while holding mu.
-func (r *Registry) giveProfile(entry *remoteServerEntry, profileID string, profile sshprofile.Profile, link *Link) (kept bool, _ Failure) {
-	row := entry.row
-	row.ProfileID = profileID
-	row.setProfile(profile)
-	carryOn := !row.offOrOverNetwork()
-	if carryOn {
-		row.Color = cmp.Or(row.Color, r.nextColor())
-		row.setConnected(link)
-	}
-	if r.save(row.SavedServer) != nil {
-		return false, Failure{"registry_unavailable", "checkVersion"}
-	}
-	if carryOn {
-		r.restart(entry, row, link)
-	} else {
-		entry.row = row
-	}
-	r.invalidate()
-	return carryOn, Failure{}
 }
 
 // RemoveProfile leaves a server with its network routes only.

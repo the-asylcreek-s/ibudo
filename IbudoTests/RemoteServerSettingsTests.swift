@@ -94,6 +94,7 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
     }
     for (code, context) in [
       ("identity_mismatch", RemoteServerExplanation.Context.sshRoute),
+      ("identity_mismatch", .addByCode),
       ("duplicate_server", .sshRoute),
       ("duplicate_server", .addByCode),
       ("invalid_request", .addByCode),
@@ -115,6 +116,10 @@ final class RemoteServerSettingsTests: SettingsViewTestCase {
       (Server(status: "connecting"), false, "Connecting"),
       (Server(status: "offline", reason: "network_unreachable"), false, "Offline · Retrying"),
       (Server(status: "offline", reason: "not_paired"), false, "Offline · Not paired"),
+      (
+        Server(status: "offline", reason: "not_paired", profileID: ServersStub.profileID), false,
+        "Offline · Retrying"
+      ),
       (Server(status: "off"), false, "Off"),
     ] {
       let row = try JSONDecoder().decode(

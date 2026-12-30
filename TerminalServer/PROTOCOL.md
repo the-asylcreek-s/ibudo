@@ -2010,8 +2010,9 @@ Send these requests to the viewing Mac's local server.
 The Add runs SSH discovery, forwarding, and the wire probe. A repeated Add for a
 saved profile returns its current row. In-flight Adds for the same profile share
 the first request's attempt. Disconnect cancels that attempt unless the save
-commits first. A profile that leads to a Mac saved only over the network is put
-on that row, which keeps its name and colour, as `servers.setProfile` does.
+commits first. A profile that leads to a Mac that is already saved fails with
+`duplicate_server`, also when that Mac has no profile: a server only claims its
+installation ID, so its row gets one through `servers.setProfile` alone.
 
 #### Changing the SSH route
 
@@ -2044,6 +2045,12 @@ A Mac has one row. If it is already saved, the row gets the new network part
 and secret, keeps its name and colour (`displayName` is ignored), is turned on
 and reconnects. That is also how a Mac that reports `not_paired` is added
 again. This Mac itself is `duplicate_server`.
+
+The Mac that pairs only claims its installation ID. A row that has a `network`
+part therefore stays as it is when the key is not the saved one, and so does one
+that is connected over SSH when `server.info` there does not show that key. Both
+fail with `identity_mismatch`. Any other row without a `network` part takes the
+new one without a check.
 
 The other Mac replaces its secret when pairing succeeds. So when the check
 after it fails, a saved row keeps the new secret and network part and the Add
@@ -2105,7 +2112,7 @@ reason codes can appear in a saved row where applicable.
 | `code_expired` | The code has expired, was already used, or had too many wrong tries. |
 | `network_unavailable` | The other Mac could not save the pairing. |
 | `not_paired` | The other Mac refuses this one's secret, or none is saved. |
-| `identity_mismatch` | A saved server's endpoint or a profile being set on it answered with a different installation ID, or a network address answered with a different key. Retry keeps the original pin. |
+| `identity_mismatch` | A saved server's endpoint or a profile being set on it answered with a different installation ID, or a network address answered with a different key. Adding by code: a Mac claims to be one that is saved, but has a different key. Retry keeps the original pin. |
 | `duplicate_server` | A new profile reached this Mac's installation or one already saved, or another row has the profile. |
 | `last_route` | `servers.removeProfile` on a row that has no network route. |
 | `connection_lost` | An established connection ended, its health probe failed without a specific diagnosis, or its remote epoch changed. |

@@ -292,22 +292,11 @@ func (r *Registry) connectAndSave(ctx context.Context, profileID, displayName st
 	if link.Info.InstallationID == r.installation {
 		return Row{}, Failure{"duplicate_server", "checkVersion"}
 	}
-	// SetProfile may have given a row this profile meanwhile.
-	if r.profileUsed(profileID) {
-		return Row{}, Failure{"duplicate_server", "checkVersion"}
-	}
 	for _, entry := range r.entries {
-		if entry.row.InstallationID != link.Info.InstallationID {
-			continue
-		}
-		if entry.row.ProfileID != "" {
+		// SetProfile may have given a row this profile meanwhile.
+		if entry.row.InstallationID == link.Info.InstallationID || entry.row.ProfileID == profileID {
 			return Row{}, Failure{"duplicate_server", "checkVersion"}
 		}
-		if saved, failure = r.giveProfile(entry, profileID, profile, link); failure.Code != "" {
-			return Row{}, failure
-		}
-		r.finishAdd(profileID, pending, entry.row, Failure{})
-		return entry.row, Failure{}
 	}
 	id, err := hostapi.NewUUID()
 	if err != nil {
@@ -570,7 +559,7 @@ func (r *Registry) publish(ctx context.Context, entry *remoteServerEntry, row Ro
 			_ = r.saveColor(entry, r.nextColor())
 		}
 		// So may the profile, which the supervisor loads only for its next attempt.
-		if row.ProfileID != entry.row.ProfileID || row.ProfileLabel == "" {
+		if row.ProfileID != entry.row.ProfileID {
 			row.ProfileLabel, row.Target = entry.row.ProfileLabel, entry.row.Target
 		}
 		row.SavedServer = entry.row.SavedServer

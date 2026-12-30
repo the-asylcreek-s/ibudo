@@ -93,7 +93,8 @@ struct RemoteServerExplanation: Error {
       case "duplicate_server":
         (
           "The profile leads to this Mac, or to a Mac that is already in the server list.",
-          "Use the existing entry or choose the SSH profile for a different Mac."
+          "Use the existing entry, where you can also add an SSH route, "
+            + "or choose the SSH profile for a different Mac."
         )
       case "connection_lost":
         ("The connection was lost.", "Make sure the other Mac is reachable, then retry.")
@@ -119,6 +120,11 @@ struct RemoteServerExplanation: Error {
     switch (code, context) {
     case ("identity_mismatch", .sshRoute):
       ("This profile leads to a different Mac.", "Choose the SSH profile for \(other).")
+    case ("identity_mismatch", .addByCode):
+      (
+        "This Mac says it is one that is already in the server list, but its key is different.",
+        "If it is the same Mac, remove it from the list and add it again."
+      )
     case ("invalid_request", .addByCode):
       ("That address is not valid.", "Enter the address the other Mac shows, such as 10.0.10.10.")
     case ("duplicate_server", .addByCode):

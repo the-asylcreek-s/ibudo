@@ -150,17 +150,16 @@ func newTestMac(t *testing.T) *testMac {
 func (m *testMac) serve(conn net.Conn) {
 	m.serving.Add(1)
 	defer m.serving.Add(-1)
-	frames := *m.frames.Load()
 	reader := bufio.NewReader(conn)
 	line, err := reader.ReadString('\n')
 	if line == helloLine {
-		_, _ = io.WriteString(conn, frames.hello)
+		_, _ = io.WriteString(conn, m.frames.Load().hello)
 		line, err = reader.ReadString('\n')
 	}
 	switch {
 	case err != nil:
 	case strings.Contains(line, `"method":"server.info"`):
-		_, _ = io.WriteString(conn, frames.info)
+		_, _ = io.WriteString(conn, m.frames.Load().info)
 	case strings.Contains(line, `"method":"network.provision"`):
 		m.answerProvision(conn, line)
 	default:

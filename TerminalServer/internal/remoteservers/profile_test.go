@@ -58,6 +58,10 @@ func TestRemoteServersSetProfileOverTheNetwork(t *testing.T) {
 	before := waitForRow(t, registry, "connected", "")
 	app, reader := openRemoteStream(t, before)
 	expectLine(t, reader, "remote\n")
+	// The old profile did not work.
+	registry.mu.Lock()
+	registry.entries[0].unreachable["ssh"] = true
+	registry.mu.Unlock()
 
 	if failure := registry.SetProfile(t.Context(), strings.ToLower(saved.ID), strings.ToLower(otherProfileID)); failure.Code != "" {
 		t.Fatal(failure)
@@ -66,6 +70,9 @@ func TestRemoteServersSetProfileOverTheNetwork(t *testing.T) {
 	if row.ProfileID != otherProfileID || row.ProfileLabel != "label E" || row.Target != "E.test" || row.Route != "lan" ||
 		*row.Endpoint != *before.Endpoint || ssh.closed.Load() != 1 {
 		t.Fatalf("row: %+v, %d closed", row, ssh.closed.Load())
+	}
+	if last := row.Routes[len(row.Routes)-1]; last != (RouteState{Kind: "ssh", Status: "ready"}) {
+		t.Fatalf("SSH route: %+v", last)
 	}
 	if rows := savedIn(t, dir); rows[0].ProfileID != otherProfileID || rows[0].Network == nil {
 		t.Fatalf("saved: %+v", rows)
