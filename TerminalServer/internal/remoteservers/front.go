@@ -77,9 +77,9 @@ func (r countedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func newChannelPool(ctx, stock context.Context, workers *sync.WaitGroup, dial dialFunc) *channelPool {
+func newChannelPool(ctx, stock context.Context, workers *sync.WaitGroup, dial dialFunc, ready int) *channelPool {
 	pool := &channelPool{ctx: ctx, stock: stock, dial: dial, fresh: make(chan *forwardChannel), greeted: make(chan *forwardChannel)}
-	for range readyChannels {
+	for range ready {
 		workers.Go(func() { pool.fill(pool.fresh, false) })
 		workers.Go(func() { pool.fill(pool.greeted, true) })
 	}
@@ -166,7 +166,11 @@ type route struct {
 func (rt *route) start(parent context.Context) {
 	rt.ctx, rt.cancel = context.WithCancel(parent)
 	rt.stock, rt.retire = context.WithCancel(rt.ctx)
-	rt.typing = newChannelPool(rt.ctx, rt.stock, &rt.workers, rt.dial)
+	ready := readyChannels
+	if rt.beside == nil {
+		ready *= 2 // one pool does the work of two
+	}
+	rt.typing = newChannelPool(rt.ctx, rt.stock, &rt.workers, rt.dial, ready)
 	if rt.beside != nil {
 		rt.workers.Go(func() { rt.beside(rt) })
 	}
@@ -183,7 +187,7 @@ func (rt *route) close() {
 func (rt *route) useBulk(dial dialFunc, exited <-chan struct{}) {
 	ctx, cancel := context.WithCancel(rt.ctx)
 	var workers sync.WaitGroup
-	rt.bulk.Store(newChannelPool(ctx, ctx, &workers, dial))
+	rt.bulk.Store(newChannelPool(ctx, ctx, &workers, dial, readyChannels))
 	select {
 	case <-exited:
 	case <-ctx.Done():

@@ -8,7 +8,7 @@ import (
 )
 
 // unsignedLimit is how many connections may be open without being signed in. A paired Mac opens
-// about 16 streams at once, so the next one waits instead of being refused.
+// about 32 streams at once, so the next one waits instead of being refused.
 const unsignedLimit = 32
 
 // Meshes such as NetBird and Tailscale use this range. netip does not count it as private.

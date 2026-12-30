@@ -478,7 +478,7 @@ func TestFrontMovesNewStreamsToAnotherRoute(t *testing.T) {
 	t.Cleanup(front.stop)
 	old, oldReader := dialTestFront(t, socket, "first\n")
 	expectLine(t, oldReader, "a first\n")
-	eventually(t, func() bool { return open.Load() == 2*readyChannels+1 })
+	eventually(t, func() bool { return open.Load() == 4*readyChannels+1 })
 
 	front.use(testRoute(next))
 	moved, movedReader := dialTestFront(t, socket, "second\n")

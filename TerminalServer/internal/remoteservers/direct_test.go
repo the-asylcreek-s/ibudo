@@ -280,7 +280,7 @@ func TestRemoteServersNoticeALostNetworkWhenAStreamOpens(t *testing.T) {
 	registry := directRegistry(t, savedDirect(t, saved, secret), nil)
 	row := waitForRow(t, registry, "connected", "")
 	// With every ready channel up, nothing but the stream finds out.
-	eventually(t, func() bool { return mac.serving.Load() >= 2*readyChannels })
+	eventually(t, func() bool { return mac.serving.Load() >= 4*readyChannels })
 
 	if err := mac.server.SetEnabled(false); err != nil {
 		t.Fatal(err)
@@ -371,7 +371,7 @@ func TestRemoteServersNetworkLinkLeavesNothingBehind(t *testing.T) {
 	app, reader := openRemoteStream(t, row)
 	expectLine(t, reader, "remote\n")
 	// Every ready channel, and the open stream.
-	eventually(t, func() bool { return mac.serving.Load() > 2*readyChannels })
+	eventually(t, func() bool { return mac.serving.Load() > 4*readyChannels })
 	registry.Close()
 	_ = app.Close()
 
