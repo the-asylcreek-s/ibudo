@@ -188,7 +188,7 @@ One shared WebSocket is the trap. It stalls as badly as SSH does today.
 
 ## Pairing
 
-1. On mini, *Pair a Device…* shows an address and a 12-character code. It works once, expires after 10 minutes and allows few attempts.
+1. On mini, *Pair a Device…* shows an address and a 12-character code. It works once, expires after 5 minutes and allows few attempts. The address is the one in use, and a menu offers the others.
 2. On book, *Add Server… → Code* takes the address and the code. *Copy Link* fills in both. A QR code can come later for phones.
 3. Both sides prove that they know the code, tied to that exact encrypted connection. Someone in the middle cannot take the pairing over.
 4. book saves mini's key and its own secret. From then on it only talks to a server that has that key, whatever the address.
@@ -216,7 +216,7 @@ T3 Code does this well, and it needs no mesh-specific code. That is how it finds
 - Keep real interfaces (`en*`) and VPN tunnels (`utun*`). Drop bridges and virtual machine networks. On our two Macs this kept the home and NetBird addresses and dropped nine OrbStack ones.
 - Accept private ranges, `100.64.0.0/10` (used by meshes; Go's `IsPrivate` does not include it) and private IPv6. Refuse public addresses in both directions.
 - Prefer the home network, then VPN, then SSH.
-- When connecting, try the last route that worked first. Give the direct routes a short head start over SSH.
+- When connecting, try the home network at once, VPN 300 ms later and SSH 500 ms after that. The last route that worked is not remembered: at home it changes nothing, and away it would save 300 ms.
 - While connected, look for a better route about every minute and after a network change. Connect the better one beside the current one, then move new streams over. Leave a route alone for a few minutes if it keeps failing.
 - Check the other server's key before sending the secret. A private address on another network can belong to someone else's machine.
 
@@ -265,7 +265,7 @@ The owner approved these on a mockup. They follow the look of the Settings resty
 - `error` is `port_in_use`, or `listen_failed` for anything else.
 - The `network` change domain fires when any of it changes, except `addresses`, which are read when asked for.
 - `server.info` carries `"network":{"port","key","addresses"}` only while the server is listening. Every peer may read it.
-- `network.startPairing` returns `{"code":"K7QF3MXD9HTR","address":"mini.local","expiresAt":"…"}`. The address is macOS's local host name (`scutil --get LocalHostName`) with `.local`. The Unix host name can differ and may not resolve on the other Mac.
+- `network.startPairing` returns `{"code":"K7QF3MXD9HTR","address":"10.0.10.10","expiresAt":"…"}`. The address is the listed one on the interface of the default route, else the first listed. With none, it is macOS's local host name (`scutil --get LocalHostName`) with `.local`: the Unix host name can differ and may not resolve on the other Mac.
 
 Closing a stream must not lose the reply just written. A normal close therefore lets the other side read what was sent. Only removing a device or turning the setting off cuts streams at once.
 
