@@ -494,7 +494,46 @@ func TestRemoteServersDoNotBeginAnUnansweredCheckAgain(t *testing.T) {
 		t.Fatalf("%d checks", probes.Load())
 	}
 	close(release)
-	waitForRow(t, registry, "offline", "connection_lost")
+	// The link has ended, and the attempt after it failed too.
+	waitForRow(t, registry, "offline", "network_unreachable")
+}
+
+// The network changes during a late check, and no address works yet. Data from before that can
+// still let the check pass.
+func TestRemoteServersCheckAgainWhenTheNetworkChangedDuringACheck(t *testing.T) {
+	t.Parallel()
+	var connected atomic.Bool
+	var probes atomic.Int32
+	release := make(chan struct{})
+	dials := &fakeDials{}
+	dials.answer = func(ctx context.Context, host string) (*Link, Failure) {
+		if host != "10.0.0.1" || connected.Load() {
+			return refuse(ctx, host)
+		}
+		link := fakeNetworkLink("lan", testRemoteInstallation, func() {})
+		link.probe = func(ctx context.Context) (Probe, string) {
+			if probes.Add(1) == 1 {
+				<-release
+			}
+			return link.Info, ""
+		}
+		return link, Failure{}
+	}
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, dials.configure, func(r *Registry) { r.timing.slowLAN = time.Millisecond })
+	t.Cleanup(registry.Close)
+	waitForRow(t, registry, "connected", "")
+	connected.Store(true)
+
+	registry.Kick()
+	raced := len(dials.seen())
+	eventually(t, func() bool { return len(dials.seen()) > raced })
+	raced = len(dials.seen())
+	kickUntil(t, registry, func() bool { return len(dials.seen()) > raced+8 })
+	// No kick waits now, so only what the check remembers can start another.
+	eventually(t, func() bool { return len(registry.entries[0].kick) == 0 })
+	close(release)
+	eventually(t, func() bool { return probes.Load() == 2 })
 }
 
 func TestRemoteServersCloseWhatARaceFindsTooLate(t *testing.T) {

@@ -160,37 +160,39 @@ func expect(installation string, try attempt) attempt {
 	}
 }
 
-// open connects the way the server was added, and names the reason if that does not work.
-func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, kick chan struct{}, row *Row, remoteSocket string) (*Link, string) {
+// open connects the way the server was added, and names the reason if that does not work. kicked
+// reports whether it took a kick, which reach explains.
+func (r *Registry) open(ctx context.Context, entry *remoteServerEntry, kick <-chan struct{}, row *Row, remoteSocket string) (opened *Link, code string, kicked bool) {
 	if row.Network == nil {
 		profile, code := r.loadProfile(ctx, row.ProfileID)
 		row.setProfile(profile)
 		if code != "" {
-			return nil, code
+			return nil, code, false
 		}
 		link, failure := expect(row.InstallationID, func(ctx context.Context) (*Link, Failure) {
 			return r.connect(ctx, profile, remoteSocket)
 		})(ctx)
-		return link, failure.Code
+		return link, failure.Code, false
 	}
 	if r.secret(row.InstallationID) == "" {
-		return nil, "not_paired"
+		return nil, "not_paired", false
 	}
-	link, failed := r.reach(ctx, entry, kick)
+	link, failed, kicked := r.reach(ctx, entry, kick)
 	if link == nil {
-		return nil, reason(failed)
+		return nil, reason(failed), kicked
 	}
 	if failure := link.serve(); failure.Code != "" {
-		return nil, failure.Code
+		return nil, failure.Code, kicked
 	}
-	return link, ""
+	return link, "", kicked
 }
 
 // reach returns a checked link that is not served, or why each try failed. A kick says that the
 // network has changed, so it tries again, beside what is under way: on a network that keeps
-// changing, starting over would never leave the time to connect.
-func (r *Registry) reach(ctx context.Context, entry *remoteServerEntry, kick chan struct{}) (*Link, []string) {
-	trying, cancel := context.WithCancel(ctx)
+// changing, starting over would never leave the time to connect. After a kick, which kicked
+// reports, what was found or heard before it may no longer hold.
+func (r *Registry) reach(ctx context.Context, entry *remoteServerEntry, kick <-chan struct{}) (found *Link, failed []string, kicked bool) {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type result struct {
 		link   *Link
@@ -201,11 +203,10 @@ func (r *Registry) reach(ctx context.Context, entry *remoteServerEntry, kick cha
 	start := func() {
 		running++
 		go func() {
-			link, failed := r.reachOnce(trying, entry)
+			link, failed := r.reachOnce(ctx, entry)
 			results <- result{link, failed}
 		}()
 	}
-	kicked := false
 	select {
 	case <-kick: // from before this, so no second try
 		kicked = true
@@ -232,11 +233,7 @@ func (r *Registry) reach(ctx context.Context, entry *remoteServerEntry, kick cha
 			lost.link.Close()
 		}
 	}
-	if kicked && (got.link != nil || errors.Is(ctx.Err(), context.Canceled)) {
-		// What was found or heard before the kick has to be checked again.
-		signal(kick)
-	}
-	return got.link, got.failed
+	return got.link, got.failed, kicked
 }
 
 // signal leaves one kick waiting.

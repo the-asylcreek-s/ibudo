@@ -612,8 +612,15 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			attempt, cancel := context.WithTimeout(ctx, remoteAddTimeout)
 			// The saved row can change while this runs, so it is read again when it matters.
 			row.SavedServer = r.saved(entry)
-			link, code = r.open(attempt, entry, kick, &row, remoteSocket)
+			var kicked bool
+			link, code, kicked = r.open(attempt, entry, kick, &row, remoteSocket)
 			cancel()
+			if kicked {
+				backoff = r.timing.firstRetry
+				if link != nil {
+					signal(kick) // to have it checked again
+				}
+			}
 			if link == nil {
 				if code == "identity_mismatch" {
 					remoteSocket = ""

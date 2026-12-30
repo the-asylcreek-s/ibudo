@@ -23,6 +23,7 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 	var slow <-chan time.Time // when to race it, until that has begun
 	failed := ""              // how it ended, while a race decides
 	late := false             // it has been raced
+	kicked := false           // a kick came meanwhile, so what was heard before may no longer hold
 	cancelProbe := func() {
 		if stopProbe != nil {
 			stopProbe()
@@ -50,7 +51,7 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 		if stopProbe != nil || stopRace != nil {
 			return
 		}
-		failed, late = "", false
+		failed, late, kicked = "", false, false
 		if link.Route != "" {
 			asked, slow = time.Now(), time.After(r.timing.slow(link.Route))
 			link.rt.answered.Store(false)
@@ -80,7 +81,8 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 		raceCtx, cancel := context.WithDeadline(ctx, asked.Add(r.timing.slow(link.Route)+limit))
 		stopRace = cancel
 		go func() {
-			found, _ := r.reach(raceCtx, entry, kick)
+			found, _, again := r.reach(raceCtx, entry, kick)
+			kicked = kicked || again // the loop reads it only once this has ended
 			raced <- found
 		}()
 	}
@@ -133,7 +135,7 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 		case <-kicks:
 			if stopProbe != nil {
 				// The network may have just come back.
-				signal(kick)
+				kicked = true
 				startRace()
 				break
 			}
@@ -179,7 +181,7 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 			// At the same address the ping left first and needs fewer round trips. Another
 			// address can just be nearer, so there the sentinel gets its time to answer.
 			dead := !answered && (!moves || time.Since(asked) >= r.timing.slow(link.Route))
-			if !answered && (dead || failed != "") && moves && time.Since(since) < r.timing.proven {
+			if !answered && moves && time.Since(since) < r.timing.proven {
 				r.avoid(entry, link)
 			}
 			old := link.rt
@@ -204,7 +206,13 @@ func (r *Registry) monitor(ctx context.Context, entry *remoteServerEntry, row *R
 			if time.Since(since) < r.timing.proven {
 				r.avoid(entry, link)
 			}
+			if kicked {
+				signal(kick) // to connect again at once
+			}
 			return code
+		}
+		if stopProbe == nil && stopRace == nil && kicked {
+			startProbe()
 		}
 	}
 }

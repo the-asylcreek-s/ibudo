@@ -343,3 +343,35 @@ func TestRemoteServersConnectWhileTheNetworkKeepsChanging(t *testing.T) {
 		return rows[0].Status == "connected"
 	})
 }
+
+// After a long time offline the waits are long. A kick during an attempt that fails says that the
+// next one can work.
+func TestRemoteServersRetrySoonWhenKickedDuringAnAttempt(t *testing.T) {
+	t.Parallel()
+	hanging, release := make(chan struct{}, 16), make(chan struct{})
+	var attempts atomic.Int32
+	const long = 7 // the wait after so many attempts is 64 times the first
+	dials := &fakeDials{}
+	dials.answer = func(ctx context.Context, host string) (*Link, Failure) {
+		if host == "10.0.0.1" && attempts.Add(1) == long {
+			hanging <- struct{}{}
+			<-release
+		}
+		if attempts.Load() > long+1 {
+			return fakeNetworkLink("lan", testRemoteInstallation, func() {}), Failure{}
+		}
+		return refuse(ctx, host)
+	}
+	registry := newRegistry(savedRoutes(t), testViewer.ID, func() uint64 { return 0 }, nil, testRemoteProfile, nil,
+		func() bool { return true }, dials.configure, func(r *Registry) { r.timing.firstRetry = 10 * time.Millisecond })
+	t.Cleanup(registry.Close)
+	<-hanging
+	registry.Kick()
+	eventually(t, func() bool { return attempts.Load() == long+1 }) // the kick's own try, refused
+	failed := time.Now()
+	close(release)
+	waitForRow(t, registry, "connected", "")
+	if waited := time.Since(failed); waited > 500*time.Millisecond {
+		t.Fatalf("waited %s", waited)
+	}
+}
