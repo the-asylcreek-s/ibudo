@@ -246,6 +246,18 @@ final class NetworkAccessTests: SettingsViewTestCase {
     }
   }
 
+  func testAnAddressThatChangesWithoutAReportIsReplaced() async throws {
+    let stub = NetworkStub(.sharing)
+    let runtime = try await runtime(stub)
+    runtime.openPairing()
+    try await waitFor { code(of: runtime) != nil && runtime.state?.pairing != nil }
+    let code = try XCTUnwrap(code(of: runtime))
+    XCTAssertEqual(runtime.address(for: code), "10.0.10.10")
+
+    await stub.moveToAnotherNetwork(address: "172.20.10.4")
+    try await waitFor { runtime.address(for: code) == "172.20.10.4" }
+  }
+
   func testAnExpiredCodeOffersANewOne() async throws {
     let restore = enableAccessibility()
     defer { restore() }
@@ -457,6 +469,7 @@ private actor NetworkStub: ServerServiceTransport {
     var error: String?
     var devices: [Device] = []
     var pairingExpiresAt: String?
+    var address = "10.0.10.10"
     /// Error codes by method.
     var failures: [String: String] = [:]
     /// Methods that do not answer until released. "method 1" holds only the first call.
@@ -471,6 +484,7 @@ private actor NetworkStub: ServerServiceTransport {
 
   private var world: World
   private var revision = 1
+  private var hasMoved = false
   private(set) var handshakes = 0
   private(set) var calls: [String] = []
 
@@ -479,6 +493,12 @@ private actor NetworkStub: ServerServiceTransport {
   func change(_ edit: @Sendable (inout World) -> Void) {
     edit(&world)
     revision += 1
+  }
+
+  /// The server reports no change for this, so the wait in progress only runs out.
+  func moveToAnotherNetwork(address: String) {
+    world.address = address
+    hasMoved = true
   }
 
   func release(_ method: String) { world.held.remove(method) }
@@ -493,7 +513,7 @@ private actor NetworkStub: ServerServiceTransport {
     case "changes.wait":
       XCTAssertEqual(payload["domains"] as? [String], ["network"])
       let after = try XCTUnwrap(payload["after"] as? NSNumber).intValue
-      while revision <= after { try await Task.sleep(for: .milliseconds(2)) }
+      while revision <= after, !hasMoved { try await Task.sleep(for: .milliseconds(2)) }
     case "network.setEnabled": calls.append("\(method) \(payload["enabled"] as? Bool == true)")
     case "network.removeDevice": calls.append("\(method) \(payload["id"] as? String ?? "")")
     default: calls.append(method)
@@ -513,7 +533,9 @@ private actor NetworkStub: ServerServiceTransport {
         reply["result"] = [
           "hostname": "mini", "home": "/home", "os": "darwin", "methods": world.methods,
         ]
-      case "network.read": reply["result"] = state()
+      case "network.read":
+        hasMoved = false
+        reply["result"] = state()
       case "network.setEnabled":
         let enabled = payload["enabled"] as? Bool == true
         change { $0.enabled = enabled }
@@ -543,7 +565,7 @@ private actor NetworkStub: ServerServiceTransport {
     var state: [String: Any] = [
       "enabled": world.enabled, "listening": world.enabled && world.error == nil, "port": 2704,
       "addresses": [
-        ["address": "10.0.10.10", "kind": "lan"], ["address": "100.90.1.2", "kind": "vpn"],
+        ["address": world.address, "kind": "lan"], ["address": "100.90.1.2", "kind": "vpn"],
       ],
       "devices": world.devices.map { device in
         var row: [String: Any] = [

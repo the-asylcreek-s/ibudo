@@ -68,9 +68,8 @@ final class NetworkAccessRuntime {
         }
         try Task.checkCancellation()
         apply(reading, read: read)
-        while try await service.waitForChanges(after: reading.cursor) == reading.cursor {
-          try Task.checkCancellation()
-        }
+        // Read again even when the wait ran out, as the server does not report a changed address.
+        _ = try await service.waitForChanges(after: reading.cursor)
       } catch {
         guard !Task.isCancelled else { return }
         do {
@@ -173,9 +172,11 @@ final class NetworkAccessRuntime {
 
   func pickAddress(_ address: String) { pairing?.pickedAddress = address }
 
-  /// The address picked in the sheet while this Mac still has it, else the one the server chose.
+  /// The address picked in the sheet, else the one the server chose, while this Mac still has it.
   func address(for code: NetworkPairingCode) -> String {
-    state?.addresses.first { $0.address == pairing?.pickedAddress }?.address ?? code.address
+    let listed = state?.addresses.map(\.address) ?? []
+    return [pairing?.pickedAddress, code.address].compactMap { $0 }.first(where: listed.contains)
+      ?? listed.first ?? code.address
   }
 
   /// The link is only for pasting into the address field on the other Mac.
